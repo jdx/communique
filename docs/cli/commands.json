@@ -440,6 +440,58 @@
             }
           },
           {
+            "name": "openai-api",
+            "usage": "--openai-api <OPENAI_API>",
+            "help": "OpenAI API to call: auto uses Responses for api.openai.com and Chat Completions for custom base URLs",
+            "help_first_line": "OpenAI API to call: auto uses Responses for api.openai.com and Chat Completions for custom base URLs",
+            "short": [],
+            "long": [
+              "openai-api"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "OPENAI_API",
+              "usage": "<OPENAI_API>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false,
+              "choices": {
+                "choices": [
+                  "auto",
+                  "chat-completions",
+                  "responses"
+                ]
+              }
+            }
+          },
+          {
+            "name": "openai-reasoning",
+            "usage": "--openai-reasoning <OPENAI_REASONING>",
+            "help": "Treat the OpenAI model as a reasoning model: auto detects gpt-5+ and o-series names",
+            "help_first_line": "Treat the OpenAI model as a reasoning model: auto detects gpt-5+ and o-series names",
+            "short": [],
+            "long": [
+              "openai-reasoning"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "OPENAI_REASONING",
+              "usage": "<OPENAI_REASONING>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false,
+              "choices": {
+                "choices": [
+                  "auto",
+                  "always",
+                  "never"
+                ]
+              }
+            }
+          },
+          {
             "name": "output",
             "usage": "-o --output <OUTPUT>",
             "help": "Write output to a file instead of stdout",

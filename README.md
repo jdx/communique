@@ -111,7 +111,21 @@ does not affect the Anthropic provider.
 
 Requests to OpenAI itself (`https://api.openai.com/v1`) use the Responses API,
 which current reasoning models require for tool calls. Custom base URLs use the
-Chat Completions API.
+Chat Completions API unless you select Responses with `--openai-api responses`
+or `openai_api = "responses"` in `[defaults]`. For a deployment name that does
+not identify a reasoning model, add `--openai-reasoning always` so communique
+requests encrypted reasoning and replays it across tool calls:
+
+```sh
+communique generate v1.2.0 \
+  --base-url https://gateway.example.com/openai/v1 \
+  --model prod-reasoner \
+  --openai-api responses \
+  --openai-reasoning always
+```
+
+If the endpoint rejects `/responses`, communique reports the error instead of
+falling back to Chat Completions.
 
 GitHub context and GitHub Release publishing also need a token:
 

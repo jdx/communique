@@ -80,6 +80,8 @@ async fn main() -> miette::Result<()> {
                 provider: g.provider,
                 base_url: g.base_url,
                 headers: g.headers,
+                openai_api: g.openai_api,
+                openai_reasoning: g.openai_reasoning,
                 output: g.output,
                 config: cli.config,
             })

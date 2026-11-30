@@ -45,6 +45,12 @@ Generate release notes for a git tag
 - **`--provider <PROVIDER>`** — LLM provider (anthropic or openai, auto-detected from model if omitted)
 - **`--base-url <BASE_URL>`** — Base URL for the LLM API
 - **`--header <HEADER>`** — Custom OpenAI-compatible HTTP header (name: value); repeat to add more
+- **`--openai-api <OPENAI_API>`** — OpenAI API to call: auto uses Responses for api.openai.com and Chat Completions for custom base URLs
+
+  **Choices:** `auto`, `chat-completions`, `responses`
+- **`--openai-reasoning <OPENAI_REASONING>`** — Treat the OpenAI model as a reasoning model: auto detects gpt-5+ and o-series names
+
+  **Choices:** `auto`, `always`, `never`
 - **`-o --output <OUTPUT>`** — Write output to a file instead of stdout
 
   **Effect:** modifies state

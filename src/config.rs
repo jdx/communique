@@ -29,6 +29,10 @@ pub struct Defaults {
     pub forge_url: Option<String>,
     pub provider: Option<Provider>,
     pub base_url: Option<String>,
+    /// OpenAI API: "auto", "chat-completions", or "responses".
+    pub openai_api: Option<crate::providers::openai::OpenAiApi>,
+    /// Reasoning-model handling: "auto", "always", or "never".
+    pub openai_reasoning: Option<crate::providers::openai::OpenAiReasoning>,
     pub emoji: Option<bool>,
     pub verify_links: Option<bool>,
     pub match_style: Option<bool>,
@@ -53,6 +57,8 @@ const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 #forge_url = ""    # self-managed GitLab only, e.g. "https://gitlab.example.com"
 #provider = "anthropic"
 #base_url = ""
+#openai_api = "auto"        # or "chat-completions" / "responses"
+#openai_reasoning = "auto"  # or "always" / "never" for deployment names
 #emoji = true
 #verify_links = true
 #match_style = true
@@ -130,6 +136,8 @@ context = "A CLI tool"
 [defaults]
 model = "gpt-4"
 emoji = false
+openai_api = "responses"
+openai_reasoning = "always"
 "#,
         )
         .unwrap();
@@ -139,6 +147,14 @@ emoji = false
         let defaults = config.defaults.unwrap();
         assert_eq!(defaults.model.as_deref(), Some("gpt-4"));
         assert_eq!(defaults.emoji, Some(false));
+        assert_eq!(
+            defaults.openai_api,
+            Some(crate::providers::openai::OpenAiApi::Responses)
+        );
+        assert_eq!(
+            defaults.openai_reasoning,
+            Some(crate::providers::openai::OpenAiReasoning::Always)
+        );
     }
 
     #[test]

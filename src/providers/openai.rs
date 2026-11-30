@@ -18,9 +18,36 @@ pub struct OpenAIProvider {
     base_url: String,
     headers: HeaderMap,
     use_responses: bool,
+    /// Treat the model as a reasoning model: request encrypted reasoning on
+    /// `/responses` and send `max_completion_tokens` on `/chat/completions`.
+    reasoning: bool,
 }
 
 const DEFAULT_BASE_URL: &str = "https://api.openai.com/v1";
+
+/// Which OpenAI API endpoint the OpenAI provider calls.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, strum::EnumString)]
+#[serde(rename_all = "kebab-case")]
+#[strum(serialize_all = "kebab-case")]
+pub enum OpenAiApi {
+    /// `/responses` for api.openai.com, `/chat/completions` for custom base URLs.
+    #[default]
+    Auto,
+    ChatCompletions,
+    Responses,
+}
+
+/// Whether the configured model is treated as a reasoning model.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Deserialize, strum::EnumString)]
+#[serde(rename_all = "lowercase")]
+#[strum(serialize_all = "lowercase")]
+pub enum OpenAiReasoning {
+    /// Detect reasoning models (gpt-5+, o-series) from the model name.
+    #[default]
+    Auto,
+    Always,
+    Never,
+}
 
 #[derive(Debug, Deserialize)]
 struct ResponsesResponse {
@@ -101,15 +128,37 @@ impl OpenAIProvider {
         Self {
             client,
             api_key,
-            model,
             max_tokens,
             // Current OpenAI reasoning models reject function tools on
             // /chat/completions, so api.openai.com uses /responses. Custom
             // endpoints generally only implement chat completions.
             use_responses: base_url.trim_end_matches('/') == DEFAULT_BASE_URL,
+            reasoning: uses_max_completion_tokens(&model),
+            model,
             base_url,
             headers: HeaderMap::new(),
         }
+    }
+
+    /// Select the API endpoint; `Auto` keeps the base-URL-based default.
+    pub fn with_api(mut self, api: OpenAiApi) -> Self {
+        match api {
+            OpenAiApi::Auto => {}
+            OpenAiApi::ChatCompletions => self.use_responses = false,
+            OpenAiApi::Responses => self.use_responses = true,
+        }
+        self
+    }
+
+    /// Override the model-name heuristic for reasoning models, for deployment
+    /// names or aliases that don't identify the underlying model.
+    pub fn with_reasoning(mut self, reasoning: OpenAiReasoning) -> Self {
+        match reasoning {
+            OpenAiReasoning::Auto => {}
+            OpenAiReasoning::Always => self.reasoning = true,
+            OpenAiReasoning::Never => self.reasoning = false,
+        }
+        self
     }
 
     #[cfg(test)]
@@ -151,7 +200,7 @@ impl OpenAIProvider {
         });
         // Encrypted reasoning is only available on reasoning models; others
         // reject the `include` parameter.
-        if uses_max_completion_tokens(&self.model) {
+        if self.reasoning {
             body["include"] = json!(["reasoning.encrypted_content"]);
         }
         if !tool_defs.is_empty() {
@@ -368,7 +417,7 @@ impl LlmClient for OpenAIProvider {
                 "model": self.model,
                 "messages": messages,
             });
-            if uses_max_completion_tokens(&self.model) {
+            if self.reasoning {
                 body["max_completion_tokens"] = json!(self.max_tokens);
             } else {
                 body["max_tokens"] = json!(self.max_tokens);
@@ -738,6 +787,99 @@ mod tests {
                 .with_responses_api(true)
                 .use_responses
         );
+        assert!(
+            new("http://localhost")
+                .with_api(OpenAiApi::Responses)
+                .use_responses
+        );
+        assert!(
+            !new("https://api.openai.com/v1")
+                .with_api(OpenAiApi::ChatCompletions)
+                .use_responses
+        );
+        assert!(
+            new("https://api.openai.com/v1")
+                .with_api(OpenAiApi::Auto)
+                .use_responses
+        );
+        assert!(
+            !new("http://localhost")
+                .with_api(OpenAiApi::Auto)
+                .use_responses
+        );
+    }
+
+    #[test]
+    fn test_reasoning_override() {
+        let new = |model: &str| OpenAIProvider::new("k".into(), model.into(), 1, "u".into());
+        assert!(new("gpt-5").reasoning);
+        assert!(!new("my-deployment").reasoning);
+        assert!(
+            new("my-deployment")
+                .with_reasoning(OpenAiReasoning::Always)
+                .reasoning
+        );
+        assert!(
+            !new("gpt-5")
+                .with_reasoning(OpenAiReasoning::Never)
+                .reasoning
+        );
+        assert!(new("gpt-5").with_reasoning(OpenAiReasoning::Auto).reasoning);
+    }
+
+    #[tokio::test]
+    async fn test_responses_on_custom_base_url_with_deployment_alias() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/responses"))
+            .and(wiremock::matchers::header("api-key", "secret"))
+            .and(wiremock::matchers::body_partial_json(json!({
+                "model": "prod-reasoner",
+                "include": ["reasoning.encrypted_content"],
+            })))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "status": "completed",
+                "output": [{
+                    "type": "message",
+                    "content": [{"type": "output_text", "text": "done"}],
+                }],
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let provider = OpenAIProvider::new("".into(), "prod-reasoner".into(), 1024, server.uri())
+            .with_headers(&["api-key: secret".into()])
+            .unwrap()
+            .with_api(OpenAiApi::Responses)
+            .with_reasoning(OpenAiReasoning::Always);
+        let mut conv = provider.new_conversation("hi");
+        let resp = provider.send_turn("system", &mut conv, &[]).await.unwrap();
+        assert_eq!(resp.text.as_deref(), Some("done"));
+    }
+
+    #[tokio::test]
+    async fn test_responses_error_is_not_retried_on_chat_completions() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/responses"))
+            .respond_with(wiremock::ResponseTemplate::new(404).set_body_string("no such route"))
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::method("POST"))
+            .and(wiremock::matchers::path("/chat/completions"))
+            .respond_with(wiremock::ResponseTemplate::new(500))
+            .expect(0)
+            .mount(&server)
+            .await;
+
+        let provider = make_provider(&server.uri()).with_api(OpenAiApi::Responses);
+        let mut conv = provider.new_conversation("hi");
+        let err = provider
+            .send_turn("system", &mut conv, &[])
+            .await
+            .unwrap_err();
+        assert!(err.to_string().contains("404"), "{err}");
     }
 
     #[tokio::test]

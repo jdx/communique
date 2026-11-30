@@ -72,6 +72,16 @@ cmd generate help="Generate release notes for a git tag" effect=read {
     flag --header help="Custom OpenAI-compatible HTTP header (name: value); repeat to add more" var=#true {
         arg <HEADER>
     }
+    flag --openai-api help="OpenAI API to call: auto uses Responses for api.openai.com and Chat Completions for custom base URLs" {
+        arg <OPENAI_API> {
+            choices auto chat-completions responses
+        }
+    }
+    flag --openai-reasoning help="Treat the OpenAI model as a reasoning model: auto detects gpt-5+ and o-series names" {
+        arg <OPENAI_REASONING> {
+            choices auto always never
+        }
+    }
     flag "-o --output" help="Write output to a file instead of stdout" effect=write {
         arg <OUTPUT>
     }
