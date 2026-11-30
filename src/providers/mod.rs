@@ -26,6 +26,14 @@ pub fn detect_provider(model: &str) -> Provider {
     }
 }
 
+/// Settings that only apply to the OpenAI provider.
+#[derive(Debug, Default)]
+pub struct OpenAiOptions<'a> {
+    pub headers: &'a [String],
+    pub api: openai::OpenAiApi,
+    pub reasoning: openai::OpenAiReasoning,
+}
+
 /// `api_key` is only used by the OpenAI provider; Anthropic resolves its own
 /// credentials (an API key or workload identity federation) from the environment.
 pub fn build_client(
@@ -34,12 +42,12 @@ pub fn build_client(
     model: String,
     max_tokens: u32,
     base_url: Option<String>,
-    headers: &[String],
+    openai_opts: OpenAiOptions<'_>,
 ) -> crate::error::Result<Box<dyn LlmClient>> {
     Ok(match provider {
         Provider::Anthropic => {
             let base = base_url.unwrap_or_else(|| "https://api.anthropic.com".into());
-            if !headers.is_empty() {
+            if !openai_opts.headers.is_empty() {
                 return Err(crate::error::Error::Llm(
                     "--header only applies to the OpenAI provider".into(),
                 ));
@@ -53,7 +61,9 @@ pub fn build_client(
             let base = base_url.unwrap_or_else(|| "https://api.openai.com/v1".into());
             Box::new(
                 openai::OpenAIProvider::new(api_key, model, max_tokens, base)
-                    .with_headers(headers)?,
+                    .with_headers(openai_opts.headers)?
+                    .with_api(openai_opts.api)
+                    .with_reasoning(openai_opts.reasoning),
             )
         }
     })

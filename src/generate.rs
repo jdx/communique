@@ -8,6 +8,7 @@ use crate::config::Defaults;
 use crate::forge::{self, ForgeClient, ForgeKind};
 use crate::llm::LlmClient;
 use crate::output::ParsedOutput;
+use crate::providers::openai::{OpenAiApi, OpenAiReasoning};
 use crate::providers::{self, Provider};
 use crate::{agent, config, git, prompt, tools};
 
@@ -26,6 +27,8 @@ pub struct GenerateOptions {
     pub provider: Option<Provider>,
     pub base_url: Option<String>,
     pub headers: Vec<String>,
+    pub openai_api: Option<OpenAiApi>,
+    pub openai_reasoning: Option<OpenAiReasoning>,
     pub output: Option<PathBuf>,
     pub config: Option<PathBuf>,
 }
@@ -327,7 +330,14 @@ async fn gather_context(opts: &GenerateOptions, job: &Arc<ProgressJob>) -> miett
         model,
         max_tokens,
         base_url,
-        &opts.headers,
+        providers::OpenAiOptions {
+            headers: &opts.headers,
+            api: opts.openai_api.or(defaults.openai_api).unwrap_or_default(),
+            reasoning: opts
+                .openai_reasoning
+                .or(defaults.openai_reasoning)
+                .unwrap_or_default(),
+        },
     )?;
 
     let prev_tag = match &opts.prev_tag {
@@ -1378,6 +1388,8 @@ mod tests {
             provider: None,
             base_url: None,
             headers: vec![],
+            openai_api: None,
+            openai_reasoning: None,
             output: None,
             config: None,
         }

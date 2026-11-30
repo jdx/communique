@@ -3,6 +3,7 @@ use std::path::PathBuf;
 use usage_rs::{Args, Cli, Subcommands};
 
 use crate::providers::Provider;
+use crate::providers::openai::{OpenAiApi, OpenAiReasoning};
 use crate::usage;
 
 /// Generate release notes for a git tag
@@ -63,6 +64,14 @@ pub struct Generate {
     /// Custom OpenAI-compatible HTTP header (name: value); repeat to add more
     #[usage(long = "header")]
     pub headers: Vec<String>,
+
+    /// OpenAI API to call: auto uses Responses for api.openai.com and Chat Completions for custom base URLs
+    #[usage(long, choices("auto", "chat-completions", "responses"))]
+    pub openai_api: Option<OpenAiApi>,
+
+    /// Treat the OpenAI model as a reasoning model: auto detects gpt-5+ and o-series names
+    #[usage(long, choices("auto", "always", "never"))]
+    pub openai_reasoning: Option<OpenAiReasoning>,
 
     /// Write output to a file instead of stdout
     #[usage(long, short, effect = "write")]
@@ -162,6 +171,10 @@ mod tests {
             "x-one: first",
             "--header",
             "x-two: second",
+            "--openai-api",
+            "chat-completions",
+            "--openai-reasoning",
+            "never",
         ])
         .unwrap();
         let Command::Generate(g) = cli.command else {
@@ -169,6 +182,8 @@ mod tests {
         };
         assert_eq!(g.workflow.paths, ["cli", "shared"]);
         assert_eq!(g.headers, ["x-one: first", "x-two: second"]);
+        assert_eq!(g.openai_api, Some(OpenAiApi::ChatCompletions));
+        assert_eq!(g.openai_reasoning, Some(OpenAiReasoning::Never));
         assert!(matches!(
             g.workflow.channel,
             Some(crate::workflow::Channel::Stable)
@@ -184,6 +199,7 @@ mod tests {
             .is_err()
         );
         assert!(parse(&["generate", "v2", "--channel", "unknown"]).is_err());
+        assert!(parse(&["generate", "v2", "--openai-api", "completions"]).is_err());
         let cli = parse(&["publish", "release.json", "--dry-run"]).unwrap();
         assert!(matches!(
             cli.command,
