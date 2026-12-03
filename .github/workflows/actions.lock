@@ -7,7 +7,7 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
     '.github/workflows/ci-impl.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a'
+        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
         - 'swatinem/rust-cache@d1527c8f67ef9af357290475d4af4b0fab8f12e0'
     '.github/workflows/ci.yml': []
     '.github/workflows/comment-release-fixes.yml': []
@@ -22,13 +22,13 @@ workflows:
     '.github/workflows/notify-docs-failure.yml': []
     '.github/workflows/release-plz.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a'
+        - 'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
         - 'release-plz/action@66b324fd6c72d05d2a08568492ecdd62bfb8a62b'
     '.github/workflows/release.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'apple-actions/import-codesign-certs@288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
-        - 'jdx/packslip@e0340e0c1d10c90a434de2b90f3a1ba345923564'
-        - 'taiki-e/setup-cross-toolchain-action@12b7ad4acfa95a1476779d6c06699b96ec1691f8'
+        - 'jdx/packslip@9d5b1c469ba90d26b6dbd0a0162e84a95da524d5'
+        - 'taiki-e/setup-cross-toolchain-action@0375eb1d01bea430aa3202965839a7092960a23b'
         - 'taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6'
 dependencies:
     'actions/attest-build-provenance@4d101475d8b20a2381f78447822ac1eab6504dd8':
@@ -85,14 +85,14 @@ dependencies:
         commit: 'sha1-851112458b5f28a29e5bc14a690c3f283d9dcc6f'
         owner_id: 110581826
         repo_id: 321270638
-    'jdx/mise-action@90f833d396d0cc3674b631d2d225e306476c303a':
-        ref: 'v5.2.10'
-        commit: 'sha1-90f833d396d0cc3674b631d2d225e306476c303a'
+    'jdx/mise-action@924e7c586e33d7d4bae9c14e26c5d22e2beb6e78':
+        ref: 'v5.3.0'
+        commit: 'sha1-924e7c586e33d7d4bae9c14e26c5d22e2beb6e78'
         owner_id: 216188
         repo_id: 738284564
-    'jdx/packslip@e0340e0c1d10c90a434de2b90f3a1ba345923564':
-        ref: 'v1.11.4'
-        commit: 'sha1-e0340e0c1d10c90a434de2b90f3a1ba345923564'
+    'jdx/packslip@9d5b1c469ba90d26b6dbd0a0162e84a95da524d5':
+        ref: 'v1.11.5'
+        commit: 'sha1-9d5b1c469ba90d26b6dbd0a0162e84a95da524d5'
         owner_id: 216188
         repo_id: 1356006409
         uses:
@@ -121,9 +121,9 @@ dependencies:
         commit: 'sha1-1919c4a95903d2c33e4a221102edca87309fc14b'
         owner_id: 43724913
         repo_id: 442947557
-    'taiki-e/setup-cross-toolchain-action@12b7ad4acfa95a1476779d6c06699b96ec1691f8':
-        ref: 'v1.42.0'
-        commit: 'sha1-12b7ad4acfa95a1476779d6c06699b96ec1691f8'
+    'taiki-e/setup-cross-toolchain-action@0375eb1d01bea430aa3202965839a7092960a23b':
+        ref: 'v1.43.1'
+        commit: 'sha1-0375eb1d01bea430aa3202965839a7092960a23b'
         owner_id: 43724913
         repo_id: 461571383
     'taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6':
