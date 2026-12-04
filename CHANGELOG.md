@@ -156,6 +156,32 @@ _Otherwise a maintenance release: CI hardening, `mbx`/`mr-boxington` tooling upd
 
 - *(generate)* Support `communique generate HEAD --changelog` as an intentional `[Unreleased]` target — replaces the existing `## [Unreleased]` section in place instead of inserting a literal `## [HEAD]` entry, with prompt/title labels switched to "unreleased" wording and an early guard rejecting `HEAD --github-release`. ([#121](https://github.com/jdx/communique/pull/121)) (@ThomasK33)
 
+## [1.11.0](https://github.com/jdx/communique/compare/v1.10.0...v1.11.0) - 2026-12-04
+
+### Added
+
+- *(openai)* allow selecting the Responses API for custom base URLs ([#484](https://github.com/jdx/communique/pull/484))
+
+### Fixed
+
+- *(ci)* install cargo-audit via mise so CI stops failing on a stale action pin ([#488](https://github.com/jdx/communique/pull/488))
+- *(generate)* stop writing empty notes when a shallow clone hides the previous tag ([#482](https://github.com/jdx/communique/pull/482))
+
+### Other
+
+- cache builds with the mbx action instead of rust-cache ([#496](https://github.com/jdx/communique/pull/496))
+- *(deps)* bump mbx to 2.0.0 ([#495](https://github.com/jdx/communique/pull/495))
+- link discussions on push to main so merged pull requests update them again ([#493](https://github.com/jdx/communique/pull/493))
+- *(deps)* lock file maintenance ([#494](https://github.com/jdx/communique/pull/494))
+- *(release)* publish the crate with crates.io trusted publishing ([#492](https://github.com/jdx/communique/pull/492))
+- *(deps)* lock file maintenance ([#491](https://github.com/jdx/communique/pull/491))
+- *(deps)* update github actions ([#490](https://github.com/jdx/communique/pull/490))
+- *(deps)* update dependency vue to v3.5.46 ([#489](https://github.com/jdx/communique/pull/489))
+- *(deps)* update rust crate usage-rs to v7.5.0 ([#487](https://github.com/jdx/communique/pull/487))
+- *(deps)* update rust crate clx to v3.0.6 ([#486](https://github.com/jdx/communique/pull/486))
+- load hk config from hk: modules and bump hk to 2.15.0 ([#485](https://github.com/jdx/communique/pull/485))
+- *(deps)* update rust crate xx to v2.6.4 ([#468](https://github.com/jdx/communique/pull/468))
+
 ## [1.10.0](https://github.com/jdx/communique/compare/v1.9.0...v1.10.0) - 2026-11-28
 
 ### Added
