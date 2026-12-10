@@ -156,6 +156,17 @@ _Otherwise a maintenance release: CI hardening, `mbx`/`mr-boxington` tooling upd
 
 - *(generate)* Support `communique generate HEAD --changelog` as an intentional `[Unreleased]` target — replaces the existing `## [Unreleased]` section in place instead of inserting a literal `## [HEAD]` entry, with prompt/title labels switched to "unreleased" wording and an early guard rejecting `HEAD --github-release`. ([#121](https://github.com/jdx/communique/pull/121)) (@ThomasK33)
 
+## [1.11.1](https://github.com/jdx/communique/compare/v1.11.0...v1.11.1) - 2026-12-10
+
+### Other
+
+- *(ci)* update mbx action to v1.10.0 so empty cache volumes restore from the GitHub cache ([#505](https://github.com/jdx/communique/pull/505))
+- *(deps)* update release-plz/action action to v0.5.149 ([#506](https://github.com/jdx/communique/pull/506))
+- *(deps)* lock file maintenance ([#504](https://github.com/jdx/communique/pull/504))
+- *(deps)* update mise tools to latest ([#503](https://github.com/jdx/communique/pull/503))
+- *(deps)* update github actions ([#502](https://github.com/jdx/communique/pull/502))
+- *(deps)* update dependency vue to v3.5.47 ([#501](https://github.com/jdx/communique/pull/501))
+
 ## [1.11.0](https://github.com/jdx/communique/compare/v1.10.0...v1.11.0) - 2026-12-07
 
 ### Added
