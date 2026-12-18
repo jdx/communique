@@ -232,7 +232,8 @@ jobs:
             bin/communique completion "$shell" > communique.$shell
             test -s communique.$shell
             grep -Fq '__complete_word__' communique.$shell
-            bin/communique __complete_word__ --shell "$shell" --line 'communique ge' | grep -Fq -- 'generate'
+            completions=$(bin/communique __complete_word__ --shell "$shell" --line 'communique ge')
+            grep -Fq -- 'generate' <<< "$completions"
           done
           bash -n communique.bash
           zsh -n communique.zsh
