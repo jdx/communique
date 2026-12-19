@@ -156,6 +156,31 @@ _Otherwise a maintenance release: CI hardening, `mbx`/`mr-boxington` tooling upd
 
 - *(generate)* Support `communique generate HEAD --changelog` as an intentional `[Unreleased]` target — replaces the existing `## [Unreleased]` section in place instead of inserting a literal `## [HEAD]` entry, with prompt/title labels switched to "unreleased" wording and an early guard rejecting `HEAD --github-release`. ([#121](https://github.com/jdx/communique/pull/121)) (@ThomasK33)
 
+## [1.11.1](https://github.com/jdx/communique/compare/v1.11.0...v1.11.1) - 2026-12-19
+
+### Other
+
+- *(deps)* bump mbx to 2.4.0 ([#520](https://github.com/jdx/communique/pull/520))
+- set minimum_release_age = "0s" for arbitre ([#519](https://github.com/jdx/communique/pull/519))
+- use the hk arbitre builtin ([#518](https://github.com/jdx/communique/pull/518))
+- replace jactionlint with arbitre ([#516](https://github.com/jdx/communique/pull/516))
+- *(deps)* update rust crate usage-rs to v7.6.1 ([#517](https://github.com/jdx/communique/pull/517))
+- *(deps)* lock file maintenance ([#515](https://github.com/jdx/communique/pull/515))
+- *(deps)* update rust crate clx to v3.0.7 ([#514](https://github.com/jdx/communique/pull/514))
+- *(deps)* update github actions ([#512](https://github.com/jdx/communique/pull/512))
+- *(deps)* lock file maintenance ([#513](https://github.com/jdx/communique/pull/513))
+- *(deps)* update dependency hk to latest ([#511](https://github.com/jdx/communique/pull/511))
+- check daily for a week-old release to follow ([#510](https://github.com/jdx/communique/pull/510))
+- *(deps)* bump mbx to 2.2.0 ([#509](https://github.com/jdx/communique/pull/509))
+- *(deps)* bump mbx to 2.1.0 ([#508](https://github.com/jdx/communique/pull/508))
+- *(deps)* update rust crate xx to v2.7.1 ([#507](https://github.com/jdx/communique/pull/507))
+- *(ci)* update mbx action to v1.10.0 so empty cache volumes restore from the GitHub cache ([#505](https://github.com/jdx/communique/pull/505))
+- *(deps)* update release-plz/action action to v0.5.149 ([#506](https://github.com/jdx/communique/pull/506))
+- *(deps)* lock file maintenance ([#504](https://github.com/jdx/communique/pull/504))
+- *(deps)* update mise tools to latest ([#503](https://github.com/jdx/communique/pull/503))
+- *(deps)* update github actions ([#502](https://github.com/jdx/communique/pull/502))
+- *(deps)* update dependency vue to v3.5.47 ([#501](https://github.com/jdx/communique/pull/501))
+
 ## [1.11.0](https://github.com/jdx/communique/compare/v1.10.0...v1.11.0) - 2026-12-07
 
 ### Added
