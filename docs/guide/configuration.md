@@ -36,14 +36,14 @@ Default parameters for generation. All values can be overridden via CLI flags.
 
 ```toml
 [defaults]
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 max_tokens = 16384
 repo = "owner/repo"
 ```
 
 | Key | Description | Default |
 |-----|-------------|---------|
-| `model` | Model identifier | `claude-opus-5-5` |
+| `model` | Model identifier | `claude-opus-5-6` |
 | `max_tokens` | Maximum tokens permitted per model response (billing is based on actual usage) | `16384` |
 | `repo` | GitHub `owner/repo`, or a GitLab `group/subgroup/project` path when `forge = "gitlab"` (a `repo` without `forge` is treated as GitHub) | Auto-detected from git remote |
 | `forge` | `github` or `gitlab` | Auto-detected from GitLab CI or the git remote |
@@ -51,6 +51,8 @@ repo = "owner/repo"
 | `openai_api` | OpenAI API to call: `auto`, `chat-completions`, or `responses`. `auto` uses Responses for `https://api.openai.com/v1` and Chat Completions for custom base URLs. Errors from the selected API are reported, never retried on the other | `auto` |
 | `openai_reasoning` | Whether the OpenAI model is a reasoning model: `auto`, `always`, or `never`. `auto` detects `gpt-5`+ and o-series model names; set `always` for deployment names or aliases that hide a reasoning model. Reasoning models get encrypted reasoning on Responses and `max_completion_tokens` on Chat Completions | `auto` |
 | `prefetch_prs` | Include the title, author, labels and description of every pull or merge request in the release in the first prompt, so the model does not spend a turn fetching each one. Needs a forge token. Set to `false` to have the model fetch only the ones it asks for | `true` |
+
+The default model needs an Anthropic account with [30-day data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements). If your organization uses zero data retention and hasn't been approved for this model, the API returns a 400 error; set `model = "claude-opus-5-5"` instead.
 
 See the [GitLab guide](./gitlab.md) for GitLab.com and self-managed GitLab.
 

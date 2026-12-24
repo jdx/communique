@@ -236,12 +236,17 @@ Avoid marketing language.
 """
 
 [defaults]
-model = "claude-opus-5-5"
+model = "claude-opus-5-6"
 repo = "owner/repo"
 max_tokens = 16384
 ```
 
 CLI flags override config defaults.
+
+The default model, `claude-opus-5-6`, needs an Anthropic account with
+[30-day data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements).
+If your organization uses zero data retention and hasn't been approved for this
+model, set `model = "claude-opus-5-5"`.
 
 ## GitHub Actions
 
@@ -295,7 +300,7 @@ For a self-managed instance outside CI, set `forge = "gitlab"` and
 
 ```sh
 communique generate v1.2.0 --repo owner/repo
-communique generate v1.2.0 --model claude-opus-5-5
+communique generate v1.2.0 --model claude-opus-5-6
 communique generate v1.2.0 --provider openai --base-url https://api.example.com/v1
 communique generate v1.2.0 --quiet
 communique generate v1.2.0 --verbose
