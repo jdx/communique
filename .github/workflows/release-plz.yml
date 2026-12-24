@@ -130,7 +130,7 @@ jobs:
           # it needs the full history, not only the release commit.
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
           cache: false
       - name: Enhance GitHub release with communique
@@ -215,7 +215,7 @@ jobs:
       # mise.toml. Whenever one of those pins a mr-boxington version that is
       # not installed on the runner, mise cannot exec mbx and release-plz
       # fails. release-plz itself only needs rustup's cargo.
-      - uses: jdx/mise-action@138657d3802327733c2c415677eb495ff96a46ca # v5.6.0
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         if: steps.release-plz.outputs.prs_created == 'true'
         with:
           cache: false
