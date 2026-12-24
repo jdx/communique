@@ -11,9 +11,18 @@ pub mod submit_release_notes;
 use std::collections::HashMap;
 use std::path::Path;
 
-use crate::error::Result;
+use crate::error::{Error, Result};
 use crate::forge::{ForgeClient, ForgeKind};
 use crate::llm::ToolDefinition;
+
+/// Checks a ref supplied by the model before it is passed to git. No branch or
+/// tag name starts with `-`, and git would read such a value as an option.
+fn check_ref(tool: &str, git_ref: &str) -> Result<()> {
+    if git_ref.starts_with('-') {
+        return Err(Error::Tool(format!("{tool}: invalid ref: {git_ref}")));
+    }
+    Ok(())
+}
 
 /// In-memory cache for tool call results, keyed by (tool_name, input_json).
 /// Only successful results are cached. Avoids redundant file reads, git

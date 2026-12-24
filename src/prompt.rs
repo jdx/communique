@@ -13,7 +13,7 @@ pub fn system_prompt(
 You have access to tools to browse the repository:
 - read_file: Read contents of a git-tracked file (path relative to repo root)
 - list_files: List tracked files, optionally filtered by glob
-- grep: Search file contents with ripgrep
+- grep: Search the contents of git-tracked files with ripgrep
 - get_pr: Fetch GitHub PR details (title, body, labels, author)
 - get_pr_diff: Fetch the diff for a GitHub PR
 - get_issue: Fetch GitHub issue details (title, body, labels, state)

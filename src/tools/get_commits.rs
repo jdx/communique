@@ -34,6 +34,7 @@ pub fn execute(repo_root: &Path, input: &serde_json::Value) -> Result<String> {
     let from = input.get("from").and_then(|v| v.as_str());
     let to = input.get("to").and_then(|v| v.as_str()).unwrap_or("HEAD");
     let path = input.get("path").and_then(|v| v.as_str());
+    super::check_ref("get_commits", from.unwrap_or(to))?;
 
     let mut cmd = process::cmd(
         "git",
@@ -113,5 +114,22 @@ mod tests {
 
         let result = execute(repo.path(), &json!({})).unwrap();
         assert!(result.contains("initial commit"));
+    }
+
+    #[test]
+    fn test_get_commits_rejects_options() {
+        let repo = TempRepo::new();
+        repo.write_file("a.txt", "a");
+        repo.commit("init");
+
+        for input in [
+            json!({"to": "--output=out.txt"}),
+            json!({"from": "--output=out.txt", "to": "HEAD"}),
+        ] {
+            let err = execute(repo.path(), &input).unwrap_err();
+            assert!(err.to_string().contains("invalid ref"), "{err}");
+        }
+        assert!(!repo.path().join("out.txt").exists());
+        assert!(!repo.path().join("out.txt..HEAD").exists());
     }
 }

@@ -27,6 +27,7 @@ pub fn execute(repo_root: &Path, input: &serde_json::Value) -> Result<String> {
     let git_ref = input["ref"]
         .as_str()
         .ok_or_else(|| Error::Tool("git_show: missing 'ref' parameter".into()))?;
+    super::check_ref("git_show", git_ref)?;
 
     let output = process::cmd("git", ["show", "--stat", "--patch", git_ref])
         .cwd(repo_root)
@@ -68,5 +69,16 @@ mod tests {
 
         let err = execute(repo.path(), &json!({"ref": "nonexistent_ref_abc123"})).unwrap_err();
         assert!(err.to_string().contains("nonexistent_ref_abc123"));
+    }
+
+    #[test]
+    fn test_git_show_rejects_options() {
+        let repo = TempRepo::new();
+        repo.write_file("hello.txt", "hello");
+        repo.commit("init");
+
+        let err = execute(repo.path(), &json!({"ref": "--output=out.txt"})).unwrap_err();
+        assert!(err.to_string().contains("invalid ref"), "{err}");
+        assert!(!repo.path().join("out.txt").exists());
     }
 }
