@@ -110,7 +110,7 @@ fn resolve_model(opts: &GenerateOptions, defaults: &Defaults) -> String {
     opts.model
         .clone()
         .or(defaults.model.clone())
-        .unwrap_or_else(|| "claude-opus-5-5".into())
+        .unwrap_or_else(|| "claude-opus-5-6".into())
 }
 
 fn release_title_description<'a>(title: &'a str, label: &str) -> Option<&'a str> {
@@ -1894,7 +1894,7 @@ mod tests {
         let mut opts = test_opts("v1.0.0");
         let mut defaults = Defaults::default();
 
-        assert_eq!(resolve_model(&opts, &defaults), "claude-opus-5-5");
+        assert_eq!(resolve_model(&opts, &defaults), "claude-opus-5-6");
 
         defaults.model = Some("config-model".into());
         assert_eq!(resolve_model(&opts, &defaults), "config-model");

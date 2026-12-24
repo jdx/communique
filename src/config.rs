@@ -50,7 +50,7 @@ const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 #context = ""
 
 [defaults]
-#model = "claude-opus-5-5"
+#model = "claude-opus-5-6"
 #max_tokens = 16384
 #repo = "owner/repo"
 #forge = "github"  # or "gitlab"; auto-detected from the git remote or GitLab CI
