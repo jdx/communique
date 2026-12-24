@@ -2,6 +2,7 @@ use std::collections::HashSet;
 use std::path::Path;
 use std::process::Command;
 
+use base64::prelude::{BASE64_STANDARD, Engine};
 use serde_json::json;
 
 use crate::error::{Error, Result};
@@ -34,15 +35,12 @@ pub fn execute(repo_root: &Path, input: &serde_json::Value) -> Result<String> {
         .ok_or_else(|| Error::Tool("grep: missing 'pattern' parameter".into()))?;
 
     let mut cmd = Command::new("rg");
+    // JSON keeps each path separate from the matched text, whatever either holds
     cmd.args([
         "--no-config",
-        "--line-number",
-        "--no-heading",
+        "--json",
         "--max-count",
         "50",
-        // Ends each path with a NUL, so it can be told apart from the match
-        "--with-filename",
-        "--null",
         "--path-separator=/",
     ])
     // `=` keeps a value that starts with `-` from being read as an rg option
@@ -69,16 +67,26 @@ pub fn execute(repo_root: &Path, input: &serde_json::Value) -> Result<String> {
     // what read_file permits: files tracked by git.
     let tracked = tracked_files(repo_root)?;
     let mut result = String::new();
-    for line in output.stdout.split(|b| *b == b'\n') {
-        let Some(nul) = line.iter().position(|b| *b == 0) else {
+    for event in output.stdout.split(|b| *b == b'\n') {
+        if event.is_empty() {
             continue;
-        };
-        let (path, rest) = (&line[..nul], &line[nul + 1..]);
-        if tracked.contains(path) {
-            result.push_str(&String::from_utf8_lossy(path));
-            result.push(':');
-            result.push_str(&String::from_utf8_lossy(rest));
-            result.push('\n');
+        }
+        let event: serde_json::Value = serde_json::from_slice(event)
+            .map_err(|e| Error::Tool(format!("grep: unexpected rg output: {e}")))?;
+        if event["type"] != "match" {
+            continue;
+        }
+        let data = &event["data"];
+        let path = rg_bytes(&data["path"])?;
+        if tracked.contains(&path) {
+            let text = rg_bytes(&data["lines"])?;
+            let text = String::from_utf8_lossy(&text);
+            result.push_str(&format!(
+                "{}:{}:{}\n",
+                String::from_utf8_lossy(&path),
+                data["line_number"],
+                text.strip_suffix('\n').unwrap_or(&text)
+            ));
         }
     }
 
@@ -87,6 +95,17 @@ pub fn execute(repo_root: &Path, input: &serde_json::Value) -> Result<String> {
     } else {
         Ok(result)
     }
+}
+
+/// A string in rg's JSON: `text`, or base64 `bytes` when it is not valid UTF-8.
+fn rg_bytes(value: &serde_json::Value) -> Result<Vec<u8>> {
+    if let Some(text) = value["text"].as_str() {
+        return Ok(text.as_bytes().to_vec());
+    }
+    value["bytes"]
+        .as_str()
+        .and_then(|bytes| BASE64_STANDARD.decode(bytes).ok())
+        .ok_or_else(|| Error::Tool("grep: unexpected rg output".into()))
 }
 
 fn tracked_files(repo_root: &Path) -> Result<HashSet<Vec<u8>>> {
@@ -194,5 +213,30 @@ mod tests {
 
         let result = execute(repo.path(), &json!({"pattern": "hello", "glob": ".env"})).unwrap();
         assert_eq!(result, "No matches found.");
+    }
+
+    #[test]
+    #[cfg(unix)]
+    fn test_grep_file_name_with_newline() {
+        let repo = TempRepo::new();
+        repo.write_file("a.txt", "hello");
+        repo.write_file("b\nc.txt", "hello");
+        repo.commit("init");
+        repo.write_file("x\na.txt", "hello untracked");
+
+        let result = execute(repo.path(), &json!({"pattern": "hello"})).unwrap();
+        assert!(!result.contains("untracked"), "got: {result:?}");
+        assert!(result.contains("a.txt:1:hello\n"), "got: {result:?}");
+        assert!(result.contains("b\nc.txt:1:hello\n"), "got: {result:?}");
+    }
+
+    #[test]
+    fn test_grep_text_that_is_not_utf8() {
+        let repo = TempRepo::new();
+        std::fs::write(repo.path().join("a.txt"), b"caf\xe9 hello\n").unwrap();
+        repo.commit("init");
+
+        let result = execute(repo.path(), &json!({"pattern": "hello"})).unwrap();
+        assert_eq!(result, "a.txt:1:caf\u{fffd} hello\n");
     }
 }
