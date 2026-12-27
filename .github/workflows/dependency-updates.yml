@@ -1,0 +1,48 @@
+# Opens pull requests that update dependencies, tools and actions, and redoes one
+# when someone ticks the rebase box in its comment.
+name: dependency-updates
+
+# An issue_comment run holds main's secrets. The action refuses a box on a pull
+# request from a fork or from a branch that is not mise's own, and it checks out
+# main, never the pull request's code.
+# arbitre ignore=dangerous-triggers
+on:
+  schedule:
+    - cron: "27 10 * * 4"
+  workflow_dispatch:
+  issue_comment:
+    types: [edited]
+
+permissions: {}
+
+jobs:
+  dependency-updates:
+    # The action makes the same checks on a comment edit, and more. Making them
+    # here too means that other comment edits start no runner.
+    if: >-
+      github.repository == 'jdx/communique' && github.ref == 'refs/heads/main' && (
+        github.event_name != 'issue_comment' || (
+          github.event.issue.pull_request &&
+          github.event.comment.user.id == github.event.issue.user.id &&
+          github.event.sender.type != 'Bot' &&
+          contains(github.event.comment.body, '- [x] <!-- mise rebase -->') &&
+          !contains(github.event.changes.body.from, '- [x] <!-- mise rebase -->')))
+    # On the job, so that a comment edit skipped above never joins the queue.
+    concurrency:
+      group: dependency-updates
+      cancel-in-progress: false
+      queue: max
+    # The tools that the action runs get this token, never the one below.
+    permissions:
+      contents: read
+      pull-requests: read
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: jdx/mise-action/upgrade@a5ec3d509d64a7ab52a24d42140b1d69468bb72d # v5.7.1
+        with:
+          # Pull requests opened with the workflow's own token start no CI.
+          # Updating actions also needs this token to have workflow access.
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          # 2026.12.20 can update crates that pin each other to exact versions.
+          min_version: 2026.12.20
