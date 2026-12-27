@@ -30,11 +30,41 @@ run = "npm i && exec npm run docs:dev"
 [tools]
 mr-boxington = { version = "latest", minimum_release_age = "0s" }
 usage = { version = "latest", minimum_release_age = "0s" }
+# Updates .github/workflows/actions.lock along with the actions.
+gh-actions-lock = "latest"
 hk = { version = "latest", minimum_release_age = "0s" }
 pkl = "latest"
 arbitre = { version = "latest", minimum_release_age = "0s" }
 ripgrep = "latest"
 "github:rustsec/rustsec" = { version = "cargo-audit/v0.23.0", bin = "cargo-audit" }
+
+# Update pull requests, opened by .github/workflows/dependency-updates.yml.
+[upgrade_prs]
+minimum_release_age = "7d"
+
+[upgrade_prs.groups.tools]
+tools = ["*"]
+bump = true
+automerge = true
+
+[upgrade_prs.groups.cargo]
+cargo = ["*"]
+bump = true
+breaking = "separate"
+automerge = true
+
+[upgrade_prs.groups.docs]
+dir = "docs"
+npm = ["*"]
+bump = true
+breaking = "separate"
+automerge = true
+
+[upgrade_prs.groups.github-actions]
+github-actions = ["*"]
+bump = true
+breaking = "separate"
+automerge = true
 
 [wrappers.cargo]
 command = "mbx"

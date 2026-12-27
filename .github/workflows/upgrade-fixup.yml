@@ -1,0 +1,30 @@
+name: upgrade-fixup
+
+# Regenerates files on mise's dependency update pull requests: `usage` writes
+# the CLI reference, and CI fails when it is stale. See jdx/workflows for the
+# workflow implementation.
+
+on:
+  push:
+    branches: ['mise/upgrade-**']
+
+permissions: {}
+
+concurrency:
+  # false, so that the commit this makes doesn't cancel the run that made it.
+  group: ${{ github.workflow }}-caller-${{ github.ref }}
+  cancel-in-progress: false
+  queue: max
+
+jobs:
+  upgrade-fixup:
+    permissions:
+      contents: read
+    uses: jdx/workflows/.github/workflows/upgrade-fixup.yml@70c416727cc1ecd495dfc01330b7c7a120ea0e03 # v1.5.0
+    with:
+      task: render
+      paths: |
+        communique.usage.kdl
+        docs/cli
+    secrets:
+      token: ${{ secrets.RELEASE_PLZ_TOKEN }}
