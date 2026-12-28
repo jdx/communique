@@ -47,6 +47,14 @@ tools = ["*"]
 bump = true
 automerge = true
 
+# Crates jdx releases need no waiting period. This group also runs daily.
+[upgrade_prs.groups.cargo-jdx]
+cargo = ["*"]
+source_urls = ["https://github.com/jdx/*"]
+bump = true
+minimum_release_age = "0s"
+automerge = true
+
 [upgrade_prs.groups.cargo]
 cargo = ["*"]
 bump = true
@@ -62,6 +70,7 @@ automerge = true
 
 [upgrade_prs.groups.github-actions]
 github-actions = ["*"]
+age_exclude = ["jdx/workflows"]
 bump = true
 breaking = "separate"
 automerge = true

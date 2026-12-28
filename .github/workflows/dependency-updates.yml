@@ -8,7 +8,7 @@ name: dependency-updates
 # arbitre ignore=dangerous-triggers
 on:
   schedule:
-    - cron: "27 10 * * 4"
+    - cron: "27 10 * * *"
   workflow_dispatch:
   # Merging one update can leave others with conflicts, which a push redoes.
   push:
@@ -47,5 +47,8 @@ jobs:
           # Pull requests opened with the workflow's own token start no CI.
           # Updating actions also needs this token to have workflow access.
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          # The crates jdx releases. Every group runs on Thursday.
+          daily_groups: cargo-jdx
+          weekly_day: thursday
           # 2026.12.21 can redo pull requests that get merge conflicts.
           min_version: 2026.12.21
