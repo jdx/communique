@@ -65,15 +65,15 @@ mod tests {
         };
 
         assert_eq!(
-            command("init").extra.effect,
+            command("init").effect(),
             Some(usage_rs::spec::Effect::Write)
         );
         assert_eq!(
-            command("generate").extra.effect,
+            command("generate").effect(),
             Some(usage_rs::spec::Effect::Read)
         );
         assert_eq!(
-            command("sponsors").extra.effect,
+            command("sponsors").effect(),
             Some(usage_rs::spec::Effect::Read)
         );
 
@@ -81,22 +81,18 @@ mod tests {
         let init = command("init");
         assert_eq!(
             generate
-                .flags
-                .iter()
-                .find(|flag| flag.flag.longs.contains(&"github-release"))
+                .flags()
+                .find(|flag| flag.flag().longs().contains("github-release"))
                 .expect("--github-release")
-                .extra
-                .effect,
+                .effect(),
             Some(usage_rs::spec::Effect::Write),
             "a flag raises what its command does"
         );
         assert_eq!(
-            init.flags
-                .iter()
-                .find(|flag| flag.flag.longs.contains(&"force"))
+            init.flags()
+                .find(|flag| flag.flag().longs().contains("force"))
                 .expect("--force")
-                .extra
-                .effect,
+                .effect(),
             Some(usage_rs::spec::Effect::Destructive)
         );
     }
