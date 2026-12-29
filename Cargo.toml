@@ -21,7 +21,7 @@ base64 = "0.23"
 clx = { version = "3", features = ["log"] }
 console = "0.16"
 toml = "1"
-xx = "2"
+xx = "3"
 strum = { version = "0.28", features = ["derive"] }
 futures-util = { version = "0.3", default-features = false }
 
