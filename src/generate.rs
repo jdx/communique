@@ -2,6 +2,7 @@ use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
 use clx::progress::{ProgressJob, ProgressJobBuilder, ProgressStatus};
+use jdx_err::IntoDiagnostic;
 use log::info;
 
 use crate::config::Defaults;
@@ -77,14 +78,14 @@ impl GenerateOptions {
     }
 }
 
-fn validate_generate_options(opts: &GenerateOptions) -> miette::Result<()> {
+fn validate_generate_options(opts: &GenerateOptions) -> jdx_err::Result<()> {
     if opts.github_release && opts.gitlab_release {
-        return Err(miette::miette!(
+        return Err(jdx_err::err!(
             "--github-release and --gitlab-release cannot be combined"
         ));
     }
     if opts.publishes_release() && opts.tag == "HEAD" {
-        return Err(miette::miette!(
+        return Err(jdx_err::err!(
             "{} cannot be used with HEAD because HEAD is an unreleased changelog target. Use --changelog, or generate notes for a real tag.",
             opts.release_flag()
         ));
@@ -150,11 +151,11 @@ fn normalize_release_title(title: String, display_tag: &str, raw_tag: &str) -> S
     format!("{display_tag}: {description}")
 }
 
-pub async fn run(mut opts: GenerateOptions) -> miette::Result<()> {
+pub async fn run(mut opts: GenerateOptions) -> jdx_err::Result<()> {
     let root = git::repo_root()?;
     let config = match &opts.config {
-        Some(path) => config::Config::load_from(path)?,
-        None => config::Config::load(&root)?,
+        Some(path) => config::Config::load_from(path).into_diagnostic()?,
+        None => config::Config::load(&root).into_diagnostic()?,
     }
     .unwrap_or_default();
     opts.workflow.resolve(&config)?;
@@ -194,7 +195,7 @@ pub async fn run(mut opts: GenerateOptions) -> miette::Result<()> {
     }
     if let Some(path) = &opts.workflow.migration_guide {
         if parsed.review.migration_guide.trim().is_empty() {
-            return Err(miette::miette!(
+            return Err(jdx_err::err!(
                 "The model did not return the requested migration guide; no release was published."
             ));
         }
@@ -251,13 +252,16 @@ pub async fn run(mut opts: GenerateOptions) -> miette::Result<()> {
     Ok(())
 }
 
-async fn gather_context(opts: &GenerateOptions, job: &Arc<ProgressJob>) -> miette::Result<Context> {
+async fn gather_context(
+    opts: &GenerateOptions,
+    job: &Arc<ProgressJob>,
+) -> jdx_err::Result<Context> {
     let repo_root = git::repo_root()?;
     info!("repo root: {}", repo_root.display());
 
     let config = match &opts.config {
-        Some(path) => config::Config::load_from(path)?,
-        None => config::Config::load(&repo_root)?,
+        Some(path) => config::Config::load_from(path).into_diagnostic()?,
+        None => config::Config::load(&repo_root).into_diagnostic()?,
     }
     .unwrap_or_default();
     let defaults = config.defaults.unwrap_or_default();
@@ -285,7 +289,7 @@ async fn gather_context(opts: &GenerateOptions, job: &Arc<ProgressJob>) -> miett
         ForgeKind::GitLab => "--gitlab-release",
     };
     if opts.publishes_release() && opts.release_flag() != expected_flag {
-        return Err(miette::miette!(
+        return Err(jdx_err::err!(
             "{} cannot be used because {} is hosted on {}; use {expected_flag}",
             opts.release_flag(),
             repo.path,
@@ -385,7 +389,7 @@ async fn generate_notes(
     include_release_notes: bool,
     include_changelog: bool,
     job: &Arc<ProgressJob>,
-) -> miette::Result<ParsedOutput> {
+) -> jdx_err::Result<ParsedOutput> {
     let raw_log = git::log_between_paths(
         &ctx.repo_root,
         &ctx.prev_tag,
@@ -609,7 +613,8 @@ async fn generate_notes(
         require_changelog: include_changelog,
         job,
     })
-    .await?;
+    .await
+    .into_diagnostic()?;
     parsed.review.reconcile(&git_log, excluded);
     Ok(parsed)
 }
@@ -619,7 +624,7 @@ async fn publish(
     ctx: &Context,
     parsed: &ParsedOutput,
     job: &Arc<ProgressJob>,
-) -> miette::Result<()> {
+) -> jdx_err::Result<()> {
     if !opts.publishes_release() || opts.dry_run {
         return Ok(());
     }
@@ -634,7 +639,7 @@ async fn publish(
         // commit these notes describe (the tag may be missing or moved there).
         let remote_commit = client.tag_commit(&ctx.tag).await?;
         if remote_commit != ctx.target_commit {
-            return Err(miette::miette!(
+            return Err(jdx_err::err!(
                 "Tag {} on GitLab points to {remote_commit}, but these notes were generated for {}. Push the tag or regenerate before publishing.",
                 ctx.tag,
                 ctx.target_commit
@@ -894,7 +899,7 @@ fn upsert_version_changelog(
     date: &str,
     release_url: &str,
     changelog: &str,
-) -> miette::Result<String> {
+) -> jdx_err::Result<String> {
     let existing = repair_changelog_section_boundaries(existing);
     let version = changelog_version(tag);
     let header = format_version_header(&existing, version, date, release_url);
@@ -907,7 +912,7 @@ fn upsert_version_changelog(
 
     let without_existing = remove_version_section(&existing, version);
     let Some(unreleased) = find_unreleased_section(&without_existing)? else {
-        return Err(miette::miette!(
+        return Err(jdx_err::err!(
             "CHANGELOG.md exists but does not contain ## [Unreleased] or ## Unreleased; add an Unreleased section before running `communique generate {} --changelog`.",
             tag
         ));
@@ -954,7 +959,7 @@ fn read_changelog_entry_at(path: &Path, tag: &str) -> Option<String> {
     Some(contents[start..end].trim().to_string())
 }
 
-fn find_unreleased_section(contents: &str) -> miette::Result<Option<ChangelogSection>> {
+fn find_unreleased_section(contents: &str) -> jdx_err::Result<Option<ChangelogSection>> {
     let mut lines = Vec::new();
     let mut offset = 0;
     for line in contents.split_inclusive('\n') {
@@ -966,7 +971,7 @@ fn find_unreleased_section(contents: &str) -> miette::Result<Option<ChangelogSec
     let mut unreleased_index = None;
     for (index, (_, _, line)) in lines.iter().enumerate() {
         if is_unreleased_header(line) && unreleased_index.replace(index).is_some() {
-            return Err(miette::miette!(
+            return Err(jdx_err::err!(
                 "CHANGELOG.md contains multiple Unreleased sections; cannot update safely."
             ));
         }
@@ -1010,9 +1015,9 @@ fn new_unreleased_changelog(generated: &str) -> String {
     }
 }
 
-fn replace_unreleased_section(existing: &str, generated: &str) -> miette::Result<String> {
+fn replace_unreleased_section(existing: &str, generated: &str) -> jdx_err::Result<String> {
     let Some(section) = find_unreleased_section(existing)? else {
-        return Err(miette::miette!(
+        return Err(jdx_err::err!(
             "CHANGELOG.md exists but does not contain ## [Unreleased] or ## Unreleased; add an Unreleased section before running `communique generate HEAD --changelog`."
         ));
     };
@@ -1035,10 +1040,10 @@ fn replace_unreleased_section(existing: &str, generated: &str) -> miette::Result
 }
 
 #[cfg(test)]
-fn read_unreleased_section(repo_root: &Path) -> miette::Result<Option<String>> {
+fn read_unreleased_section(repo_root: &Path) -> jdx_err::Result<Option<String>> {
     read_unreleased_section_at(&repo_root.join("CHANGELOG.md"))
 }
-fn read_unreleased_section_at(path: &Path) -> miette::Result<Option<String>> {
+fn read_unreleased_section_at(path: &Path) -> jdx_err::Result<Option<String>> {
     let contents = match std::fs::read_to_string(path) {
         Ok(contents) => contents,
         Err(err) if err.kind() == std::io::ErrorKind::NotFound => return Ok(None),
@@ -1061,7 +1066,7 @@ async fn update_changelog(
     parsed: &ParsedOutput,
     dry_run: bool,
     job: &Arc<ProgressJob>,
-) -> miette::Result<()> {
+) -> jdx_err::Result<()> {
     job.prop("message", "Updating CHANGELOG.md...");
 
     let changelog_path = ctx.repo_root.join(
@@ -1115,7 +1120,7 @@ const MAX_MERGE_REQUEST_LOOKUPS: usize = 100;
 async fn change_refs(
     ctx: &Context,
     log: &str,
-) -> miette::Result<(std::collections::HashMap<String, Vec<u64>>, Vec<u64>)> {
+) -> jdx_err::Result<(std::collections::HashMap<String, Vec<u64>>, Vec<u64>)> {
     if ctx.repo.kind == ForgeKind::GitHub {
         let map = log
             .lines()
@@ -1187,7 +1192,7 @@ async fn change_refs(
                 // Without labels, a commit whose lookup failed would look
                 // like one with no merge request and slip past label rules.
                 Err(e) if rules_active(&ctx.rules) => {
-                    return Err(miette::miette!(
+                    return Err(jdx_err::err!(
                         "failed to look up the merge request for {short}, which label rules need: {e}"
                     ));
                 }
@@ -1286,13 +1291,13 @@ async fn apply_rules(
     log: &str,
     change_refs: &std::collections::HashMap<String, Vec<u64>>,
     prs: &mut std::collections::BTreeMap<u64, forge::ChangeRequest>,
-) -> miette::Result<(String, Vec<crate::workflow::Coverage>, String)> {
+) -> jdx_err::Result<(String, Vec<crate::workflow::Coverage>, String)> {
     let rules = &ctx.rules;
     if !rules_active(rules) {
         return Ok((log.into(), vec![], String::new()));
     }
     let gh = ctx.forge_client.as_ref().ok_or_else(|| {
-        miette::miette!(
+        jdx_err::err!(
             "{} is required to apply configured label rules",
             ctx.repo.kind.token_var()
         )

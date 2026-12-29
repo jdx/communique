@@ -45,7 +45,7 @@ optionally publishes the result.
 - `tools/mod.rs` dispatches the tools exposed to the agent.
 - `config.rs` loads `communique.toml`; CLI arguments override its defaults.
 
-Use `miette::Result` for diagnostics and tokio for asynchronous work. Tests use
+Use `jdx_err::Result` for diagnostics and tokio for asynchronous work. Tests use
 `wiremock` and `test_helpers::TempRepo`. Preserve the path-traversal checks in
 the `read_file` tool and URL validation in `links.rs`.
 

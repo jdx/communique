@@ -80,7 +80,7 @@ impl Config {
             let span = e.span().map(|s| s.into()).unwrap_or((0, 0).into());
             crate::error::Error::Toml {
                 message: e.message().to_string(),
-                src: miette::NamedSource::new(path.display().to_string(), contents.clone()),
+                src: jdx_err::Source::new(path.display().to_string(), contents.clone()),
                 span,
             }
         })?;
