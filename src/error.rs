@@ -64,3 +64,76 @@ pub enum Error {
 }
 
 pub type Result<T> = std::result::Result<T, Error>;
+
+#[cfg(test)]
+mod tests {
+    use jdx_err::{ColorChoice, IntoDiagnostic, Mode, Renderer};
+
+    use super::*;
+
+    #[test]
+    fn toml_error_renders_source_span_and_label() {
+        let src = "invalid = [toml\n";
+        let err: Result<()> = Err(Error::Toml {
+            message: "expected `]`".into(),
+            src: jdx_err::Source::new("communique.toml", src),
+            span: (10, 5).into(),
+        });
+        let report = err.into_diagnostic().unwrap_err();
+
+        for mode in [Mode::Friendly, Mode::Verbose] {
+            let rendered = Renderer::new()
+                .color(ColorChoice::Never)
+                .mode(mode)
+                .render(&report);
+            assert!(
+                rendered.contains("communique.toml"),
+                "mode={mode:?}:\n{rendered}"
+            );
+            assert!(
+                rendered.contains("invalid = [toml"),
+                "mode={mode:?}:\n{rendered}"
+            );
+            assert!(
+                rendered.contains("expected `]`"),
+                "mode={mode:?}:\n{rendered}"
+            );
+        }
+    }
+
+    #[test]
+    fn malformed_submission_renders_code_source_label_and_help() {
+        let received = r#"{"changelog": ""}"#;
+        let err: Result<()> = Err(Error::MalformedSubmission {
+            attempts: 3,
+            reasons: "missing field `release_title`".into(),
+            src: jdx_err::Source::new("last submit_release_notes input", received),
+            span: (0, received.len()).into(),
+        });
+        let report = err.into_diagnostic().unwrap_err();
+
+        for mode in [Mode::Friendly, Mode::Verbose] {
+            let rendered = Renderer::new()
+                .color(ColorChoice::Never)
+                .mode(mode)
+                .render(&report);
+            assert!(
+                rendered.contains("communique::malformed_submission"),
+                "mode={mode:?}:\n{rendered}"
+            );
+            assert!(
+                rendered.contains("last submit_release_notes input"),
+                "mode={mode:?}:\n{rendered}"
+            );
+            assert!(rendered.contains(received), "mode={mode:?}:\n{rendered}");
+            assert!(
+                rendered.contains("received input"),
+                "mode={mode:?}:\n{rendered}"
+            );
+            assert!(
+                rendered.contains("missing field `release_title`"),
+                "mode={mode:?}:\n{rendered}"
+            );
+        }
+    }
+}
