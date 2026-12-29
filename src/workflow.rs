@@ -1,7 +1,7 @@
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
 
-use miette::IntoDiagnostic;
+use jdx_err::IntoDiagnostic;
 use serde::{Deserialize, Serialize};
 
 use crate::forge::{ForgeClient, ForgeKind, Repo};
@@ -69,12 +69,12 @@ pub struct Rules {
 }
 
 impl WorkflowOptions {
-    pub fn resolve(&mut self, config: &crate::config::Config) -> miette::Result<()> {
+    pub fn resolve(&mut self, config: &crate::config::Config) -> jdx_err::Result<()> {
         if let Some(name) = &self.package {
             let package = config
                 .packages
                 .get(name)
-                .ok_or_else(|| miette::miette!("Unknown package '{name}' in communique.toml"))?;
+                .ok_or_else(|| jdx_err::err!("Unknown package '{name}' in communique.toml"))?;
             if self.paths.is_empty() {
                 self.paths = package.paths.clone();
             }
@@ -99,7 +99,7 @@ impl WorkflowOptions {
                     )
                 })
             {
-                return Err(miette::miette!(
+                return Err(jdx_err::err!(
                     "Paths must be relative to the repository and cannot contain '..': {}",
                     path.display()
                 ));
@@ -226,53 +226,45 @@ impl Draft {
         }
     }
 
-    pub fn write(&self, path: &Path) -> miette::Result<()> {
-        std::fs::write(
-            path,
-            format!(
-                "{}\n",
-                serde_json::to_string_pretty(self).into_diagnostic()?
-            ),
-        )
-        .into_diagnostic()
+    pub fn write(&self, path: &Path) -> jdx_err::Result<()> {
+        std::fs::write(path, format!("{}\n", serde_json::to_string_pretty(self)?))?;
+        Ok(())
     }
-    fn validate(&self) -> miette::Result<()> {
+    fn validate(&self) -> jdx_err::Result<()> {
         if self.schema_version != 1 {
-            return Err(miette::miette!(
+            return Err(jdx_err::err!(
                 "Unsupported draft schema version {}",
                 self.schema_version
             ));
         }
         if self.tag == "HEAD" || self.tag.trim().is_empty() {
-            return Err(miette::miette!(
-                "Publishing requires a release tag, not HEAD"
-            ));
+            return Err(jdx_err::err!("Publishing requires a release tag, not HEAD"));
         }
         if self.release_title.trim().is_empty() || self.release_body.trim().is_empty() {
-            return Err(miette::miette!("Draft title and body cannot be empty"));
+            return Err(jdx_err::err!("Draft title and body cannot be empty"));
         }
         if self.target_commit.len() != 40
             || !self.target_commit.bytes().all(|b| b.is_ascii_hexdigit())
         {
-            return Err(miette::miette!(
+            return Err(jdx_err::err!(
                 "Draft target_commit must be a full 40-character commit SHA"
             ));
         }
         if let Some(url) = &self.forge_url {
             if self.forge != ForgeKind::GitLab {
-                return Err(miette::miette!(
+                return Err(jdx_err::err!(
                     "Draft forge_url is only supported for GitLab drafts"
                 ));
             }
             if !(url.starts_with("https://") || url.starts_with("http://")) {
-                return Err(miette::miette!(
+                return Err(jdx_err::err!(
                     "Draft forge_url must start with https:// or http://"
                 ));
             }
         }
         self.repo_info()
             .validate()
-            .map_err(|e| miette::miette!("Draft repo is invalid: {e}"))?;
+            .map_err(|e| jdx_err::err!("Draft repo is invalid: {e}"))?;
         Ok(())
     }
 }
@@ -281,25 +273,25 @@ pub const START: &str = "<!-- communique:start -->";
 pub const END: &str = "<!-- communique:end -->";
 
 /// Locate only the managed content, sharing the same marker validation as publishing.
-fn managed_range(existing: &str) -> miette::Result<Option<std::ops::Range<usize>>> {
+fn managed_range(existing: &str) -> jdx_err::Result<Option<std::ops::Range<usize>>> {
     let starts: Vec<_> = existing.match_indices(START).collect();
     let ends: Vec<_> = existing.match_indices(END).collect();
     match (starts.as_slice(), ends.as_slice()) {
         ([], []) => Ok(None),
         ([(start, _)], [(end, _)]) if start < end => Ok(Some(start + START.len()..*end)),
-        _ => Err(miette::miette!(
+        _ => Err(jdx_err::err!(
             "Release must contain either no communique markers or exactly one ordered start/end pair"
         )),
     }
 }
 
-pub fn managed_content(existing: &str) -> miette::Result<Option<&str>> {
+pub fn managed_content(existing: &str) -> jdx_err::Result<Option<&str>> {
     Ok(managed_range(existing)?.map(|range| existing[range].trim()))
 }
 
-pub fn merge_body(existing: &str, generated: &str) -> miette::Result<String> {
+pub fn merge_body(existing: &str, generated: &str) -> jdx_err::Result<String> {
     if generated.contains(START) || generated.contains(END) {
-        return Err(miette::miette!(
+        return Err(jdx_err::err!(
             "Generated body must not contain communique section markers"
         ));
     }
@@ -325,9 +317,8 @@ pub async fn publish_draft(
     path: &Path,
     dry_run: bool,
     config: Option<&Path>,
-) -> miette::Result<()> {
-    let draft: Draft = serde_json::from_str(&std::fs::read_to_string(path).into_diagnostic()?)
-        .into_diagnostic()?;
+) -> jdx_err::Result<()> {
+    let draft: Draft = serde_json::from_str(&std::fs::read_to_string(path)?)?;
     draft.validate()?;
     if dry_run && !draft.preserve_sections {
         println!("# {}\n\n{}", draft.release_title, draft.release_body);
@@ -341,14 +332,14 @@ pub async fn publish_draft(
     let token = std::env::var(token_var)
         .ok()
         .filter(|t| !t.is_empty())
-        .ok_or_else(|| miette::miette!("{token_var} is required to read or update the release"))?;
+        .ok_or_else(|| jdx_err::err!("{token_var} is required to read or update the release"))?;
     let client = ForgeClient::new(&repo, token)?;
     publish_with_client(draft, dry_run, &client).await
 }
 
 /// GitLab instances the local setup already points at: `forge_url` in
 /// communique.toml, the GitLab CI server, and the `origin` remote's host.
-fn trusted_gitlab_urls(config: Option<&Path>) -> miette::Result<Vec<String>> {
+fn trusted_gitlab_urls(config: Option<&Path>) -> jdx_err::Result<Vec<String>> {
     let mut urls = Vec::new();
     if std::env::var("GITLAB_CI").is_ok_and(|v| v == "true")
         && let Ok(url) = std::env::var("CI_SERVER_URL")
@@ -357,8 +348,8 @@ fn trusted_gitlab_urls(config: Option<&Path>) -> miette::Result<Vec<String>> {
     }
     let root = crate::git::repo_root().ok();
     let config = match (config, &root) {
-        (Some(path), _) => crate::config::Config::load_from(path)?,
-        (None, Some(root)) => crate::config::Config::load(root)?,
+        (Some(path), _) => crate::config::Config::load_from(path).into_diagnostic()?,
+        (None, Some(root)) => crate::config::Config::load(root).into_diagnostic()?,
         (None, None) => None,
     };
     if let Some(url) = config.and_then(|c| c.defaults).and_then(|d| d.forge_url) {
@@ -376,12 +367,12 @@ fn trusted_gitlab_urls(config: Option<&Path>) -> miette::Result<Vec<String>> {
 
 /// Refuse to send `GITLAB_TOKEN` to an instance named only by the draft file,
 /// which may have been edited or come from elsewhere.
-fn check_trusted_forge_url(url: &str, trusted: &[String]) -> miette::Result<()> {
+fn check_trusted_forge_url(url: &str, trusted: &[String]) -> jdx_err::Result<()> {
     let normalize = |u: &str| u.trim_end_matches('/').to_ascii_lowercase();
     if trusted.iter().any(|t| normalize(t) == normalize(url)) {
         return Ok(());
     }
-    Err(miette::miette!(
+    Err(jdx_err::err!(
         "Draft targets {url}, which does not match forge_url in communique.toml, CI_SERVER_URL, or the origin remote; refusing to send GITLAB_TOKEN there. Set forge_url = \"{url}\" under [defaults] if this instance is trusted."
     ))
 }
@@ -390,7 +381,7 @@ async fn publish_with_client(
     draft: Draft,
     dry_run: bool,
     client: &ForgeClient,
-) -> miette::Result<()> {
+) -> jdx_err::Result<()> {
     draft.validate()?;
     // Check the tag before reading the release so the merged body below is
     // written straight after the read it is based on. Neither forge offers a
@@ -399,7 +390,7 @@ async fn publish_with_client(
     if !dry_run {
         let remote_commit = client.tag_commit(&draft.tag).await?;
         if remote_commit != draft.target_commit {
-            return Err(miette::miette!(
+            return Err(jdx_err::err!(
                 "Tag {} now resolves to {}, but this draft was generated for {}. Regenerate and review the draft before publishing.",
                 draft.tag,
                 remote_commit,
@@ -411,7 +402,7 @@ async fn publish_with_client(
     // GitHub releases are created by the release workflow (often as drafts);
     // GitLab tags usually have no release yet, so one is created on publish.
     if release.is_none() && client.kind() == ForgeKind::GitHub {
-        return Err(miette::miette!("No GitHub release found for {}", draft.tag));
+        return Err(jdx_err::err!("No GitHub release found for {}", draft.tag));
     }
     let body = if draft.preserve_sections {
         merge_body(

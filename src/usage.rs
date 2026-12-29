@@ -17,7 +17,7 @@ fn generate_to_string() -> String {
 }
 
 impl Usage {
-    pub fn run(&self) -> miette::Result<()> {
+    pub fn run(&self) -> jdx_err::Result<()> {
         println!("{}", generate_to_string());
         Ok(())
     }

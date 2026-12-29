@@ -264,7 +264,7 @@ pub async fn run(ctx: AgentContext<'_>) -> Result<ParsedOutput> {
                 return Err(Error::MalformedSubmission {
                     attempts: malformed_submission_count,
                     reasons: malformed_reasons.join("\n  - "),
-                    src: miette::NamedSource::new("last submit_release_notes input", received),
+                    src: jdx_err::Source::new("last submit_release_notes input", received),
                     span,
                 });
             }
@@ -996,7 +996,7 @@ mod tests {
         );
         let msg = err.to_string();
         assert!(msg.contains("malformed 3 times"), "message: {msg}");
-        // The specific reasons live in the miette help text, not the short
+        // The specific reasons live in the diagnostic help text, not the short
         // Display string. All three missing fields should be listed — verifies
         // that parse_submission collects every field's error rather than
         // short-circuiting on the first.

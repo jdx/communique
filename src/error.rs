@@ -1,6 +1,4 @@
-#![allow(unused_assignments)]
-
-use miette::Diagnostic;
+use jdx_err::Diagnostic;
 use thiserror::Error;
 
 #[derive(Debug, Error, Diagnostic)]
@@ -31,9 +29,9 @@ pub enum Error {
     Toml {
         message: String,
         #[source_code]
-        src: miette::NamedSource<String>,
+        src: jdx_err::Source,
         #[label("{message}")]
-        span: miette::SourceSpan,
+        span: jdx_err::Span,
     },
 
     #[error("submit_release_notes was malformed {attempts} times")]
@@ -47,9 +45,9 @@ pub enum Error {
         attempts: usize,
         reasons: String,
         #[source_code]
-        src: miette::NamedSource<String>,
+        src: jdx_err::Source,
         #[label("received input")]
-        span: miette::SourceSpan,
+        span: jdx_err::Span,
     },
 
     #[error(transparent)]

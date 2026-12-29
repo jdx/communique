@@ -20,16 +20,22 @@ mod workflow;
 #[cfg(test)]
 mod test_helpers;
 
+use std::process::ExitCode;
 use std::time::Duration;
 
+use jdx_err::{Mode, PanicHook, Renderer};
 use log::LevelFilter;
-use miette::IntoDiagnostic;
 
 use cli::{Cli, Command};
 use config::Config;
 
 #[tokio::main]
-async fn main() -> miette::Result<()> {
+async fn main() -> ExitCode {
+    PanicHook::new()
+        .app("communique", env!("CARGO_PKG_VERSION"))
+        .issues_url("https://github.com/jdx/communique/issues")
+        .install();
+
     let cli = Cli::parse();
 
     if cli.quiet {
@@ -52,12 +58,13 @@ async fn main() -> miette::Result<()> {
     }
 
     let result = match cli.command {
-        Command::Completion { shell } => {
-            let shell = usage_rs::complete::Shell::from_name(&shell)
-                .ok_or_else(|| miette::miette!("unsupported shell: {shell}"))?;
-            print!("{}", Cli::completion_script(shell));
-            Ok(())
-        }
+        Command::Completion { shell } => match usage_rs::complete::Shell::from_name(&shell) {
+            Some(shell) => {
+                print!("{}", Cli::completion_script(shell));
+                Ok(())
+            }
+            None => Err(jdx_err::err!("unsupported shell: {shell}")),
+        },
         Command::Usage(usage) => usage.run(),
         Command::Sponsors => sponsors(),
         Command::Publish { draft, dry_run } => {
@@ -90,10 +97,16 @@ async fn main() -> miette::Result<()> {
     };
 
     clx::progress::flush();
-    result
+    Renderer::new()
+        .mode(if cli.verbose {
+            Mode::Verbose
+        } else {
+            Mode::Friendly
+        })
+        .handle_exit(result)
 }
 
-fn init(force: bool) -> miette::Result<()> {
+fn init(force: bool) -> jdx_err::Result<()> {
     let repo_root = git::repo_root()?;
     let path = repo_root.join("communique.toml");
 
@@ -101,8 +114,8 @@ fn init(force: bool) -> miette::Result<()> {
         return Err(error::Error::Config(format!(
             "{} already exists (use --force to overwrite)",
             path.display()
-        )))
-        .into_diagnostic();
+        ))
+        .into());
     }
 
     xx::file::write(&path, Config::template())?;
@@ -110,7 +123,7 @@ fn init(force: bool) -> miette::Result<()> {
     Ok(())
 }
 
-fn sponsors() -> miette::Result<()> {
+fn sponsors() -> jdx_err::Result<()> {
     println!(
         "communique and the jdx.dev open source tools are sponsored by:\n\n  entire.io - https://entire.io\n  Omacom Foundation - https://omarchy.org/patrons/\n\nView all sponsors: https://jdx.dev/sponsors.html"
     );
