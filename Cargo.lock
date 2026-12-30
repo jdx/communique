@@ -159,6 +159,7 @@ dependencies = [
  "console",
  "futures-util",
  "getrandom 0.4.4",
+ "http",
  "jdx-err",
  "log",
  "regex",

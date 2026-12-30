@@ -44,9 +44,46 @@ where
     retry_request_with_config(context, &config, request_fn).await
 }
 
+/// Like `retry_request`, but returns a 429 at once when `is_final` recognizes
+/// from its body that waiting doesn't help.
+pub async fn retry_request_unless<F, Fut>(
+    context: &str,
+    is_final: fn(reqwest::StatusCode, &str) -> bool,
+    request_fn: F,
+) -> Result<reqwest::Response>
+where
+    F: Fn() -> Fut + Send,
+    Fut: Future<Output = std::result::Result<reqwest::Response, reqwest::Error>> + Send,
+{
+    retry(context, &RetryConfig::default(), Some(is_final), request_fn).await
+}
+
+/// Reads the body, and returns it with a response that still has it.
+async fn read_body(resp: reqwest::Response) -> Result<(reqwest::Response, String)> {
+    let (status, headers) = (resp.status(), resp.headers().clone());
+    let body = resp.text().await?;
+    let mut copy = http::Response::new(body.clone());
+    *copy.status_mut() = status;
+    *copy.headers_mut() = headers;
+    Ok((copy.into(), body))
+}
+
 pub async fn retry_request_with_config<F, Fut>(
     context: &str,
     config: &RetryConfig,
+    request_fn: F,
+) -> Result<reqwest::Response>
+where
+    F: Fn() -> Fut + Send,
+    Fut: Future<Output = std::result::Result<reqwest::Response, reqwest::Error>> + Send,
+{
+    retry(context, config, None, request_fn).await
+}
+
+async fn retry<F, Fut>(
+    context: &str,
+    config: &RetryConfig,
+    is_final: Option<fn(reqwest::StatusCode, &str) -> bool>,
     request_fn: F,
 ) -> Result<reqwest::Response>
 where
@@ -59,7 +96,16 @@ where
         let result = request_fn().await;
 
         match result {
-            Ok(resp) if is_retryable_status(resp.status()) => {
+            Ok(mut resp) if is_retryable_status(resp.status()) => {
+                if let Some(is_final) = is_final
+                    && resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
+                {
+                    let body;
+                    (resp, body) = read_body(resp).await?;
+                    if is_final(resp.status(), &body) {
+                        return Ok(resp);
+                    }
+                }
                 if attempt == config.max_retries {
                     return Ok(resp);
                 }

@@ -25,6 +25,7 @@ xx = "3"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
 getrandom = "0.4"
+http = "1"
 futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]

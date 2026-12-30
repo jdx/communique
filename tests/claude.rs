@@ -33,6 +33,13 @@ emit(type="system", subtype="init", apiKeySource="none")
 if scenario == "plan-limit":
     emit(type="rate_limit_event", rate_limit_info={"status": "rejected"})
     finish("You've hit your weekly limit · resets Mon 12:00am", True, error="rate_limit")
+if scenario == "plan-limit-without-result":
+    emit(type="rate_limit_event", rate_limit_info={"status": "rejected"})
+    sys.exit(1)
+if scenario == "plan-limit-on-stderr":
+    sys.exit("You've hit your session limit · resets 3pm")
+if scenario == "crash":
+    sys.exit("Segmentation fault")
 if scenario == "short-limit":
     finish("API Error: Server is temporarily limiting requests", True, error="rate_limit")
 if scenario == "signed-out":
@@ -196,7 +203,12 @@ async fn subscription_uses_communiques_tools_and_no_api_credentials() {
 
 #[tokio::test]
 async fn api_takes_over_when_the_plan_is_used_up() {
-    for scenario in ["plan-limit", "extra-usage"] {
+    for scenario in [
+        "plan-limit",
+        "plan-limit-without-result",
+        "plan-limit-on-stderr",
+        "extra-usage",
+    ] {
         let (setup, api) = (Setup::new(scenario), working_api().await);
         let output = setup.generate("subscription,api", &api).await;
         let (stdout, stderr) = text(&output);
@@ -223,9 +235,25 @@ async fn subscription_takes_over_when_the_api_budget_is_used_up() {
 }
 
 #[tokio::test]
+async fn monthly_cap_is_not_retried() {
+    let cap = json!({ "type": "error", "error": {
+        "type": "rate_limit_error",
+        "message": "You have reached your API usage limits: ...",
+        "details": { "error_code": "enforced_spend_limit_reached" },
+    }});
+    let (setup, api) = (Setup::new("works"), api(429, cap).await);
+    let output = setup.generate("api,subscription", &api).await;
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("From claude"), "{stdout}");
+    assert_eq!(requests(&api).await, 1);
+}
+
+#[tokio::test]
 async fn other_failures_do_not_switch() {
     for (scenario, message) in [
         ("short-limit", "temporarily limiting"),
+        ("crash", "Segmentation fault"),
         ("signed-out", "Not logged in"),
         ("console", "signed in with api_key"),
     ] {

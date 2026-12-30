@@ -22,6 +22,7 @@ use serde::Deserialize;
 use serde_json::{Value, json};
 use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
 use tokio::net::{TcpListener, TcpStream};
+use tokio::sync::Notify;
 
 use crate::agent::{self, MAX_ITERATIONS, MAX_MALFORMED_SUBMISSIONS};
 use crate::error::{Error, Result};
@@ -37,6 +38,12 @@ const RELAY_TOKEN: &str = "COMMUNIQUE_MCP_TOKEN";
 const SILENCE_LIMIT: Duration = Duration::from_secs(15 * 60);
 /// How long to wait for the token counts once the notes are there.
 const FINISH_LIMIT: Duration = Duration::from_secs(30);
+
+/// How long `claude` may stay silent before and after the notes are accepted.
+struct SilenceLimits {
+    before: Duration,
+    after: Duration,
+}
 
 /// A way to pay for Claude.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize, strum::Display, strum::EnumString)]
@@ -230,12 +237,20 @@ impl ClaudeProgram {
                 let _ = stdin.write_all(user_message.as_bytes()).await;
                 drop(stdin);
             };
-            let read = read_events(BufReader::new(stdout), stop_at_extra_usage, || {
-                server.has_notes()
-            });
+            let limits = SilenceLimits {
+                before: SILENCE_LIMIT,
+                after: FINISH_LIMIT,
+            };
+            let read = read_events(
+                BufReader::new(stdout),
+                stop_at_extra_usage,
+                limits,
+                &server.accepted,
+                || server.has_notes(),
+            );
             tokio::join!(write, read).1
         };
-        let report = tokio::select! {
+        let mut report = tokio::select! {
             report = session => report?,
             err = server.serve(&listener, &token) => return Err(err),
         };
@@ -245,10 +260,18 @@ impl ClaudeProgram {
             parsed.usage = report.usage;
             return Ok(parsed);
         }
+        if report.text.trim().is_empty() {
+            stderr.rewind()?;
+            let mut bytes = Vec::new();
+            stderr.read_to_end(&mut bytes)?;
+            let text = String::from_utf8_lossy(&bytes);
+            let start = text.floor_char_boundary(text.len().saturating_sub(2000));
+            report.text = text[start..].trim().to_string();
+        }
         if let Some(reason) = report.limit() {
             return Err(Error::LimitReached(reason));
         }
-        if !report.failed
+        if report.succeeded()
             && let Some(parsed) = output::parse_text_fallback(&report.text)
         {
             log::warn!("model did not call submit_release_notes; falling back to text parsing");
@@ -259,14 +282,6 @@ impl ClaudeProgram {
         }
         let mut reason = report.text;
         if reason.trim().is_empty() {
-            stderr.rewind()?;
-            let mut bytes = Vec::new();
-            stderr.read_to_end(&mut bytes)?;
-            let text = String::from_utf8_lossy(&bytes);
-            let start = text.floor_char_boundary(text.len().saturating_sub(2000));
-            reason = text[start..].trim().to_string();
-        }
-        if reason.is_empty() {
             reason = "it finished without submitting release notes".into();
         }
         Err(Error::Llm(format!("`claude` failed: {reason}")))
@@ -296,6 +311,8 @@ fn random_token() -> Result<String> {
 #[derive(Debug, Default)]
 struct Report {
     text: String,
+    /// Whether the last event came, which says how the run ended.
+    finished: bool,
     failed: bool,
     /// Category of the last failed model request, e.g. `rate_limit`.
     error: Option<String>,
@@ -306,13 +323,17 @@ struct Report {
 }
 
 impl Report {
+    fn succeeded(&self) -> bool {
+        self.finished && !self.failed
+    }
+
     /// The reason when a limit that waiting a moment doesn't lift was reached.
     /// An ordinary rate limit and a failed sign-in are not such limits.
     fn limit(&self) -> Option<String> {
         if self.extra_usage {
             return Some("the plan's included usage is used up".into());
         }
-        if !self.failed {
+        if self.succeeded() {
             return None;
         }
         let known_message = (self.text.contains("You've hit your") && self.text.contains("limit"))
@@ -320,10 +341,13 @@ impl Report {
         let reached = match self.error.as_deref() {
             Some("billing_error") => true,
             Some("rate_limit") => self.rejected || known_message,
-            None => known_message,
+            None => known_message || (self.rejected && !self.finished),
             Some(_) => false,
         };
-        reached.then(|| self.text.trim().to_string())
+        reached.then(|| match self.text.trim() {
+            "" => "the plan's usage limit".into(),
+            text => text.to_owned(),
+        })
     }
 
     fn apply(&mut self, event: &Value) {
@@ -337,6 +361,7 @@ impl Report {
                 self.error = event["error"].as_str().map(str::to_owned);
             }
             Some("result") => {
+                self.finished = true;
                 self.failed = event["is_error"] == true || event["subtype"] != "success";
                 self.text = match event["result"].as_str() {
                     Some(text) => text.to_owned(),
@@ -367,17 +392,24 @@ impl Report {
 async fn read_events(
     stdout: impl tokio::io::AsyncBufRead + Unpin,
     stop_at_extra_usage: bool,
+    limits: SilenceLimits,
+    accepted: &Notify,
     has_notes: impl Fn() -> bool,
 ) -> Result<Report> {
     let mut report = Report::default();
     let mut lines = stdout.lines();
     loop {
         let limit = if has_notes() {
-            FINISH_LIMIT
+            limits.after
         } else {
-            SILENCE_LIMIT
+            limits.before
         };
-        let line = match tokio::time::timeout(limit, lines.next_line()).await {
+        let line = tokio::select! {
+            line = tokio::time::timeout(limit, lines.next_line()) => line,
+            // Start waiting again, with the shorter limit.
+            () = accepted.notified() => continue,
+        };
+        let line = match line {
             Ok(line) => line?,
             Err(_) if has_notes() => None,
             Err(_) => return Err(Error::Llm("`claude` stopped responding".into())),
@@ -418,6 +450,8 @@ struct ToolServer<'a> {
     ctx: ClaudeContext<'a>,
     cache: RefCell<tools::ToolCache>,
     submissions: RefCell<Submissions>,
+    /// Signals that the notes are there.
+    accepted: Notify,
 }
 
 impl<'a> ToolServer<'a> {
@@ -426,6 +460,7 @@ impl<'a> ToolServer<'a> {
             ctx,
             cache: RefCell::default(),
             submissions: RefCell::default(),
+            accepted: Notify::new(),
         }
     }
 
@@ -574,6 +609,7 @@ impl<'a> ToolServer<'a> {
                     &submissions.malformed,
                 )?;
                 submissions.accepted = Some(salvaged);
+                self.accepted.notify_one();
                 return Ok((ACCEPTED.into(), false));
             }
             Err(err) => return Err(err),
@@ -585,6 +621,7 @@ impl<'a> ToolServer<'a> {
             }
         }
         self.submissions.borrow_mut().accepted = Some(parsed);
+        self.accepted.notify_one();
         Ok((ACCEPTED.into(), false))
     }
 }
@@ -625,5 +662,33 @@ fn pass_on(mut from: impl Read, mut to: impl Write) -> std::io::Result<()> {
             Err(err) if err.kind() == std::io::ErrorKind::Interrupted => {}
             Err(err) => return Err(err),
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use std::cell::Cell;
+
+    use super::*;
+
+    #[tokio::test]
+    async fn accepted_notes_end_a_long_wait() {
+        let (stdout, _open) = tokio::io::duplex(64);
+        let (accepted, has_notes) = (Notify::new(), Cell::new(false));
+        let limits = SilenceLimits {
+            before: Duration::from_secs(3600),
+            after: Duration::from_millis(20),
+        };
+        let read = read_events(BufReader::new(stdout), false, limits, &accepted, || {
+            has_notes.get()
+        });
+        let accept = async {
+            tokio::time::sleep(Duration::from_millis(20)).await;
+            has_notes.set(true);
+            accepted.notify_one();
+        };
+        let both = async { tokio::join!(read, accept).0 };
+        let report = tokio::time::timeout(Duration::from_secs(10), both).await;
+        assert!(!report.expect("still waiting").unwrap().finished);
     }
 }

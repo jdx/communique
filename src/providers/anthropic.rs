@@ -175,7 +175,7 @@ impl AnthropicProvider {
         request: &MessagesRequest,
         access_token: Option<&str>,
     ) -> Result<reqwest::Response> {
-        crate::retry::retry_request("Anthropic API", || {
+        crate::retry::retry_request_unless("Anthropic API", is_lasting_limit, || {
             let req = self
                 .client
                 .post(format!("{}/v1/messages", self.base_url))
