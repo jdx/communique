@@ -12,10 +12,21 @@ const MERGE_ATTEMPTS: usize = 5;
 pub struct FinishOptions {
     /// Version or tag. Found by itself when only one release is waiting.
     pub version: Option<String>,
+    /// Merge only this commit, not one that was pushed later.
+    pub tested_commit: Option<String>,
     pub dry_run: bool,
 }
 
 pub async fn finish(ctx: &Context, opts: &FinishOptions) -> Result<Outcome> {
+    let tested = opts.tested_commit.as_deref();
+    // An empty or a short value must not turn the check off.
+    if let Some(sha) = tested
+        && !(matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()))
+    {
+        return Err(Error::Config(format!(
+            "the tested commit has to be a full commit hash, got '{sha}'"
+        )));
+    }
     ctx.repo.fetch(&ctx.base)?;
     let release = match &opts.version {
         Some(name) => {
@@ -76,6 +87,11 @@ pub async fn finish(ctx: &Context, opts: &FinishOptions) -> Result<Outcome> {
             release.tag
         ))
     })?;
+    if let Some(sha) = tested
+        && !sha.eq_ignore_ascii_case(&head)
+    {
+        return Err(untested_error(&release, &branch, sha, &head));
+    }
     if head != pr.head.sha {
         return Err(Error::Git(format!(
             "{branch} changed while this command ran. Run it again"
@@ -112,7 +128,7 @@ pub async fn finish(ctx: &Context, opts: &FinishOptions) -> Result<Outcome> {
         "chore: merge {} back into {} (#{})",
         release.tag, ctx.base, pr.number
     );
-    let merge_commit = merge(ctx, pr.number, &head, &title, &release, &branch).await?;
+    let merge_commit = merge(ctx, pr.number, &head, &title, &release, &branch, tested).await?;
     // The tag is only part of the history with a real merge commit.
     if !ctx.api.commit_parents(&merge_commit).await?.contains(&head) {
         return Err(Error::GitHub(format!(
@@ -180,6 +196,7 @@ async fn merge(
     title: &str,
     release: &PublishedRelease,
     branch: &str,
+    tested: Option<&str>,
 ) -> Result<String> {
     let mut attempt = 1;
     loop {
@@ -199,10 +216,14 @@ async fn merge(
             Merge::Refused(reason) => {
                 // The base branch may have gained a conflict since the first look.
                 ctx.repo.fetch(&ctx.base)?;
-                if ctx.repo.remote_branch(branch)?.as_deref() != Some(head) {
-                    return Err(Error::Git(format!(
-                        "{branch} changed while this command ran. Run it again"
-                    )));
+                let now = ctx.repo.remote_branch(branch)?;
+                if now.as_deref() != Some(head) {
+                    return Err(match (tested, now) {
+                        (Some(sha), Some(now)) => untested_error(release, branch, sha, &now),
+                        _ => Error::Git(format!(
+                            "{branch} changed while this command ran. Run it again"
+                        )),
+                    });
                 }
                 let conflicts = ctx.repo.conflicts(&ctx.repo.base_ref(&ctx.base), head)?;
                 if !conflicts.is_empty() {
@@ -217,6 +238,18 @@ async fn merge(
             }
         }
     }
+}
+
+fn untested_error(release: &PublishedRelease, branch: &str, tested: &str, head: &str) -> Error {
+    Error::Git(format!(
+        "{branch} is at {}, but the tested commit is {}. Nothing was merged. \
+         {} stays published. When the checks of the newest commit have passed, \
+         run `communique release finish {}` for that one",
+        short(head),
+        short(tested),
+        release.tag,
+        release.version,
+    ))
 }
 
 fn conflict_error(

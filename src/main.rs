@@ -132,6 +132,7 @@ async fn release(
                 .into_diagnostic()?;
             let options = release::FinishOptions {
                 version: args.version,
+                tested_commit: args.tested_commit,
                 dry_run: args.dry_run,
             };
             (release::finish(&ctx, &options).await?, args.json)

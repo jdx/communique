@@ -35,6 +35,15 @@ start)
   fi
   ;;
 finish)
+  tested=${INPUT_TESTED_COMMIT:-}
+  # A run on the release branch has tested its own commit. On another branch,
+  # the commit of the run says nothing about the release.
+  if [[ -z $tested && ${GITHUB_REF:-} == refs/heads/release/* ]]; then
+    tested=$GITHUB_SHA
+  fi
+  if [[ -n $tested ]]; then
+    args+=(--tested-commit "$tested")
+  fi
   if [[ -n ${INPUT_RELEASE:-} ]]; then
     args+=(-- "$INPUT_RELEASE")
   fi

@@ -18,7 +18,7 @@ run() {
   local command=$1
   shift
   : >"$dir/output"
-  env COMMUNIQUE="$dir/communique" ARGS_FILE="$dir/args" GITHUB_OUTPUT="$dir/output" \
+  env -u GITHUB_REF -u GITHUB_SHA COMMUNIQUE="$dir/communique" ARGS_FILE="$dir/args" GITHUB_OUTPUT="$dir/output" \
     GITHUB_STEP_SUMMARY="$dir/summary" GITHUB_TOKEN=app BUILT_IN_TOKEN=built-in "$@" \
     ./run.sh "$command" >"$dir/log" 2>&1
 }
@@ -41,6 +41,19 @@ expect "$dir/log" "::warning::"
 
 run finish INPUT_RELEASE=--help INPUT_DRY_RUN=true
 expect "$dir/args" '[release][finish][--json][--dry-run][--][--help]'
+
+run finish GITHUB_REF=refs/heads/release/1.3.0 GITHUB_SHA=abc
+expect "$dir/args" '[release][finish][--json][--tested-commit][abc]'
+
+run finish GITHUB_REF=refs/heads/release/1.3.0 GITHUB_SHA=abc INPUT_TESTED_COMMIT=def INPUT_RELEASE=1.3.0
+expect "$dir/args" '[release][finish][--json][--tested-commit][def][--][1.3.0]'
+
+# The commit of a scheduled run on main isn't the release.
+run finish GITHUB_REF=refs/heads/main GITHUB_SHA=abc
+if grep -q tested-commit "$dir/args"; then
+  echo "a run on main should not name a tested commit"
+  exit 1
+fi
 
 for bad in 'INPUT_DRY_RUN=yes' 'STUB_EXIT=1'; do
   if run start "$bad"; then

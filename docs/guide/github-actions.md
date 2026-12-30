@@ -266,8 +266,15 @@ release it. Use the other token if nothing else is merged soon.
 |-------|-------------|
 | `token` | Token for the API. Required |
 | `version` | Exact communiqué version. The default is the version of the action |
+| `tested-commit` | Full hash of the commit whose checks passed. If the release branch is at another one, nothing is merged and the step fails. On a release branch, the default is the commit of the workflow run |
 | `release` | Version or tag to merge back. Found by itself when one release is waiting |
 | `dry-run` | `true` changes nothing on GitHub |
+
+**Which commit it merges:** in a workflow that runs on the release branch, the action
+only merges the commit of that run (`github.sha`). Let the job need the checks, and
+nothing untested reaches `main`: a newer push gets its own run. On another branch,
+for example on a schedule on `main`, the action can't know what was tested and
+merges the newest commit of the release branch, unless you set `tested-commit`.
 
 The outputs are the same, and `merge-commit`. `status` is `merged`,
 `already-merged`, `nothing` or `dry-run`.

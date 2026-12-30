@@ -135,6 +135,25 @@ commit is on the release branch. Then it merges the pull request into the newest
 `main` with a merge commit. When no release is waiting, it does nothing and
 succeeds, so it can run on a schedule.
 
+### Only merge what was tested
+
+Without more options, `release finish` merges the newest commit on the release
+branch, also one that was pushed after the checks ran. Name the commit that passed:
+
+```sh
+communique release finish --tested-commit "$GITHUB_SHA"
+```
+
+If the branch is at another commit, nothing is merged and the command fails. This
+also holds for a push that arrives while the command runs. The release stays
+published. Run the command for the newer commit once its checks have passed. In a
+workflow that runs on `release/**`, the push starts that run by itself.
+
+The value has to be the full hash. The `release-finish` action passes the commit of
+its workflow run by itself when the workflow runs on a release branch.
+
+### A real merge commit
+
 **It has to be a merge commit.** After a squash or a rebase, the tag wouldn't be
 part of `main`, and changelog tools would lose track of the last release. Allow
 merge commits in the repository settings, and in the branch ruleset if it limits

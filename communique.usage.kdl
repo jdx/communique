@@ -124,6 +124,9 @@ Finish a published release: merge its pull request back with a merge commit
 
 Checks that the release tag points to the release commit. On a conflict it merges nothing and lists the files.
 """#
+        flag --tested-commit help="Full hash of the commit whose checks passed; refuse if the release branch is at another one" {
+            arg <TESTED_COMMIT>
+        }
         flag "-n --dry-run" help="Check the release and look for conflicts without merging"
         flag --json help="Print the result as JSON"
         flag --repo help="GitHub owner/repo (auto-detected from git remote)" {
