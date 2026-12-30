@@ -595,10 +595,16 @@ async fn generate_notes(
     // GitHub the `(#123)` suffix comes from the merge itself. On GitLab a
     // `!123` in a commit message is free text that may name a merge request
     // that doesn't exist, so only numbers the API reported count.
-    let known_links: Vec<String> =
+    let mut known_links: Vec<String> =
         known_change_requests(ctx.repo.kind, &pr_numbers, &confirmed_refs)
             .map(|n| ctx.repo.change_request_url(n))
             .collect();
+    // The notes can be written before the tag is pushed. The links to the new
+    // release, one of which the prompt asks for, only work after that.
+    if !ctx.is_unreleased_head() {
+        known_links.push(ctx.repo.compare_url(&ctx.prev_tag, &ctx.tag));
+        known_links.push(ctx.repo.release_url(&ctx.tag));
+    }
 
     let mut parsed = agent::run(agent::AgentContext {
         client: &*ctx.client,

@@ -93,6 +93,14 @@ impl Repo {
         }
     }
 
+    /// Web page that compares two tags.
+    pub fn compare_url(&self, from: &str, to: &str) -> String {
+        match self.kind {
+            ForgeKind::GitHub => format!("{}/compare/{from}...{to}", self.web_url()),
+            ForgeKind::GitLab => format!("{}/-/compare/{from}...{to}", self.web_url()),
+        }
+    }
+
     pub fn release_url(&self, tag: &str) -> String {
         match self.kind {
             ForgeKind::GitHub => {
@@ -577,6 +585,18 @@ mod tests {
         assert_eq!(
             Repo::gitlab("group/proj", "https://gitlab.com/").change_request_url(12),
             "https://gitlab.com/group/proj/-/merge_requests/12"
+        );
+    }
+
+    #[test]
+    fn compare_urls_follow_the_forge() {
+        assert_eq!(
+            Repo::github("o/r").compare_url("v1.0.0", "v1.1.0"),
+            "https://github.com/o/r/compare/v1.0.0...v1.1.0"
+        );
+        assert_eq!(
+            Repo::gitlab("group/proj", "https://gitlab.com/").compare_url("v1.0.0", "v1.1.0"),
+            "https://gitlab.com/group/proj/-/compare/v1.0.0...v1.1.0"
         );
     }
 

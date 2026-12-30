@@ -139,3 +139,74 @@ fn publish_rejects_unreadable_invalid_and_unauthenticated_drafts() {
     assert!(!result.status.success());
     assert!(String::from_utf8_lossy(&result.stderr).contains("GITHUB_TOKEN is required"));
 }
+
+/// Notes are often written before the tag is pushed, and the forge has no
+/// comparison with it yet.
+#[tokio::test]
+async fn links_to_the_release_itself_work_before_its_tag_exists() {
+    let server = MockServer::start().await;
+    let dir = tempfile::tempdir().unwrap();
+    let repo = dir.path();
+    let git = |args: &[&str]| {
+        let out = Command::new("git")
+            .args(args)
+            .current_dir(repo)
+            .output()
+            .unwrap();
+        assert!(
+            out.status.success(),
+            "{}",
+            String::from_utf8_lossy(&out.stderr)
+        );
+    };
+    git(&["init"]);
+    git(&["config", "user.name", "Test"]);
+    git(&["config", "user.email", "test@example.com"]);
+    git(&["commit", "--allow-empty", "-m", "Initial"]);
+    git(&["tag", "v1.0.0"]);
+    git(&["commit", "--allow-empty", "-m", "User feature"]);
+    std::fs::write(
+        repo.join("communique.toml"),
+        format!(
+            "[defaults]\nforge = \"gitlab\"\nforge_url = \"{}\"\n",
+            server.uri()
+        ),
+    )
+    .unwrap();
+
+    let links = format!(
+        "{0}/group/proj/-/compare/v1.0.0...v2.0.0 {0}/group/proj/-/releases/v2.0.0",
+        server.uri()
+    );
+    // A second request would mean that the model was asked to fix the links.
+    Mock::given(method("POST"))
+        .and(path("/chat/completions"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "choices": [{"message": {"content": null, "tool_calls": [{
+                "id": "submit", "type": "function", "function": {
+                    "name": "submit_release_notes",
+                    "arguments": serde_json::to_string(&json!({
+                        "release_title": "New feature", "release_body": links, "changelog": "",
+                    })).unwrap()
+                }
+            }]}, "finish_reason": "tool_calls"}],
+            "usage": {"prompt_tokens": 10, "completion_tokens": 10}
+        })))
+        .expect(1)
+        .mount(&server)
+        .await;
+
+    let result = Command::new(env!("CARGO_BIN_EXE_communique"))
+        .current_dir(repo)
+        .args(["generate", "v2.0.0", "--repo", "group/proj"])
+        .args(["--provider", "openai", "--model", "test"])
+        .args(["--base-url", &server.uri()])
+        .env("OPENAI_API_KEY", "test")
+        .env_remove("GITLAB_TOKEN")
+        .output()
+        .unwrap();
+    let stderr = String::from_utf8_lossy(&result.stderr);
+    assert!(result.status.success(), "{stderr}");
+    let stdout = String::from_utf8_lossy(&result.stdout);
+    assert!(stdout.contains(&links), "{stdout}{stderr}");
+}
