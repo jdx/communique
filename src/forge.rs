@@ -109,7 +109,10 @@ impl Repo {
         // These end the path or start an escape, so such a link is broken.
         let breaks = |s: &str| s.contains(['#', '?', '%']);
         if !breaks(tag) {
-            links.push(format!("{web}{route}/{tag}"));
+            // GitLab takes the tag of a release page as one path segment.
+            if self.kind == ForgeKind::GitHub || !tag.contains('/') {
+                links.push(format!("{web}{route}/{tag}"));
+            }
             if !breaks(prev_tag) {
                 links.push(format!("{web}/compare/{prev_tag}...{tag}"));
             }
@@ -624,6 +627,12 @@ mod tests {
         ] {
             assert!(links.contains(&link.to_string()), "{link}: {links:?}");
         }
+
+        let links =
+            Repo::gitlab("group/proj", "https://gitlab.com/").release_links("cli/v1", "cli/v2");
+        let page = "https://gitlab.com/group/proj/-/releases";
+        assert!(links.contains(&format!("{page}/cli%2Fv2")), "{links:?}");
+        assert!(!links.contains(&format!("{page}/cli/v2")), "{links:?}");
 
         // Without encoding, the link would lead to another tag.
         let links = Repo::github("o/r").release_links("v1.0.0", "v1.1.0#hotfix");
