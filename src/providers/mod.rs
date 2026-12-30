@@ -35,8 +35,9 @@ pub struct OpenAiOptions<'a> {
 }
 
 /// `api_key` is only used by the OpenAI provider; Anthropic resolves its own
-/// credentials (an API key or workload identity federation) from the environment.
-pub fn build_client(
+/// credentials (an API key, workload identity federation, a bearer token or the
+/// Claude Console login).
+pub async fn build_client(
     provider: &Provider,
     api_key: String,
     model: String,
@@ -52,7 +53,7 @@ pub fn build_client(
                     "--header only applies to the OpenAI provider".into(),
                 ));
             }
-            let auth = anthropic_auth::AnthropicAuth::from_env()?;
+            let auth = anthropic_auth::AnthropicAuth::from_env(&base).await?;
             Box::new(anthropic::AnthropicProvider::new(
                 auth, model, max_tokens, base,
             ))

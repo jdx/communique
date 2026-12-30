@@ -32,6 +32,28 @@ The provider is auto-detected from the model name: `claude-*` models use Anthrop
 
 In CI, Claude models can authenticate without a stored API key through [Anthropic workload identity federation](./github-actions#anthropic-workload-identity-federation).
 
+### Claude Console login
+
+On your own machine, communiqué can use your Claude Console login instead of an API key. [Install Anthropic's `ant` CLI](https://platform.claude.com/docs/en/cli-sdks-libraries/cli/quickstart), then sign in once:
+
+```sh
+ant auth login
+communique generate --dry-run
+```
+
+communiqué gets a short-lived access token from `ant auth print-credentials --access-token` and doesn't store it. Usage is billed to the workspace that you chose when you signed in. To use another `ant` profile, set `ANTHROPIC_PROFILE`.
+
+communiqué takes the first of these that is configured:
+
+1. `ANTHROPIC_API_KEY`
+2. [Workload identity federation](./github-actions#anthropic-workload-identity-federation)
+3. `ANTHROPIC_AUTH_TOKEN`, sent as a bearer token
+4. The Claude Console login
+
+[Anthropic's own tools](https://platform.claude.com/docs/en/manage-claude/wif-reference#credential-precedence) use the same order, except that they put `ANTHROPIC_AUTH_TOKEN` and a profile set with `ANTHROPIC_PROFILE` before federation.
+
+The login is only sent to `https://api.anthropic.com`. With another `base_url`, set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`.
+
 For GitHub features (reading PR details, publishing releases), you also need a GitHub token:
 
 ```sh

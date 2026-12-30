@@ -136,26 +136,40 @@ impl AnthropicProvider {
     }
 
     async fn post(&self, request: &MessagesRequest) -> Result<reqwest::Response> {
-        let AnthropicAuth::Federation(federation) = &self.auth else {
-            return self.send(request, None).await;
+        let token = match &self.auth {
+            AnthropicAuth::ApiKey(_) | AnthropicAuth::BearerToken(_) => {
+                return self.send(request, None).await;
+            }
+            AnthropicAuth::Federation(federation) => {
+                federation
+                    .access_token(&self.client, &self.base_url)
+                    .await?
+            }
+            AnthropicAuth::ConsoleLogin(login) => login.access_token().await?,
         };
-        let token = federation
-            .access_token(&self.client, &self.base_url)
-            .await?;
         let resp = self.send(request, Some(&token)).await?;
         if resp.status() != reqwest::StatusCode::UNAUTHORIZED {
             return Ok(resp);
         }
-        // The token may have expired while retries were waiting: exchange for
-        // a new one and try once more.
+        // The token may have expired while retries were waiting: get a new one
+        // and try once more.
         log::warn!("Anthropic API rejected the access token, renewing it");
-        let token = federation
-            .force_refresh(&self.client, &self.base_url)
-            .await?;
-        self.send(request, Some(&token)).await
+        let renewed = match &self.auth {
+            AnthropicAuth::Federation(federation) => {
+                federation
+                    .force_refresh(&self.client, &self.base_url)
+                    .await?
+            }
+            AnthropicAuth::ConsoleLogin(login) => login.access_token().await?,
+            AnthropicAuth::ApiKey(_) | AnthropicAuth::BearerToken(_) => return Ok(resp),
+        };
+        if renewed == token {
+            return Ok(resp);
+        }
+        self.send(request, Some(&renewed)).await
     }
 
-    /// Send with the API key, or with `access_token` when it is given.
+    /// Send with the static credential, or with `access_token` when it is given.
     async fn send(
         &self,
         request: &MessagesRequest,
@@ -170,7 +184,8 @@ impl AnthropicProvider {
             let req = match (&self.auth, access_token) {
                 (_, Some(token)) => req.bearer_auth(token),
                 (AnthropicAuth::ApiKey(key), None) => req.header("x-api-key", key),
-                (AnthropicAuth::Federation(_), None) => req,
+                (AnthropicAuth::BearerToken(token), None) => req.bearer_auth(token),
+                (AnthropicAuth::Federation(_) | AnthropicAuth::ConsoleLogin(_), None) => req,
             };
             req.send()
         })
@@ -306,6 +321,8 @@ impl LlmClient for AnthropicProvider {
 mod tests {
     use super::*;
     use crate::llm::{LlmClient, ToolResult};
+    #[cfg(unix)]
+    use crate::providers::anthropic_auth::ConsoleLogin;
     use serde_json::json;
 
     fn make_provider(base_url: &str) -> AnthropicProvider {
@@ -545,6 +562,74 @@ mod tests {
         );
         let mut conv = provider.new_conversation("Hi");
         provider.send_turn("system", &mut conv, &[]).await.unwrap();
+    }
+
+    #[tokio::test]
+    async fn test_send_turn_with_a_bearer_token() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::path("/v1/messages"))
+            .and(wiremock::matchers::bearer_token("static-token"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        let provider = AnthropicProvider::new(
+            AnthropicAuth::BearerToken("static-token".into()),
+            "claude-3".into(),
+            1024,
+            server.uri(),
+        );
+        let mut conv = provider.new_conversation("Hi");
+        provider.send_turn("system", &mut conv, &[]).await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert!(!requests[0].headers.contains_key("x-api-key"));
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn test_send_turn_with_the_console_login_asks_for_a_new_token_after_a_401() {
+        let server = wiremock::MockServer::start().await;
+        wiremock::Mock::given(wiremock::matchers::bearer_token("login-1"))
+            .respond_with(wiremock::ResponseTemplate::new(401))
+            .expect(1)
+            .mount(&server)
+            .await;
+        wiremock::Mock::given(wiremock::matchers::bearer_token("login-2"))
+            .respond_with(wiremock::ResponseTemplate::new(200).set_body_json(json!({
+                "content": [{"type": "text", "text": "ok"}],
+                "stop_reason": "end_turn",
+                "usage": {"input_tokens": 1, "output_tokens": 1}
+            })))
+            .expect(1)
+            .mount(&server)
+            .await;
+
+        // Prints another token each time.
+        let dir = tempfile::tempdir().unwrap();
+        let count = dir.path().join("count");
+        let script = r#"echo >> "$0"; echo "login-$(($(wc -l < "$0")))""#;
+        let login = ConsoleLogin::for_test(&["sh", "-c", script, count.to_str().unwrap()]);
+        let provider = AnthropicProvider::new(
+            AnthropicAuth::ConsoleLogin(login),
+            "claude-3".into(),
+            1024,
+            server.uri(),
+        );
+        let mut conv = provider.new_conversation("Hi");
+        provider.send_turn("system", &mut conv, &[]).await.unwrap();
+
+        let requests = server.received_requests().await.unwrap();
+        assert!(
+            requests
+                .iter()
+                .all(|r| !r.headers.contains_key("x-api-key"))
+        );
     }
 
     #[tokio::test]

@@ -75,7 +75,9 @@ export ANTHROPIC_API_KEY="sk-ant-..."
 export OPENAI_API_KEY="sk-..."
 ```
 
-In CI, Claude models can also authenticate without a stored API key through
+On your own machine, Claude models can also use your
+[Claude Console login](https://communique.jdx.dev/guide/getting-started#claude-console-login)
+instead of an API key. In CI, they can authenticate without a stored key through
 [Anthropic workload identity federation](https://communique.jdx.dev/guide/github-actions#anthropic-workload-identity-federation).
 
 To add custom headers to OpenAI-compatible requests, set `OPENAI_CUSTOM_HEADERS`

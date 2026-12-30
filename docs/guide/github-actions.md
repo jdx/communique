@@ -355,6 +355,8 @@ No step is needed to fetch or exchange the token: when the federation variables 
 | Variable | Description |
 |----------|-------------|
 | `ANTHROPIC_API_KEY` | API key for Anthropic (Claude models) |
+| `ANTHROPIC_AUTH_TOKEN` | Bearer token for Anthropic, used when neither an API key nor federation is configured |
+| `ANTHROPIC_PROFILE` | `ant` profile for the [Claude Console login](./getting-started#claude-console-login) |
 | `ANTHROPIC_FEDERATION_RULE_ID` | Federation rule (`fdrl_...`) for [workload identity federation](#anthropic-workload-identity-federation) |
 | `ANTHROPIC_ORGANIZATION_ID` | Anthropic organization UUID, required with the federation rule |
 | `ANTHROPIC_SERVICE_ACCOUNT_ID` | Optional service account (`svac_...`) the federation rule targets |
