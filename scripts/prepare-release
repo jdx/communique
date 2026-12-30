@@ -13,9 +13,11 @@ fi
 subjects=$(git log --format=%s "$previous..HEAD" | { grep -Ev '^chore: (release|merge) ' || true; })
 # Nothing to release. Without changes, there is no release branch either.
 [[ -n $subjects ]] || exit 0
+bodies=$(git log -E --invert-grep --grep='^chore: (release|merge) ' --format=%b "$previous..HEAD")
 
 IFS=. read -r major minor patch <<<"$current"
-if grep -Eq '^[a-z]+(\([^)]+\))?!: ' <<<"$subjects"; then
+if grep -Eq '^[a-z]+(\([^)]+\))?!: ' <<<"$subjects" ||
+  grep -Eq '^BREAKING[ -]CHANGE: ' <<<"$bodies"; then
   next="$((major + 1)).0.0"
 elif grep -Eq '^feat(\([^)]+\))?: ' <<<"$subjects"; then
   next="$major.$((minor + 1)).0"
