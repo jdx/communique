@@ -178,6 +178,8 @@ Branches" describes them. There is an action for each. It installs one exact
 communiqué version and runs the command. You don't need them to generate release
 notes.
 
+### `release-start`
+
 Start a release every day, and whenever you press the button:
 
 ```yaml
@@ -214,13 +216,27 @@ jobs:
           token: ${{ steps.app.outputs.token }}
 ```
 
-`release start` needs a token like this one. For what the built-in `GITHUB_TOKEN`
+**Token and permissions:** the job itself only needs `contents: read`. The `token`
+has to come from a GitHub App, or be a personal access token. For what the built-in `GITHUB_TOKEN`
 pushes, GitHub
 [starts no workflows](https://docs.github.com/actions/using-workflows/triggering-a-workflow#triggering-a-workflow-from-a-workflow),
 so the release would never get its checks. The GitHub App needs write access to
 contents and pull requests, and read access to checks and commit statuses. If the
 release changes files in `.github/workflows`, it also needs write access to
 workflows.
+
+| Input | Description |
+|-------|-------------|
+| `token` | Token for the API and for pushing. Required |
+| `version` | Exact communiqué version. The default is the version of the action, so pinning the action pins both |
+| `version-command` | Overrides `release.version_command` |
+| `replace` | `true` replaces an unpublished release even if none of its checks failed |
+| `dry-run` | `true` changes nothing on GitHub |
+
+The outputs are `status`, `version`, `tag`, `branch`, `source`, `commit` and
+`pull-request`. `status` is `started`, `replaced`, `exists`, `nothing` or `dry-run`.
+
+### `release-finish`
 
 Merge the release back as the last job of the workflow that publishes it:
 
@@ -241,18 +257,20 @@ Merge the release back as the last job of the workflow that publishes it:
           token: ${{ github.token }}
 ```
 
-| Input | Action | Description |
-|-------|--------|-------------|
-| `token` | both | Token for the API and for pushing. Required |
-| `version` | both | Exact communiqué version. The default is the version of the action, so pinning the action pins both |
-| `dry-run` | both | `true` changes nothing on GitHub |
-| `version-command` | `release-start` | Overrides `release.version_command` |
-| `replace` | `release-start` | `true` replaces an unpublished release even if none of its checks failed |
-| `release` | `release-finish` | Version or tag. Found by itself when one release is waiting |
+**Token and permissions:** the `token` needs write access to contents and pull
+requests. The built-in one works with the permissions above. Then the merge starts
+no workflows on `main`, so the merge commit gets no checks and `release-start` can't
+release it. Use the other token if nothing else is merged soon.
 
-Both have the outputs `status`, `version`, `tag`, `branch`, `source`, `commit` and
-`pull-request`. `release-finish` also has `merge-commit`. `status` is `started`,
-`replaced`, `exists`, `merged`, `already-merged`, `nothing` or `dry-run`.
+| Input | Description |
+|-------|-------------|
+| `token` | Token for the API. Required |
+| `version` | Exact communiqué version. The default is the version of the action |
+| `release` | Version or tag to merge back. Found by itself when one release is waiting |
+| `dry-run` | `true` changes nothing on GitHub |
+
+The outputs are the same, and `merge-commit`. `status` is `merged`,
+`already-merged`, `nothing` or `dry-run`.
 
 The actions run on Linux and on macOS with Apple silicon. They check the download
 against the file list that GitHub signed for the release.
