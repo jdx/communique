@@ -35,6 +35,21 @@ start)
   fi
   ;;
 finish)
+  tested=${INPUT_TESTED_COMMIT:-}
+  # A run on the release branch has tested its own commit. On another branch,
+  # the commit of the run says nothing about the release.
+  if [[ -z $tested && ${GITHUB_REF:-} == refs/heads/release/* ]]; then
+    tested=$GITHUB_SHA
+  fi
+  if [[ -n $tested ]]; then
+    # The version input can name an older communique.
+    help=$("$COMMUNIQUE" release finish --help)
+    if [[ $help != *--tested-commit* ]]; then
+      echo "::error::this communique is too old to check that only the tested commit is merged. Remove the version input, or set it to a version newer than 1.13.0"
+      exit 1
+    fi
+    args+=(--tested-commit "$tested")
+  fi
   if [[ -n ${INPUT_RELEASE:-} ]]; then
     args+=(-- "$INPUT_RELEASE")
   fi

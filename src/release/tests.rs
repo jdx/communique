@@ -618,6 +618,7 @@ async fn finish_merges_a_published_release_with_a_merge_commit() {
         &FinishOptions {
             version: Some("v1.1.0".into()),
             dry_run: true,
+            ..Default::default()
         },
     )
     .await
@@ -702,6 +703,114 @@ async fn finish_accepts_a_conflict_resolved_on_the_release_branch() {
     assert_eq!(f.finish().await.unwrap().status, Status::Merged);
 }
 
+async fn finish_tested(f: &Fixture, sha: &str, dry_run: bool) -> Result<Outcome> {
+    let opts = FinishOptions {
+        tested_commit: Some(sha.into()),
+        dry_run,
+        ..Default::default()
+    };
+    finish(&f.context().await, &opts).await
+}
+
+/// Put another commit on the release branch.
+fn push_to_release(work: &Path) -> String {
+    git(work, &["fetch", "-q", "origin"]);
+    git(work, &["switch", "-q", "release/1.1.0"]);
+    git(
+        work,
+        &["commit", "-q", "--allow-empty", "-m", "fix: untested"],
+    );
+    git(work, &["push", "-q", "origin", "release/1.1.0"]);
+    git(work, &["rev-parse", "HEAD"])
+}
+
+#[tokio::test]
+async fn finish_merges_the_tested_commit() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    Mock::given(method("PUT"))
+        .and(body_partial_json(json!({"sha": release})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sha": "abc"})))
+        .expect(1)
+        .mount(&f.server)
+        .await;
+    f.get(
+        "/repos/o/r/git/commits/abc",
+        json!({"parents": [{"sha": "other"}, {"sha": release}]}),
+    )
+    .await;
+    let outcome = finish_tested(&f, &release, false).await.unwrap();
+    assert_eq!(outcome.status, Status::Merged);
+}
+
+#[tokio::test]
+async fn finish_refuses_a_commit_newer_than_the_tested_one() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    let newer = push_to_release(&f.work());
+    f.server.reset().await;
+    f.get("/repos/o/r", json!({"default_branch": "main"})).await;
+    f.open_pr("release/1.1.0", &newer).await;
+    Mock::given(method("PUT"))
+        .respond_with(ResponseTemplate::new(500))
+        .expect(0)
+        .mount(&f.server)
+        .await;
+    for dry_run in [true, false] {
+        let err = finish_tested(&f, &release, dry_run).await.unwrap_err();
+        let err = err.to_string();
+        assert!(
+            err.contains(&format!("release/1.1.0 is at {}", short(&newer))),
+            "{err}"
+        );
+        assert!(err.contains(short(&release)), "{err}");
+    }
+}
+
+#[tokio::test]
+async fn finish_refuses_a_push_that_arrives_while_it_runs() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    let work = f.work();
+    Mock::given(method("PUT"))
+        .and(body_partial_json(json!({"sha": release})))
+        .respond_with(move |_: &wiremock::Request| {
+            push_to_release(&work);
+            ResponseTemplate::new(409).set_body_json(
+                json!({"message": "Head branch was modified. Review and try the merge again."}),
+            )
+        })
+        // It must not try again with the new commit.
+        .expect(1)
+        .mount(&f.server)
+        .await;
+    f.get(
+        "/repos/o/r/pulls/7",
+        json!({"number": 7, "html_url": "u", "state": "open", "merged_at": null,
+            "merge_commit_sha": null, "head": {"ref": "x", "sha": "x", "repo": null}}),
+    )
+    .await;
+    let err = finish_tested(&f, &release, false).await.unwrap_err();
+    let err = err.to_string();
+    let newer = f.remote("refs/heads/release/1.1.0");
+    assert_ne!(newer, release);
+    assert!(
+        err.contains(&format!("release/1.1.0 is at {}", short(&newer))),
+        "{err}"
+    );
+    assert!(!err.contains("Run it again"), "{err}");
+}
+
+#[tokio::test]
+async fn finish_needs_the_full_hash_of_the_tested_commit() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    for sha in ["", "main", &release[..10]] {
+        let err = finish_tested(&f, sha, false).await.unwrap_err().to_string();
+        assert!(err.contains("full commit hash"), "{err}");
+    }
+}
+
 #[tokio::test]
 async fn finish_refuses_a_tag_that_is_not_the_release_commit() {
     let f = Fixture::new().await;
@@ -710,7 +819,7 @@ async fn finish_refuses_a_tag_that_is_not_the_release_commit() {
             &f.context().await,
             &FinishOptions {
                 version: Some(version.into()),
-                dry_run: false,
+                ..Default::default()
             },
         )
         .await

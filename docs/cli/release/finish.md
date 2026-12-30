@@ -12,6 +12,7 @@ Checks that the release tag points to the release commit. On a conflict it merge
 - **`[VERSION]`** — Version or tag (default: the published release that isn't merged back yet)
 
 ## Flags
+- **`--tested-commit <TESTED_COMMIT>`** — Full hash of the commit whose checks passed; refuse if the release branch is at another one
 - **`-n --dry-run`** — Check the release and look for conflicts without merging
 - **`--json`** — Print the result as JSON
 - **`--repo <REPO>`** — GitHub owner/repo (auto-detected from git remote)

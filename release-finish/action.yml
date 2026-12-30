@@ -16,6 +16,9 @@ inputs:
   release:
     description: Version or tag to merge back (default is the published release that isn't merged back yet)
     required: false
+  tested-commit:
+    description: Full hash of the commit whose checks passed. If the release branch is at another one, nothing is merged (default is the commit of the workflow run, if it runs on a release branch)
+    required: false
   dry-run:
     description: Show what would happen without changing anything on GitHub
     default: "false"
@@ -62,4 +65,5 @@ runs:
         COMMUNIQUE: ${{ steps.install.outputs.path }}
         GITHUB_TOKEN: ${{ inputs.token }}
         INPUT_RELEASE: ${{ inputs.release }}
+        INPUT_TESTED_COMMIT: ${{ inputs.tested-commit }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
