@@ -156,6 +156,12 @@ _Otherwise a maintenance release: CI hardening, `mbx`/`mr-boxington` tooling upd
 
 - *(generate)* Support `communique generate HEAD --changelog` as an intentional `[Unreleased]` target — replaces the existing `## [Unreleased]` section in place instead of inserting a literal `## [HEAD]` entry, with prompt/title labels switched to "unreleased" wording and an early guard rejecting `HEAD --github-release`. ([#121](https://github.com/jdx/communique/pull/121)) (@ThomasK33)
 
+## [1.14.1](https://github.com/jdx/communique/compare/v1.14.0...v1.14.1) - 2026-12-30
+
+### Other
+
+- *(deps)* hold breaking updates for review ([#550](https://github.com/jdx/communique/pull/550))
+
 ## [1.14.0](https://github.com/jdx/communique/compare/v1.13.0...v1.14.0) - 2026-12-30
 
 ### Added

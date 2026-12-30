@@ -1095,7 +1095,7 @@
     "sources": {},
     "files": []
   },
-  "version": "1.14.0",
+  "version": "1.14.1",
   "usage": "Usage: communique [OPTIONS] <COMMAND>",
   "complete": {},
   "about": "Editorialized release notes powered by AI",
