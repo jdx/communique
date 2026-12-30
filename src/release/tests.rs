@@ -479,7 +479,7 @@ async fn start_never_goes_back_before_the_last_release() {
 
     // The merge itself hasn't passed, and `between` doesn't have 1.1.0 in it.
     let err = f.start(BUMP).await.unwrap_err().to_string();
-    assert!(err.contains("none of the newest 1 commits"), "{err}");
+    assert!(err.contains("none of the 1 commits on main"), "{err}");
 }
 
 #[tokio::test]
@@ -749,4 +749,29 @@ fn configuration_errors_name_the_key() {
             .contains("release.tag")
     );
     assert!(toml::from_str::<ReleaseConfig>("version_comand = \"x\"").is_err());
+}
+
+#[test]
+fn the_origin_must_be_the_released_repository() {
+    for url in [
+        "https://github.com/acme/tool",
+        "https://github.com/Acme/tool.git",
+        "git@github.com:acme/tool.git",
+        "ssh://git@work-alias/acme/tool/",
+        "work-alias:acme/tool",
+    ] {
+        assert!(super::names_repo(url, "acme/tool"), "{url}");
+    }
+    for url in [
+        "https://github.com/fork/tool",
+        "git@work-alias:fork/tool.git",
+        "https://github.com/acme/tool2",
+        "/srv/git/tool.git",
+    ] {
+        assert!(!super::names_repo(url, "acme/tool"), "{url}");
+    }
+    assert_eq!(
+        super::without_credentials("https://user:secret@example.com/acme/tool"),
+        "https://example.com/acme/tool"
+    );
 }

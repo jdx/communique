@@ -338,13 +338,20 @@ async fn newest_passing_commit(ctx: &Context) -> Result<Option<String>> {
         return Ok(None);
     }
     let total = skipped.len();
+    // Older commits are not looked at.
+    let since = if total == MAX_CANDIDATES {
+        "that were checked, the newest ones,"
+    } else if last.is_some() {
+        "since the last release"
+    } else {
+        "so far"
+    };
     skipped.truncate(10);
     if total > skipped.len() {
         skipped.push("...".into());
     }
     Err(Error::GitHub(format!(
-        "none of the newest {total} commits on {} has passed its checks. The last release is \
-         older, or more than {MAX_CANDIDATES} commits back:\n  {}",
+        "none of the {total} commits on {} {since} has passed its checks:\n  {}",
         ctx.base,
         skipped.join("\n  ")
     )))

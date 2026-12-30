@@ -104,16 +104,28 @@ impl ReleaseRepo {
             self.read(&["for-each-ref", "--format=%(objectname) %(refname)", prefix])
         };
         let local = list(LOCAL)?;
-        let local: std::collections::HashSet<_> = local
+        let local: std::collections::HashMap<_, _> = local
             .lines()
-            .filter_map(|line| line.split_once(' ')?.1.strip_prefix(LOCAL))
+            .filter_map(|line| {
+                let (object, name) = line.split_once(' ')?;
+                Some((name.strip_prefix(LOCAL)?, object))
+            })
             .collect();
         for line in list(TAGS)?.lines() {
             if let Some((object, name)) = line.split_once(' ')
                 && let Some(name) = name.strip_prefix(TAGS)
-                && !local.contains(name)
             {
-                self.read(&["update-ref", &format!("{LOCAL}{name}"), object, ""])?;
+                match local.get(name) {
+                    None => {
+                        self.read(&["update-ref", &format!("{LOCAL}{name}"), object, ""])?;
+                    }
+                    // Not ours to change, like `git fetch`.
+                    Some(local) if *local != object => log::warn!(
+                        "the tag {name} is different here than on the remote. The version \
+                         command sees the one from here"
+                    ),
+                    Some(_) => {}
+                }
             }
         }
         Ok(())

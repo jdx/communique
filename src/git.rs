@@ -11,6 +11,22 @@ pub fn repo_root() -> Result<PathBuf> {
     Ok(PathBuf::from(path))
 }
 
+/// All URLs that `origin` fetches from and pushes to.
+pub fn origin_urls(repo_root: &Path) -> Result<Vec<String>> {
+    let mut urls = Vec::new();
+    for args in [
+        &["remote", "get-url", "--all", "origin"][..],
+        &["remote", "get-url", "--push", "--all", "origin"],
+    ] {
+        let output = process::cmd("git", args)
+            .cwd(repo_root)
+            .read()
+            .map_err(|e| Error::Git(format!("git {}: {e}", args.join(" "))))?;
+        urls.extend(output.lines().map(String::from));
+    }
+    Ok(urls)
+}
+
 /// URL of the `origin` remote, if any.
 pub fn remote_url(repo_root: &Path) -> Option<String> {
     Git::new(repo_root.to_path_buf()).get_remote_url()

@@ -180,6 +180,29 @@ pub struct Context {
     base: String,
 }
 
+/// Whether a remote URL ends in this `owner/repo`. Only the path counts, since
+/// the host can be an alias from the SSH or git configuration.
+fn names_repo(url: &str, path: &str) -> bool {
+    let url = url.trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let mut parts = url.rsplit(['/', ':']);
+    let (repo, owner) = (parts.next(), parts.next());
+    matches!((owner, repo), (Some(owner), Some(repo))
+        if path.eq_ignore_ascii_case(&format!("{owner}/{repo}")))
+}
+
+/// A remote URL that is safe to print.
+fn without_credentials(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let host = host.rsplit('@').next().unwrap_or(host);
+            format!("{scheme}://{host}/{path}")
+        }
+        None => url.to_string(),
+    }
+}
+
 impl Context {
     /// Read the configuration and find the repository on GitHub.
     pub async fn load(config_path: Option<&Path>, repo: Option<String>) -> Result<Self> {
@@ -190,13 +213,12 @@ impl Context {
         }
         .unwrap_or_default();
         let defaults = config.defaults.unwrap_or_default();
-        let remote_url = crate::git::remote_url(&root);
         let forge = forge::resolve_repo(
             forge::RepoSettings {
                 repo: repo.or(defaults.repo),
                 forge: defaults.forge,
                 forge_url: defaults.forge_url,
-                remote_url: remote_url.clone(),
+                remote_url: crate::git::remote_url(&root),
             },
             |name| std::env::var(name).ok(),
         )?;
@@ -205,15 +227,17 @@ impl Context {
                 "the release commands only support GitHub".into(),
             ));
         }
-        // The API and git have to work on the same repository.
-        if let Some(remote) = remote_url.as_deref().and_then(forge::github_path)
-            && !remote.eq_ignore_ascii_case(&forge.path)
-        {
-            return Err(Error::Config(format!(
-                "the origin remote is {remote}, but the release is for {}. Run this in a clone \
-                 whose origin is that repository",
-                forge.path
-            )));
+        // The API and git have to work on the same repository. Git can fetch
+        // from one URL and push to another.
+        for url in crate::git::origin_urls(&root)? {
+            if !names_repo(&url, &forge.path) {
+                return Err(Error::Config(format!(
+                    "the origin remote is {}, but the release is for {}. Run this in a clone \
+                     whose origin is that repository",
+                    without_credentials(&url),
+                    forge.path
+                )));
+            }
         }
         let token = std::env::var("GITHUB_TOKEN")
             .ok()
