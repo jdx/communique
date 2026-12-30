@@ -32,7 +32,9 @@ Use the configured provider's credentials (`ANTHROPIC_API_KEY` or
 Claude models can instead use Anthropic workload identity federation
 (`ANTHROPIC_FEDERATION_RULE_ID` and `ANTHROPIC_ORGANIZATION_ID`), which needs no
 stored key, or on a user's machine the Claude Console login of the `ant` CLI. Let
-the user run `ant auth login`.
+the user run `ant auth login`. `--claude subscription,api` uses the Claude
+subscription of the `claude` program and switches to the API at a usage limit;
+choose it only when the user asks for it.
 `GITHUB_TOKEN` provides PR context and release access; label rules require it.
 Missing history calls for fetching the needed tags or unshallowing a shallow
 checkout, not substituting a guessed baseline.

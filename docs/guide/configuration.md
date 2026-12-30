@@ -45,6 +45,7 @@ repo = "owner/repo"
 |-----|-------------|---------|
 | `model` | Model identifier | `claude-opus-5-6` |
 | `max_tokens` | Maximum tokens permitted per model response (billing is based on actual usage) | `16384` |
+| `claude` | How to pay for Claude models: `["api"]`, `["subscription"]`, or both in the order to use them. The second takes over when the first reaches a usage limit. See [Claude subscription](./getting-started#claude-subscription). `COMMUNIQUE_CLAUDE` and `--claude` take the same names separated by a comma | `["api"]` |
 | `repo` | GitHub `owner/repo`, or a GitLab `group/subgroup/project` path when `forge = "gitlab"` (a `repo` without `forge` is treated as GitHub) | Auto-detected from git remote |
 | `forge` | `github` or `gitlab` | Auto-detected from GitLab CI or the git remote |
 | `forge_url` | HTTPS web URL of a self-managed GitLab instance, e.g. `https://gitlab.example.com` | `CI_SERVER_URL` in GitLab CI, otherwise the `origin` remote's host (required when that remote is not on the GitLab instance) |
@@ -80,7 +81,7 @@ labels = ["release"]
 
 Configuration is resolved with the following precedence:
 
-1. CLI flags (highest priority)
+1. CLI flags, or `COMMUNIQUE_CLAUDE` for `--claude` (highest priority)
 2. `communique.toml` defaults
 3. Built-in defaults
 

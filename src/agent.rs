@@ -11,10 +11,10 @@ use crate::llm::{LlmClient, StopReason, ToolDefinition, ToolResult, Usage};
 use crate::output::{self, ParsedOutput};
 use crate::tools;
 
-const MAX_ITERATIONS: usize = 25;
-const MAX_MALFORMED_SUBMISSIONS: usize = 3;
+pub(crate) const MAX_ITERATIONS: usize = 25;
+pub(crate) const MAX_MALFORMED_SUBMISSIONS: usize = 3;
 
-fn parse_submission(
+pub(crate) fn parse_submission(
     input: &serde_json::Value,
     usage: &Usage,
     require_release_notes: bool,
@@ -123,6 +123,56 @@ fn coerce_to_string(value: &serde_json::Value) -> Option<String> {
     }
 }
 
+/// Accepts the last of too many malformed submissions when its content can be
+/// recovered, and otherwise reports what was wrong with them.
+pub(crate) fn salvage_submission(
+    input: &serde_json::Value,
+    usage: &Usage,
+    require_release_notes: bool,
+    require_changelog: bool,
+    reasons: &[String],
+) -> Result<ParsedOutput> {
+    let attempts = reasons.len();
+    let received = serde_json::to_string_pretty(input).unwrap_or_default();
+    if let Some(parsed) =
+        parse_submission_lenient(input, usage, require_release_notes, require_changelog)
+    {
+        log::warn!(
+            "submit_release_notes was malformed {attempts} times ({}); salvaging the last attempt. Received input:\n{received}",
+            reasons.join("; ")
+        );
+        return Ok(parsed);
+    }
+    let span = (0, received.len()).into();
+    Err(Error::MalformedSubmission {
+        attempts,
+        reasons: reasons.join("\n  - "),
+        src: jdx_err::Source::new("last submit_release_notes input", received),
+        span,
+    })
+}
+
+/// Asks the model to correct links that don't work. `None` when all of them do.
+pub(crate) async fn broken_links_message(
+    parsed: &ParsedOutput,
+    known_links: &[String],
+) -> Option<String> {
+    let broken = links::verify(&[&parsed.changelog, &parsed.release_body], known_links).await;
+    if broken.is_empty() {
+        return None;
+    }
+    let summary = broken
+        .iter()
+        .map(|(url, reason)| format!("  {url} ({reason})"))
+        .collect::<Vec<_>>()
+        .join("\n");
+    info!("broken links found, asking model to fix: {summary}");
+    Some(format!(
+        "The following links are broken:\n{summary}\n\n\
+         Please fix or remove these URLs and call submit_release_notes again."
+    ))
+}
+
 pub struct AgentContext<'a> {
     pub client: &'a dyn LlmClient,
     pub system: &'a str,
@@ -156,7 +206,6 @@ pub async fn run(ctx: AgentContext<'_>) -> Result<ParsedOutput> {
     let mut conversation = client.new_conversation(user_message);
     let mut cache = tools::ToolCache::new();
     let mut total_usage = Usage::default();
-    let mut malformed_submission_count = 0;
     let mut malformed_reasons: Vec<String> = Vec::new();
     let mut last_malformed_input: Option<serde_json::Value> = None;
 
@@ -214,21 +263,10 @@ pub async fn run(ctx: AgentContext<'_>) -> Result<ParsedOutput> {
         if let Some((tool_call_id, parsed)) = submit {
             if verify_links {
                 job.prop("message", "Verifying links...");
-                let broken =
-                    links::verify(&[&parsed.changelog, &parsed.release_body], known_links).await;
-                if !broken.is_empty() {
-                    let summary = broken
-                        .iter()
-                        .map(|(url, reason)| format!("  {url} ({reason})"))
-                        .collect::<Vec<_>>()
-                        .join("\n");
-                    info!("broken links found, asking model to fix: {summary}");
+                if let Some(content) = broken_links_message(&parsed, known_links).await {
                     let mut results = vec![ToolResult {
                         tool_call_id: tool_call_id.clone(),
-                        content: format!(
-                            "The following links are broken:\n{summary}\n\n\
-                             Please fix or remove these URLs and call submit_release_notes again."
-                        ),
+                        content,
                         is_error: true,
                     }];
                     results.extend(skipped_call_results(&response.tool_calls, &results));
@@ -240,33 +278,16 @@ pub async fn run(ctx: AgentContext<'_>) -> Result<ParsedOutput> {
         }
 
         if !malformed_submit.is_empty() {
-            malformed_submission_count += malformed_submit.len();
-            if malformed_submission_count >= MAX_MALFORMED_SUBMISSIONS {
-                let received = last_malformed_input
-                    .as_ref()
-                    .and_then(|v| serde_json::to_string_pretty(v).ok())
-                    .unwrap_or_else(|| "<no input captured>".into());
-                if let Some(input) = &last_malformed_input
-                    && let Some(parsed) = parse_submission_lenient(
-                        input,
-                        &total_usage,
-                        require_release_notes,
-                        require_changelog,
-                    )
-                {
-                    log::warn!(
-                        "submit_release_notes was malformed {malformed_submission_count} times ({}); salvaging the last attempt. Received input:\n{received}",
-                        malformed_reasons.join("; ")
-                    );
-                    return Ok(parsed);
-                }
-                let span = (0, received.len()).into();
-                return Err(Error::MalformedSubmission {
-                    attempts: malformed_submission_count,
-                    reasons: malformed_reasons.join("\n  - "),
-                    src: jdx_err::Source::new("last submit_release_notes input", received),
-                    span,
-                });
+            if malformed_reasons.len() >= MAX_MALFORMED_SUBMISSIONS
+                && let Some(input) = &last_malformed_input
+            {
+                return salvage_submission(
+                    input,
+                    &total_usage,
+                    require_release_notes,
+                    require_changelog,
+                    &malformed_reasons,
+                );
             }
             let skipped = skipped_call_results(&response.tool_calls, &malformed_submit);
             malformed_submit.extend(skipped);
@@ -409,7 +430,7 @@ fn skipped_call_results(
         .collect()
 }
 
-fn submission_retry_message(
+pub(crate) fn submission_retry_message(
     message: &str,
     stop_reason: &StopReason,
     require_release_notes: bool,
@@ -444,7 +465,7 @@ fn submission_retry_message(
     }
 }
 
-fn tool_detail(name: &str, input: &serde_json::Value) -> String {
+pub(crate) fn tool_detail(name: &str, input: &serde_json::Value) -> String {
     match name {
         "read_file" => {
             let path = input["path"].as_str().unwrap_or("?");

@@ -63,6 +63,9 @@ cmd generate help="Generate release notes for a git tag" effect=read {
     flag --max-tokens help="Max response tokens" {
         arg <MAX_TOKENS>
     }
+    flag --claude help="How to pay for Claude models: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit" env=COMMUNIQUE_CLAUDE {
+        arg <CLAUDE>
+    }
     flag --provider help="LLM provider (anthropic or openai, auto-detected from model if omitted)" {
         arg <PROVIDER>
     }
@@ -141,6 +144,9 @@ cmd init help="Generate a communique.toml config file in the repo root" effect=w
     flag "-h --help" help="Print help" action=help builtin=#true
 }
 cmd sponsors help="Show the companies sponsoring communique and the jdx.dev open source tools" effect=read {
+    flag "-h --help" help="Print help" action=help builtin=#true
+}
+cmd mcp-relay hide=#true {
     flag "-h --help" help="Print help" action=help builtin=#true
 }
 cmd usage help="Generates a usage spec for the CLI" hide=#true effect=read {

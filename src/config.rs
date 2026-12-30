@@ -24,6 +24,8 @@ pub struct Config {
 pub struct Defaults {
     pub model: Option<String>,
     pub max_tokens: Option<u32>,
+    /// Ways to pay for Claude models, in the order to try them.
+    pub claude: Option<crate::claude::BillingOrder>,
     pub repo: Option<String>,
     /// Code host: "github" or "gitlab" (auto-detected when omitted).
     pub forge: Option<crate::forge::ForgeKind>,
@@ -54,6 +56,7 @@ const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 [defaults]
 #model = "claude-opus-5-6"
 #max_tokens = 16384
+#claude = ["api"]  # or "subscription" for the `claude` program; with both, the second takes over at a usage limit
 #repo = "owner/repo"
 #forge = "github"  # or "gitlab"; auto-detected from the git remote or GitLab CI
 #forge_url = ""    # self-managed GitLab only, e.g. "https://gitlab.example.com"

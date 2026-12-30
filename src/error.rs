@@ -15,6 +15,11 @@ pub enum Error {
     #[error("LLM API error: {0}")]
     Llm(String),
 
+    /// A limit that lasts, such as used-up credits or a plan's weekly limit,
+    /// unlike a rate limit that ends within moments.
+    #[error("LLM API error: {0}")]
+    LimitReached(String),
+
     #[error("tool error: {0}")]
     Tool(String),
 
