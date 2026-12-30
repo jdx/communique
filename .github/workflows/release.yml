@@ -69,7 +69,7 @@ jobs:
         with:
           target: ${{ matrix.target }}
       # The dry run makes the archive and leaves it here. The release doesn't
-      # exist yet, and the publish job attaches everything at once.
+      # exist yet, and the packslip job attaches everything at once.
       - name: Build (macOS signed)
         id: signed
         if: startsWith(matrix.os, 'macos')
