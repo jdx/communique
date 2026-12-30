@@ -95,6 +95,7 @@ impl Repo {
 
     /// Web page that compares two tags.
     pub fn compare_url(&self, from: &str, to: &str) -> String {
+        let (from, to) = (encode_path(from, true), encode_path(to, true));
         match self.kind {
             ForgeKind::GitHub => format!("{}/compare/{from}...{to}", self.web_url()),
             ForgeKind::GitLab => format!("{}/-/compare/{from}...{to}", self.web_url()),
@@ -597,6 +598,10 @@ mod tests {
         assert_eq!(
             Repo::gitlab("group/proj", "https://gitlab.com/").compare_url("v1.0.0", "v1.1.0"),
             "https://gitlab.com/group/proj/-/compare/v1.0.0...v1.1.0"
+        );
+        assert_eq!(
+            Repo::github("o/r").compare_url("cli/v1.0.0", "cli/v1.1.0#hotfix"),
+            "https://github.com/o/r/compare/cli/v1.0.0...cli/v1.1.0%23hotfix"
         );
     }
 
