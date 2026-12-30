@@ -58,14 +58,15 @@ where
     retry(context, &RetryConfig::default(), Some(is_final), request_fn).await
 }
 
-/// Reads the body, and returns it with a response that still has it.
-async fn read_body(resp: reqwest::Response) -> Result<(reqwest::Response, String)> {
+/// Reads the body, and returns it with a response that still has it. A body
+/// that can't be read counts as empty, so that the request is still retried.
+async fn read_body(resp: reqwest::Response) -> (reqwest::Response, String) {
     let (status, headers) = (resp.status(), resp.headers().clone());
-    let body = resp.text().await?;
+    let body = resp.text().await.unwrap_or_default();
     let mut copy = http::Response::new(body.clone());
     *copy.status_mut() = status;
     *copy.headers_mut() = headers;
-    Ok((copy.into(), body))
+    (copy.into(), body)
 }
 
 pub async fn retry_request_with_config<F, Fut>(
@@ -101,7 +102,7 @@ where
                     && resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
                 {
                     let body;
-                    (resp, body) = read_body(resp).await?;
+                    (resp, body) = read_body(resp).await;
                     if is_final(resp.status(), &body) {
                         return Ok(resp);
                     }
@@ -310,5 +311,30 @@ mod tests {
             elapsed >= Duration::from_secs(1),
             "expected >=1s, got {elapsed:?}"
         );
+    }
+
+    #[tokio::test]
+    async fn unreadable_429_body_is_retried() {
+        use tokio::io::{AsyncReadExt, AsyncWriteExt};
+
+        let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+        let url = format!("http://{}", listener.local_addr().unwrap());
+        let server = async {
+            for response in [
+                "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 100\r\n\r\ncut",
+                "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n",
+            ] {
+                let (mut stream, _) = listener.accept().await.unwrap();
+                let _ = stream.read(&mut [0; 4096]).await.unwrap();
+                stream.write_all(response.as_bytes()).await.unwrap();
+            }
+        };
+        let client = reqwest::Client::new();
+        let config = fast_config();
+        let request = retry("test", &config, Some(|_, _| false), || {
+            client.get(&url).send()
+        });
+        let (_, resp) = tokio::join!(server, request);
+        assert_eq!(resp.unwrap().status(), 200);
     }
 }

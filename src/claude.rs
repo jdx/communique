@@ -260,7 +260,7 @@ impl ClaudeProgram {
             parsed.usage = report.usage;
             return Ok(parsed);
         }
-        if report.text.trim().is_empty() {
+        if !report.succeeded() && report.text.trim().is_empty() {
             stderr.rewind()?;
             let mut bytes = Vec::new();
             stderr.read_to_end(&mut bytes)?;

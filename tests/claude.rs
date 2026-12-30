@@ -38,6 +38,9 @@ if scenario == "plan-limit-without-result":
     sys.exit(1)
 if scenario == "plan-limit-on-stderr":
     sys.exit("You've hit your session limit · resets 3pm")
+if scenario == "no-notes":
+    print("a warning", file=sys.stderr)
+    finish("")
 if scenario == "crash":
     sys.exit("Segmentation fault")
 if scenario == "short-limit":
@@ -253,6 +256,7 @@ async fn monthly_cap_is_not_retried() {
 async fn other_failures_do_not_switch() {
     for (scenario, message) in [
         ("short-limit", "temporarily limiting"),
+        ("no-notes", "without submitting release notes"),
         ("crash", "Segmentation fault"),
         ("signed-out", "Not logged in"),
         ("console", "signed in with api_key"),
