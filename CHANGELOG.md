@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.14.3](https://github.com/jdx/communique/compare/v1.14.2...v1.14.3) - 2026-12-30
+
+### Other
+
+- *(release)* sign in to Claude without a stored API key ([#557](https://github.com/jdx/communique/pull/557))
+
 ## [1.14.2](https://github.com/jdx/communique/compare/v1.14.1...v1.14.2) - 2026-12-30
 
 ### Fixed
