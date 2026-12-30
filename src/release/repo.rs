@@ -161,25 +161,31 @@ impl ReleaseRepo {
 
     /// Tags that aren't reachable from the base branch, with their commits.
     pub fn unmerged_tags(&self, base: &str) -> Result<Vec<(String, String)>> {
-        self.tags(&format!("--no-merged={HEADS}{base}"))
+        self.tags(&[&format!("--no-merged={HEADS}{base}")])
     }
 
     /// Tags that are reachable from the base branch, highest version first.
     pub fn merged_tags(&self, base: &str) -> Result<Vec<(String, String)>> {
-        self.tags(&format!("--merged={HEADS}{base}"))
+        self.tags(&[&format!("--merged={HEADS}{base}")])
     }
 
-    fn tags(&self, filter: &str) -> Result<Vec<(String, String)>> {
-        let out = self.read(&[
-            // 2.0.0-beta.1 comes before 2.0.0.
-            "-c",
-            "versionsort.suffix=-",
-            "for-each-ref",
-            filter,
+    /// Tags of the base branch that contain a commit.
+    pub fn merged_tags_since(&self, base: &str, commit: &str) -> Result<Vec<(String, String)>> {
+        self.tags(&[
+            &format!("--merged={HEADS}{base}"),
+            &format!("--contains={commit}"),
+        ])
+    }
+
+    fn tags(&self, filters: &[&str]) -> Result<Vec<(String, String)>> {
+        let mut args = vec!["for-each-ref"];
+        args.extend(filters);
+        args.extend([
             "--sort=-v:refname",
             "--format=%(refname) %(objectname) %(*objectname)",
             TAGS,
-        ])?;
+        ]);
+        let out = self.read(&args)?;
         Ok(out
             .lines()
             .filter_map(|line| {

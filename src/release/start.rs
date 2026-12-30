@@ -310,6 +310,22 @@ async fn add_labels(ctx: &Context, opts: &StartOptions, number: u64) -> Result<(
     ctx.api.add_labels(number, &ctx.config.labels).await
 }
 
+/// Commit of the last release in the base branch. The history decides, not the
+/// version: a prerelease can sort after its release.
+fn last_release(ctx: &Context) -> Result<Option<String>> {
+    let is_release = |tag: &str| ctx.config.version_of_tag(tag).is_some();
+    let mut last = None;
+    let mut tags = ctx.repo.merged_tags(&ctx.base)?;
+    while let Some((_, commit)) = tags
+        .into_iter()
+        .find(|(tag, commit)| is_release(tag) && last.as_ref() != Some(commit))
+    {
+        tags = ctx.repo.merged_tags_since(&ctx.base, &commit)?;
+        last = Some(commit);
+    }
+    Ok(last)
+}
+
 /// The newest base commit whose checks passed. `None` when nothing was merged
 /// since the last release.
 async fn newest_passing_commit(ctx: &Context) -> Result<Option<String>> {
@@ -331,14 +347,10 @@ async fn newest_passing_commit(ctx: &Context) -> Result<Option<String>> {
 
     // Older commits don't contain the last release, neither its version nor
     // its changelog.
-    let last = ctx
-        .repo
-        .merged_tags(&ctx.base)?
-        .into_iter()
-        .find(|(tag, _)| ctx.config.version_of_tag(tag).is_some());
+    let last = last_release(ctx)?;
     let mut skipped = Vec::new();
     for sha in ctx.repo.base_commits(&ctx.base, MAX_CANDIDATES)? {
-        if let Some((_, last)) = &last
+        if let Some(last) = &last
             && (!ctx.repo.is_ancestor(last, &sha)? || ctx.repo.count_commits(last, &sha)? == 0)
         {
             break;

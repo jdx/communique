@@ -199,6 +199,11 @@ async fn merge(
             Merge::Refused(reason) => {
                 // The base branch may have gained a conflict since the first look.
                 ctx.repo.fetch(&ctx.base)?;
+                if ctx.repo.remote_branch(branch)?.as_deref() != Some(head) {
+                    return Err(Error::Git(format!(
+                        "{branch} changed while this command ran. Run it again"
+                    )));
+                }
                 let conflicts = ctx.repo.conflicts(&ctx.repo.base_ref(&ctx.base), head)?;
                 if !conflicts.is_empty() {
                     return Err(conflict_error(ctx, release, branch, &conflicts));

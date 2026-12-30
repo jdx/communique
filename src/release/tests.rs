@@ -484,16 +484,24 @@ async fn start_never_goes_back_before_the_last_release() {
 
 #[tokio::test]
 async fn a_prerelease_is_older_than_its_release() {
-    let f = Fixture::new().await;
+    let mut f = Fixture::new().await;
+    // Git sorts v2.0.0-snapshot-release after v2.0.0-release.
+    f.config.tag = Some("v{version}-release".into());
     f.merge("beta.txt", "x");
-    git(&f.work(), &["tag", "v2.0.0-beta.1"]);
+    git(&f.work(), &["tag", "v2.0.0-snapshot-release"]);
     let between = f.merge("between.txt", "x");
     f.check(&between, Some("success")).await;
     f.merge("final.txt", "x");
-    git(&f.work(), &["tag", "v2.0.0"]);
+    git(&f.work(), &["tag", "v2.0.0-release"]);
     git(
         &f.work(),
-        &["push", "-q", "origin", "v2.0.0-beta.1", "v2.0.0"],
+        &[
+            "push",
+            "-q",
+            "origin",
+            "v2.0.0-snapshot-release",
+            "v2.0.0-release",
+        ],
     );
     let outcome = f.start(BUMP).await.unwrap();
     assert_eq!(outcome.status, Status::Nothing);
