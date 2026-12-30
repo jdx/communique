@@ -1,0 +1,331 @@
+//! Releases on a branch of their own.
+//!
+//! `release start` cuts `release/<version>` from a fixed commit of the base
+//! branch, and `release finish` merges it back once it is published. Neither
+//! command calls a model.
+
+mod api;
+mod finish;
+mod repo;
+mod start;
+
+use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
+
+use regex::Regex;
+use serde::{Deserialize, Serialize};
+
+use crate::config::Config;
+use crate::error::{Error, Result};
+use crate::forge::{self, ForgeKind};
+use crate::github::GitHubClient;
+use repo::ReleaseRepo;
+
+pub use finish::{FinishOptions, finish};
+pub use start::{StartOptions, start};
+
+/// Release branches are named `release/<version>`.
+const BRANCH_PREFIX: &str = "release/";
+/// Commit trailer naming the base commit that a release was made from.
+const SOURCE_TRAILER: &str = "Release-source";
+
+/// The `[release]` table of `communique.toml`.
+#[derive(Debug, Clone, Default, Deserialize)]
+#[serde(deny_unknown_fields)]
+pub struct ReleaseConfig {
+    /// Shell command that updates the version, changelog and generated files.
+    pub version_command: Option<String>,
+    /// Branch that releases start from and are merged back into.
+    pub base: Option<String>,
+    /// Release tag, with `{version}` as the placeholder.
+    pub tag: Option<String>,
+    /// Commit and pull request title, with `{version}` as the placeholder.
+    pub title: Option<String>,
+    /// Labels for the release pull request.
+    #[serde(default)]
+    pub labels: Vec<String>,
+    /// Checks a base commit must have passed, instead of the branch's required checks.
+    pub checks: Option<Vec<String>>,
+}
+
+impl ReleaseConfig {
+    pub fn validate(&self) -> Result<()> {
+        for (key, value) in [("tag", &self.tag), ("title", &self.title)] {
+            if let Some(value) = value
+                && value.matches("{version}").count() != 1
+            {
+                return Err(Error::Config(format!(
+                    "release.{key} must contain {{version}} exactly once, got '{value}'"
+                )));
+            }
+        }
+        if let Some(title) = &self.title
+            && title.contains('\n')
+        {
+            return Err(Error::Config("release.title must be a single line".into()));
+        }
+        Ok(())
+    }
+
+    fn tag_for(&self, version: &str) -> String {
+        self.tag_template().replace("{version}", version)
+    }
+
+    fn title_for(&self, version: &str) -> String {
+        self.title
+            .as_deref()
+            .unwrap_or("chore: release {version}")
+            .replace("{version}", version)
+    }
+
+    fn tag_template(&self) -> &str {
+        self.tag.as_deref().unwrap_or("v{version}")
+    }
+
+    /// The version a tag stands for, or `None` for tags of something else.
+    fn version_of_tag<'a>(&self, tag: &'a str) -> Option<&'a str> {
+        let (prefix, suffix) = self.tag_template().split_once("{version}")?;
+        let version = tag.strip_prefix(prefix)?.strip_suffix(suffix)?;
+        is_version(version).then_some(version)
+    }
+}
+
+/// Accepts versions such as `1.2.3`, `2026.12.22` and `2.0.0-beta.1`. The
+/// version becomes part of branch and tag names, so nothing else is allowed.
+fn is_version(s: &str) -> bool {
+    static VERSION: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$")
+            .unwrap()
+    });
+    VERSION.is_match(s) && !s.ends_with(".lock")
+}
+
+fn branch_for(version: &str) -> String {
+    format!("{BRANCH_PREFIX}{version}")
+}
+
+/// What a command did. Printed as JSON with `--json`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Status {
+    /// A new release branch and pull request.
+    Started,
+    /// An unpublished release branch was replaced.
+    Replaced,
+    /// The release branch was there already and stays as it is.
+    Exists,
+    /// There is nothing to release or to merge back.
+    Nothing,
+    /// The release was merged back.
+    Merged,
+    /// The release had been merged back before.
+    AlreadyMerged,
+    /// A dry run got to the point where it would have changed something.
+    DryRun,
+}
+
+#[derive(Debug, Serialize)]
+pub struct Outcome {
+    pub status: Status,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub version: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub tag: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub branch: Option<String>,
+    /// Base commit that the release was made from.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub source: Option<String>,
+    /// The release commit.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub merge_commit: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub pull_request: Option<String>,
+    #[serde(skip)]
+    pub message: String,
+}
+
+impl Outcome {
+    fn new(status: Status, message: impl Into<String>) -> Self {
+        Self {
+            status,
+            version: None,
+            tag: None,
+            branch: None,
+            source: None,
+            commit: None,
+            merge_commit: None,
+            pull_request: None,
+            message: message.into(),
+        }
+    }
+
+    /// The message goes to stderr, so stdout holds nothing but the JSON.
+    pub fn print(&self, json: bool) -> Result<()> {
+        eprintln!("{}", self.message);
+        if json {
+            println!("{}", serde_json::to_string(self)?);
+        }
+        Ok(())
+    }
+}
+
+/// Everything both commands need to know about the repository.
+pub struct Context {
+    config: ReleaseConfig,
+    api: GitHubClient,
+    repo: ReleaseRepo,
+    base: String,
+}
+
+/// The API and git have to work on the same repository. Git can fetch from one
+/// URL and push to another.
+fn check_origin(root: &Path, repo: &str, push: bool) -> Result<()> {
+    for url in crate::git::origin_urls(root, push)? {
+        if !names_repo(&url, repo) {
+            return Err(Error::Config(format!(
+                "the origin remote {} {}, but the release is for {repo}. Run this in a clone \
+                 whose origin is that repository",
+                if push { "pushes to" } else { "is" },
+                without_credentials(&url),
+            )));
+        }
+    }
+    Ok(())
+}
+
+/// Whether a remote URL ends in this `owner/repo`. Only the path counts, since
+/// the host can be an alias from the SSH or git configuration.
+fn names_repo(url: &str, path: &str) -> bool {
+    let url = url.trim_end_matches('/');
+    let url = url.strip_suffix(".git").unwrap_or(url);
+    let mut parts = url.rsplit(['/', ':']);
+    let (repo, owner) = (parts.next(), parts.next());
+    matches!((owner, repo), (Some(owner), Some(repo))
+        if path.eq_ignore_ascii_case(&format!("{owner}/{repo}")))
+}
+
+/// A remote URL that is safe to print.
+fn without_credentials(url: &str) -> String {
+    match url.split_once("://") {
+        Some((scheme, rest)) => {
+            let (host, path) = rest.split_once('/').unwrap_or((rest, ""));
+            let host = host.rsplit('@').next().unwrap_or(host);
+            format!("{scheme}://{host}/{path}")
+        }
+        None => url.to_string(),
+    }
+}
+
+impl Context {
+    /// Read the configuration and find the repository on GitHub.
+    pub async fn load(
+        config_path: Option<&Path>,
+        repo: Option<String>,
+        pushes: bool,
+    ) -> Result<Self> {
+        let root = crate::git::repo_root()?;
+        let config = match config_path {
+            Some(path) => Config::load_from(path)?,
+            None => Config::load(&root)?,
+        }
+        .unwrap_or_default();
+        let defaults = config.defaults.unwrap_or_default();
+        let forge = forge::resolve_repo(
+            forge::RepoSettings {
+                repo: repo.or(defaults.repo),
+                forge: defaults.forge,
+                forge_url: defaults.forge_url,
+                remote_url: crate::git::remote_url(&root),
+            },
+            |name| std::env::var(name).ok(),
+        )?;
+        if forge.kind != ForgeKind::GitHub {
+            return Err(Error::Config(
+                "the release commands only support GitHub".into(),
+            ));
+        }
+        check_origin(&root, &forge.path, false)?;
+        if pushes {
+            check_origin(&root, &forge.path, true)?;
+        }
+        let token = std::env::var("GITHUB_TOKEN")
+            .ok()
+            .filter(|t| !t.is_empty())
+            .ok_or_else(|| {
+                Error::Config("GITHUB_TOKEN is required for the release commands".into())
+            })?;
+        let api = GitHubClient::new(token.clone(), &forge.path)?;
+        Self::new(config.release.unwrap_or_default(), api, root, Some(token)).await
+    }
+
+    async fn new(
+        config: ReleaseConfig,
+        api: GitHubClient,
+        root: PathBuf,
+        token: Option<String>,
+    ) -> Result<Self> {
+        if crate::git::is_shallow(&root)? {
+            return Err(Error::Git(
+                "the release commands need the full history and this is a shallow clone. \
+                 In GitHub Actions, set `fetch-depth: 0` on actions/checkout"
+                    .into(),
+            ));
+        }
+        let base = match &config.base {
+            Some(base) => base.clone(),
+            None => api.default_branch().await?,
+        };
+        Ok(Self {
+            config,
+            api,
+            repo: ReleaseRepo::new(root, token),
+            base,
+        })
+    }
+
+    /// Published releases that aren't part of the base branch yet.
+    ///
+    /// Only tags on a commit made by `release start` count. Another tag next to
+    /// the base branch, for example of a maintenance release, has nothing to
+    /// merge back.
+    fn unmerged_releases(&self) -> Result<Vec<PublishedRelease>> {
+        let mut releases = Vec::new();
+        for (tag, commit) in self.repo.unmerged_tags(&self.base)? {
+            let Some(version) = self.config.version_of_tag(&tag) else {
+                continue;
+            };
+            if let Some(source) = self.repo.release_source(&commit)?
+                && self
+                    .repo
+                    .is_ancestor(&source, &self.repo.base_ref(&self.base))?
+            {
+                releases.push(PublishedRelease {
+                    version: version.to_string(),
+                    tag,
+                    commit,
+                    source,
+                });
+            }
+        }
+        Ok(releases)
+    }
+}
+
+#[derive(Debug, Clone)]
+struct PublishedRelease {
+    version: String,
+    tag: String,
+    commit: String,
+    source: String,
+}
+
+/// A commit hash short enough to read.
+fn short(sha: &str) -> &str {
+    sha.get(..10).unwrap_or(sha)
+}
+
+#[cfg(test)]
+mod tests;

@@ -1,0 +1,242 @@
+//! `communique release finish`
+
+use std::time::Duration;
+
+use super::api::Merge;
+use super::{Context, Outcome, PublishedRelease, Status, branch_for, is_version, short};
+use crate::error::{Error, Result};
+
+const MERGE_ATTEMPTS: usize = 5;
+
+#[derive(Debug, Default)]
+pub struct FinishOptions {
+    /// Version or tag. Found by itself when only one release is waiting.
+    pub version: Option<String>,
+    pub dry_run: bool,
+}
+
+pub async fn finish(ctx: &Context, opts: &FinishOptions) -> Result<Outcome> {
+    ctx.repo.fetch(&ctx.base)?;
+    let release = match &opts.version {
+        Some(name) => {
+            let release = named_release(ctx, name)?;
+            if ctx
+                .repo
+                .is_ancestor(&release.commit, &ctx.repo.base_ref(&ctx.base))?
+            {
+                return Ok(Outcome {
+                    status: Status::AlreadyMerged,
+                    message: format!("{} is already part of {}", release.tag, ctx.base),
+                    ..describe(&release)
+                });
+            }
+            release
+        }
+        None => {
+            let mut waiting = ctx.unmerged_releases()?;
+            if waiting.len() > 1 {
+                let tags: Vec<_> = waiting.iter().map(|r| r.tag.as_str()).collect();
+                return Err(Error::Git(format!(
+                    "more than one release isn't merged back yet. Name one of them: {}",
+                    tags.join(", ")
+                )));
+            }
+            match waiting.pop() {
+                Some(release) => release,
+                None => {
+                    return Ok(Outcome::new(
+                        Status::Nothing,
+                        format!(
+                            "No published release is waiting to be merged into {}",
+                            ctx.base
+                        ),
+                    ));
+                }
+            }
+        }
+    };
+
+    let branch = branch_for(&release.version);
+    let pr = ctx
+        .api
+        .pull_requests_for(&branch, &ctx.base)
+        .await?
+        .into_iter()
+        .find(|pr| pr.state == "open")
+        .ok_or_else(|| {
+            Error::GitHub(format!(
+                "{} isn't part of {} yet, and there is no open pull request from {branch}. \
+                 Reopen it, or open a new one from that branch",
+                release.tag, ctx.base
+            ))
+        })?;
+    let head = ctx.repo.remote_branch(&branch)?.ok_or_else(|| {
+        Error::Git(format!(
+            "the branch {branch} is gone. Push {} to it again",
+            release.tag
+        ))
+    })?;
+    if head != pr.head.sha {
+        return Err(Error::Git(format!(
+            "{branch} changed while this command ran. Run it again"
+        )));
+    }
+    if !ctx.repo.is_ancestor(&release.commit, &head)? {
+        return Err(Error::Git(format!(
+            "{} points to {}, which isn't on {branch}. The branch was replaced after publishing, \
+             or the tag is wrong. Nothing was merged",
+            release.tag,
+            short(&release.commit)
+        )));
+    }
+
+    let conflicts = ctx.repo.conflicts(&ctx.repo.base_ref(&ctx.base), &head)?;
+    if !conflicts.is_empty() {
+        return Err(conflict_error(ctx, &release, &branch, &conflicts));
+    }
+
+    let mut outcome = Outcome {
+        pull_request: Some(pr.html_url.clone()),
+        ..describe(&release)
+    };
+    if opts.dry_run {
+        outcome.status = Status::DryRun;
+        outcome.message = format!(
+            "Dry run, nothing was merged.\nWould merge {branch} into {}: {}",
+            ctx.base, pr.html_url
+        );
+        return Ok(outcome);
+    }
+
+    let title = format!(
+        "chore: merge {} back into {} (#{})",
+        release.tag, ctx.base, pr.number
+    );
+    let merge_commit = merge(ctx, pr.number, &head, &title, &release, &branch).await?;
+    // The tag is only part of the history with a real merge commit.
+    if !ctx.api.commit_parents(&merge_commit).await?.contains(&head) {
+        return Err(Error::GitHub(format!(
+            "{} was merged as {}, but not with a merge commit, so {} isn't part of {}",
+            pr.html_url,
+            short(&merge_commit),
+            release.tag,
+            ctx.base
+        )));
+    }
+    outcome.message = format!(
+        "Merged {} back into {} as {}",
+        release.tag,
+        ctx.base,
+        short(&merge_commit)
+    );
+    outcome.merge_commit = Some(merge_commit);
+    Ok(outcome)
+}
+
+fn describe(release: &PublishedRelease) -> Outcome {
+    Outcome {
+        version: Some(release.version.clone()),
+        tag: Some(release.tag.clone()),
+        branch: Some(branch_for(&release.version)),
+        source: Some(release.source.clone()),
+        commit: Some(release.commit.clone()),
+        ..Outcome::new(Status::Merged, "")
+    }
+}
+
+/// Look up a release by version or tag, and check that `release start` made it.
+fn named_release(ctx: &Context, name: &str) -> Result<PublishedRelease> {
+    let version = ctx
+        .config
+        .version_of_tag(name)
+        .or(Some(name).filter(|v| is_version(v)))
+        .ok_or_else(|| Error::Config(format!("'{name}' is neither a version nor a release tag")))?
+        .to_string();
+    let tag = ctx.config.tag_for(&version);
+    let commit = ctx.repo.remote_tag(&tag)?.ok_or_else(|| {
+        Error::Git(format!(
+            "the tag {tag} doesn't exist, so {version} isn't published yet. \
+             A release is merged back after publishing"
+        ))
+    })?;
+    let source = ctx.repo.release_source(&commit)?.ok_or_else(|| {
+        Error::Git(format!(
+            "{tag} points to {}, which isn't a commit made by `communique release start`",
+            short(&commit)
+        ))
+    })?;
+    Ok(PublishedRelease {
+        version,
+        tag,
+        commit,
+        source,
+    })
+}
+
+async fn merge(
+    ctx: &Context,
+    number: u64,
+    head: &str,
+    title: &str,
+    release: &PublishedRelease,
+    branch: &str,
+) -> Result<String> {
+    let mut attempt = 1;
+    loop {
+        match ctx.api.merge_pull_request(number, head, title).await? {
+            Merge::Merged(sha) => return Ok(sha),
+            // Something else was merged at the same moment, or GitHub is still
+            // working out what git already said: that there is no conflict.
+            Merge::Refused(reason)
+                if (reason.contains("Base branch was modified")
+                    || reason.contains("not mergeable"))
+                    && attempt < MERGE_ATTEMPTS =>
+            {
+                log::info!("{reason} (attempt {attempt})");
+                attempt += 1;
+                tokio::time::sleep(Duration::from_secs(2)).await;
+            }
+            Merge::Refused(reason) => {
+                // The base branch may have gained a conflict since the first look.
+                ctx.repo.fetch(&ctx.base)?;
+                if ctx.repo.remote_branch(branch)?.as_deref() != Some(head) {
+                    return Err(Error::Git(format!(
+                        "{branch} changed while this command ran. Run it again"
+                    )));
+                }
+                let conflicts = ctx.repo.conflicts(&ctx.repo.base_ref(&ctx.base), head)?;
+                if !conflicts.is_empty() {
+                    return Err(conflict_error(ctx, release, branch, &conflicts));
+                }
+                return Err(Error::GitHub(format!(
+                    "GitHub refused to merge {} back: {reason}\n\
+                     Nothing was merged. The required checks have to pass on the release pull \
+                     request, and the repository and its rules have to allow merge commits",
+                    release.tag
+                )));
+            }
+        }
+    }
+}
+
+fn conflict_error(
+    ctx: &Context,
+    release: &PublishedRelease,
+    branch: &str,
+    files: &[String],
+) -> Error {
+    let base = &ctx.base;
+    Error::Git(format!(
+        "{tag} is published, but it conflicts with {base} in:\n  {files}\n\
+         Nothing was merged. Resolve it on the release branch with a merge, not a rebase, so that \
+         {tag} stays in its history:\n  \
+         git fetch origin\n  \
+         git switch {branch}\n  \
+         git merge origin/{base}\n\
+         Push the result, and run `communique release finish {version}` again when the checks \
+         have passed",
+        tag = release.tag,
+        files = files.join("\n  "),
+        version = release.version,
+    ))
+}

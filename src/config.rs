@@ -16,6 +16,8 @@ pub struct Config {
     pub packages: std::collections::BTreeMap<String, crate::workflow::Package>,
     #[serde(default)]
     pub rules: crate::workflow::Rules,
+    /// Settings of the `release` commands.
+    pub release: Option<crate::release::ReleaseConfig>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -63,6 +65,15 @@ const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 #verify_links = true
 #match_style = true
 #prefetch_prs = true  # false leaves the model to fetch PR descriptions one by one
+
+# Only for `communique release start` and `communique release finish`.
+#[release]
+#version_command = "./scripts/prepare-release"
+#tag = "v{version}"
+#title = "chore: release {version}"
+#labels = []
+#base = "main"      # default: the repository's default branch
+#checks = ["test"]  # default: the checks that the branch requires
 "#;
 
 impl Config {
@@ -89,6 +100,9 @@ impl Config {
     }
 
     fn validate(&self) -> Result<()> {
+        if let Some(release) = &self.release {
+            release.validate()?;
+        }
         if let Some(defaults) = &self.defaults {
             if let Some(max_tokens) = defaults.max_tokens
                 && max_tokens == 0

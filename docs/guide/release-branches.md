@@ -1,0 +1,226 @@
+# Release branches
+
+A release pull request that follows `main` starts its checks again after every
+merge. In a busy repository they may never finish. `communique release start` cuts
+the release from a fixed commit instead, on a branch that later merges don't
+change. After publishing, `communique release finish` merges it back.
+
+```text
+main           A --- B --- C --- D --- M
+                      \               /
+release/1.3.0          R ------------'
+```
+
+`R` is the release commit and carries the tag `v1.3.0`. `C` and `D` go into the next
+release, and `M` merges this one back.
+
+Both commands are optional and work without the rest of communiqué. They never
+call a model. They need GitHub, git 2.38 or newer, and `GITHUB_TOKEN`.
+
+## Start a release
+
+Tell communiqué in `communique.toml` how your repository sets its version:
+
+```toml
+[release]
+version_command = "./scripts/prepare-release"
+```
+
+Then run it from a full clone:
+
+```sh
+communique release start --dry-run # show the version and the changed files
+communique release start
+```
+
+It
+
+1. takes the newest commit on `main` whose required checks passed
+2. runs the version command in a temporary checkout of that commit
+3. makes one commit with everything the command changed, and a
+   `Release-source: <commit>` trailer
+4. pushes it as `release/<version>` and opens a pull request into `main`
+
+Your own checkout and branches stay as they are. Tags that you are missing are
+fetched, because the version command may need them.
+
+### The version command
+
+The command decides the version and changes the files. It runs with `sh -c`
+(`cmd /C` on Windows) and gets these variables:
+
+| Variable | Use |
+|----------|-----|
+| `COMMUNIQUE_VERSION_FILE` | Write the new version to this file, without a `v`. Required |
+| `COMMUNIQUE_NOTES_FILE` | Write text for the pull request to this file. Optional |
+| `COMMUNIQUE_RELEASE_SOURCE` | The commit that the release is made from |
+
+For example:
+
+```sh
+#!/bin/sh
+set -eu
+version=$(git cliff --bumped-version | sed 's/^v//')
+cargo set-version "$version"
+git cliff --tag "v$version" --unreleased --prepend CHANGELOG.md
+echo "$version" > "$COMMUNIQUE_VERSION_FILE"
+```
+
+- It must not commit, push or tag anything.
+- Ignored files such as `node_modules` are missing in the temporary checkout, so
+  it has to install what it needs.
+- If it changes nothing, there is no release, and `release start` succeeds.
+  Use that to skip a release, for example when there were only documentation
+  changes.
+- It sees the environment of `release start`, including `GITHUB_TOKEN`.
+
+### Which commit it takes
+
+By default a commit needs every check that `main` requires. If some of them only
+run on pull requests, name the ones that also run on `main`:
+
+```toml
+[release]
+checks = ["test"]
+```
+
+The result has to be a success. A skipped check doesn't count, although GitHub
+lets it through on pull requests. A check that `main` requires from a certain app has
+to be a check run of that app, not a commit status. `release start` never goes back to a commit
+that doesn't contain the last release yet.
+
+### Running it again
+
+| Situation | Result |
+|-----------|--------|
+| The release is open, and its checks pass or still run | Nothing changes |
+| One of its checks failed, and a newer commit has passed | The branch is replaced |
+| One of its checks failed, and there is no newer commit | Nothing changes |
+| `--replace` is passed | The branch is replaced |
+| The last release is published but not merged back | Error |
+| The tag of the new version exists | Error |
+
+So when a check fails, fix the problem on `main` and start again. To give up on a
+release, close its pull request. Nothing was published then, so the next
+`release start` makes the same version again, from the newest commit that passed. Only the tag tells communiqué that a release is
+published. If publishing stopped before the tag was made, repeat it instead of
+replacing the branch.
+
+## Publish it
+
+Publish from the release branch, and put the tag on the release commit. Don't merge
+the pull request first: a conflict with `main` can't hold up the release that way.
+
+How you publish is up to your own workflow. It must
+
+- wait for the checks
+- do nothing when the tag exists already, because the branch gets another push
+  when somebody resolves a conflict on it
+
+[Trusted publishing](https://crates.io/docs/trusted-publishing) on crates.io works
+from a release branch too: it is set up for a repository, a workflow file and an
+optional environment, not for a branch. Keep the name of the workflow file, and
+don't publish on `workflow_run` or `pull_request_target`, which
+[crates.io refuses](https://blog.rust-lang.org/2026/01/21/crates-io-development-update/).
+If you use an environment, its rules have to allow the release branches.
+
+## Finish it
+
+```sh
+communique release finish # or: communique release finish 1.3.0
+```
+
+It checks that the tag is on the commit that `release start` made and that this
+commit is on the release branch. Then it merges the pull request into the newest
+`main` with a merge commit. When no release is waiting, it does nothing and
+succeeds, so it can run on a schedule.
+
+**It has to be a merge commit.** After a squash or a rebase, the tag wouldn't be
+part of `main`, and changelog tools would lose track of the last release. Allow
+merge commits in the repository settings, and in the branch ruleset if it limits
+the merge methods.
+
+### Conflicts
+
+If the release conflicts with `main`, `release finish` merges nothing, names the
+files and fails. Resolve it on the release branch with a merge, so that the tagged
+commit stays in its history:
+
+```sh
+git fetch origin
+git switch release/1.3.0
+git merge origin/main
+# resolve the conflicts and commit
+git push
+```
+
+Run `communique release finish` again once the checks have passed. The published
+release doesn't change.
+
+The same helps when the rules of `main` require branches to be up to date before
+merging: GitHub then refuses to merge the release until `main` is merged into it.
+Better leave that rule off, because each merge to `main` makes the release outdated
+again.
+
+## In GitHub Actions
+
+```yaml
+name: Release
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-start
+  cancel-in-progress: false
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: dtolnay/rust-toolchain@stable
+      - run: cargo install communique --locked
+      - run: |
+          git config user.name "release-bot"
+          git config user.email "release-bot@users.noreply.github.com"
+          communique release start
+        env:
+          GITHUB_TOKEN: ${{ steps.app.outputs.token }}
+```
+
+**`release start` needs another token than the built-in `GITHUB_TOKEN`.** GitHub
+[starts no workflows](https://docs.github.com/actions/using-workflows/triggering-a-workflow#triggering-a-workflow-from-a-workflow)
+for a push or a pull request made with the built-in one, so the checks of the
+release would never run. Use a token of a GitHub App, or a personal access token,
+with write access to contents and pull requests. Reading the required checks needs
+read access to checks, commit statuses and metadata.
+
+With an HTTPS remote on github.com, communiqué pushes with `GITHUB_TOKEN` too,
+whatever credentials the checkout stored.
+
+`release finish` works with the built-in token and the permissions
+`contents: write` and `pull-requests: write`. Then the merge starts no workflows on
+`main`. Use the other token if it should.
+
+## Limits
+
+- One release at a time for each repository.
+- Git can't store a branch `release` next to `release/1.3.0`. Rename or delete it
+  first.
+- Don't run two of these commands at once. In GitHub Actions, use a `concurrency`
+  group as above.

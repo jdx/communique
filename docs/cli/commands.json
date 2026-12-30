@@ -601,6 +601,255 @@
         "examples": [],
         "headings": []
       },
+      "release": {
+        "full_cmd": [
+          "release"
+        ],
+        "usage": "release <SUBCOMMAND>",
+        "subcommands": {
+          "start": {
+            "full_cmd": [
+              "release",
+              "start"
+            ],
+            "usage": "release start [FLAGS]",
+            "subcommands": {},
+            "args": [],
+            "flags": [
+              {
+                "name": "version-command",
+                "usage": "--version-command <VERSION_COMMAND>",
+                "help": "Shell command that updates the version and changelog (default: release.version_command in communique.toml)",
+                "help_first_line": "Shell command that updates the version and changelog (default: release.version_command in communique.toml)",
+                "short": [],
+                "long": [
+                  "version-command"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "VERSION_COMMAND",
+                  "usage": "<VERSION_COMMAND>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "replace",
+                "usage": "--replace",
+                "help": "Replace an unpublished release even if none of its checks failed",
+                "help_first_line": "Replace an unpublished release even if none of its checks failed",
+                "short": [],
+                "long": [
+                  "replace"
+                ],
+                "hide": false,
+                "global": false,
+                "effect": "destructive"
+              },
+              {
+                "name": "dry-run",
+                "usage": "-n --dry-run",
+                "help": "Run the version command and show the result without pushing anything",
+                "help_first_line": "Run the version command and show the result without pushing anything",
+                "short": [
+                  "n"
+                ],
+                "long": [
+                  "dry-run"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the result as JSON",
+                "help_first_line": "Print the result as JSON",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "repo",
+                "usage": "--repo <REPO>",
+                "help": "GitHub owner/repo (auto-detected from git remote)",
+                "help_first_line": "GitHub owner/repo (auto-detected from git remote)",
+                "short": [],
+                "long": [
+                  "repo"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REPO",
+                  "usage": "<REPO>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "write",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Start a release: push its branch and open the pull request",
+            "help_long": "Start a release: push its branch and open the pull request\n\nTakes the newest commit of the base branch that passed its checks, runs the repository's version command on it, and adds one commit with the result. Later merges don't change the branch. Running it again changes nothing, unless a check of the unpublished release failed and a newer commit passed.",
+            "name": "start",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
+          "finish": {
+            "full_cmd": [
+              "release",
+              "finish"
+            ],
+            "usage": "release finish [FLAGS] [VERSION]",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "VERSION",
+                "usage": "[VERSION]",
+                "help": "Version or tag (default: the published release that isn't merged back yet)",
+                "help_first_line": "Version or tag (default: the published release that isn't merged back yet)",
+                "required": false,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "dry-run",
+                "usage": "-n --dry-run",
+                "help": "Check the release and look for conflicts without merging",
+                "help_first_line": "Check the release and look for conflicts without merging",
+                "short": [
+                  "n"
+                ],
+                "long": [
+                  "dry-run"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the result as JSON",
+                "help_first_line": "Print the result as JSON",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "repo",
+                "usage": "--repo <REPO>",
+                "help": "GitHub owner/repo (auto-detected from git remote)",
+                "help_first_line": "GitHub owner/repo (auto-detected from git remote)",
+                "short": [],
+                "long": [
+                  "repo"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REPO",
+                  "usage": "<REPO>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "write",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Finish a published release: merge its pull request back with a merge commit",
+            "help_long": "Finish a published release: merge its pull request back with a merge commit\n\nChecks that the release tag points to the release commit. On a conflict it merges nothing and lists the files.",
+            "name": "finish",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          }
+        },
+        "args": [],
+        "flags": [
+          {
+            "name": "help",
+            "usage": "-h --help",
+            "help": "Print help",
+            "help_first_line": "Print help",
+            "short": [
+              "h"
+            ],
+            "long": [
+              "help"
+            ],
+            "hide": false,
+            "global": false,
+            "action": "help",
+            "builtin": true
+          }
+        ],
+        "mounts": [],
+        "unknown_flags": null,
+        "hide": false,
+        "subcommand_required": true,
+        "args_override_self": true,
+        "help": "Make a release on its own branch and merge it back afterwards",
+        "help_long": "Make a release on its own branch and merge it back afterwards\n\nNeither command calls a model. Both need GITHUB_TOKEN and only support GitHub.",
+        "name": "release",
+        "aliases": [],
+        "hidden_aliases": [],
+        "examples": [],
+        "headings": []
+      },
       "init": {
         "full_cmd": [
           "init"

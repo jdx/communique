@@ -23,11 +23,11 @@ console = "0.16"
 toml = "1"
 xx = "3"
 strum = { version = "0.28", features = ["derive"] }
+tempfile = "3"
 futures-util = { version = "0.3", default-features = false }
 
 [dev-dependencies]
 wiremock = "0.6"
-tempfile = "3"
 
 [profile.dev]
 debug = 1

@@ -11,6 +11,20 @@ pub fn repo_root() -> Result<PathBuf> {
     Ok(PathBuf::from(path))
 }
 
+/// The URLs that `origin` fetches from, or pushes to.
+pub fn origin_urls(repo_root: &Path, push: bool) -> Result<Vec<String>> {
+    let mut args = vec!["remote", "get-url", "--all"];
+    if push {
+        args.push("--push");
+    }
+    args.push("origin");
+    let output = process::cmd("git", &args)
+        .cwd(repo_root)
+        .read()
+        .map_err(|e| Error::Git(format!("git {}: {e}", args.join(" "))))?;
+    Ok(output.lines().map(String::from).collect())
+}
+
 /// URL of the `origin` remote, if any.
 pub fn remote_url(repo_root: &Path) -> Option<String> {
     Git::new(repo_root.to_path_buf()).get_remote_url()
@@ -67,7 +81,7 @@ pub fn previous_tag_filtered(
     root_commit(repo_root, &target)
 }
 
-fn is_shallow(repo_root: &Path) -> Result<bool> {
+pub fn is_shallow(repo_root: &Path) -> Result<bool> {
     let stdout = process::cmd("git", ["rev-parse", "--is-shallow-repository"])
         .cwd(repo_root)
         .read()?;

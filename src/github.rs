@@ -90,6 +90,46 @@ impl GitHubClient {
         format!("{}/repos/{}/{}{path}", self.base_url, self.owner, self.repo)
     }
 
+    pub(crate) fn owner(&self) -> &str {
+        &self.owner
+    }
+
+    pub(crate) fn full_name(&self) -> String {
+        format!("{}/{}", self.owner, self.repo)
+    }
+
+    /// Send a request and return its status with the JSON body, for callers
+    /// that treat some error statuses as an answer.
+    pub(crate) async fn request(
+        &self,
+        method: reqwest::Method,
+        path: &str,
+        body: Option<&serde_json::Value>,
+    ) -> Result<(reqwest::StatusCode, serde_json::Value)> {
+        let url = self.api_url(path);
+        let resp = crate::retry::retry_request("GitHub API", || {
+            let mut request = self
+                .client
+                .request(method.clone(), &url)
+                .bearer_auth(&self.token)
+                .header("Accept", "application/vnd.github+json");
+            if let Some(body) = body {
+                request = request.json(body);
+            }
+            request.send()
+        })
+        .await?;
+        let status = resp.status();
+        let text = resp.text().await?;
+        // A gateway error may come with HTML instead of JSON.
+        let body = match serde_json::from_str(&text) {
+            Ok(body) => body,
+            Err(err) if status.is_success() => return Err(err.into()),
+            Err(_) => serde_json::Value::Null,
+        };
+        Ok((status, body))
+    }
+
     /// Resolve the remote tag to its commit (including annotated tags).
     /// Qualifying the ref prevents a same-named branch from being selected.
     pub async fn tag_commit(&self, tag: &str) -> Result<String> {
