@@ -7,6 +7,10 @@ trap 'rm -rf "$dir"' EXIT
 
 cat >"$dir/communique" <<'STUB'
 #!/usr/bin/env bash
+if [[ $* == "release finish --help" ]]; then
+  echo "${STUB_HELP:---tested-commit}"
+  exit
+fi
 printf '[%s]' "$@" >"$ARGS_FILE"
 [[ -z ${BUILT_IN_TOKEN:-} ]] || exit 9
 echo '{"status":"started","version":"1.3.0","tag":"v1.3.0","pull_request":"https://example.com/1","merge_commit":"abc"}'
@@ -47,6 +51,12 @@ expect "$dir/args" '[release][finish][--json][--tested-commit][abc]'
 
 run finish GITHUB_REF=refs/heads/release/1.3.0 GITHUB_SHA=abc INPUT_TESTED_COMMIT=def INPUT_RELEASE=1.3.0
 expect "$dir/args" '[release][finish][--json][--tested-commit][def][--][1.3.0]'
+
+if run finish GITHUB_REF=refs/heads/release/1.3.0 GITHUB_SHA=abc STUB_HELP=--dry-run; then
+  echo "a communique without --tested-commit should be refused"
+  exit 1
+fi
+expect "$dir/log" "::error::this communique is too old"
 
 # The commit of a scheduled run on main isn't the release.
 run finish GITHUB_REF=refs/heads/main GITHUB_SHA=abc

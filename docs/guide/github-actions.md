@@ -266,7 +266,7 @@ release it. Use the other token if nothing else is merged soon.
 |-------|-------------|
 | `token` | Token for the API. Required |
 | `version` | Exact communiqué version. The default is the version of the action |
-| `tested-commit` | Full hash of the commit whose checks passed. If the release branch is at another one, nothing is merged and the step fails. On a release branch, the default is the commit of the workflow run |
+| `tested-commit` | Full hash of the commit whose checks passed. If the release branch is at another one, nothing is merged and the step fails. On a release branch, the default is the commit of the workflow run. Needs a communiqué newer than 1.13.0 |
 | `release` | Version or tag to merge back. Found by itself when one release is waiting |
 | `dry-run` | `true` changes nothing on GitHub |
 
