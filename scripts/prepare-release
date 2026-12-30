@@ -10,10 +10,16 @@ if ! git merge-base --is-ancestor "refs/tags/$previous" HEAD; then
   exit 1
 fi
 
-subjects=$(git log --format=%s "$previous..HEAD" | { grep -Ev '^chore: (release|merge) ' || true; })
+# The commits that a release and its merge into main made aren't changes.
+subjects="" bodies=""
+while read -r commit; do
+  subject=$(git log -1 --format=%s "$commit")
+  [[ $subject =~ ^chore:\ (release|merge)\ v[0-9] ]] && continue
+  subjects+=$subject$'\n'
+  bodies+=$(git log -1 --format=%b "$commit")$'\n'
+done < <(git rev-list "$previous..HEAD")
 # Nothing to release. Without changes, there is no release branch either.
 [[ -n $subjects ]] || exit 0
-bodies=$(git log -E --invert-grep --grep='^chore: (release|merge) ' --format=%b "$previous..HEAD")
 
 IFS=. read -r major minor patch <<<"$current"
 if grep -Eq '^[a-z]+(\([^)]+\))?!: ' <<<"$subjects" ||

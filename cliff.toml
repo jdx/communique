@@ -19,7 +19,7 @@ commit_preprocessors = [
     { pattern = '\(#(\d+)\)', replace = "([#${1}](https://github.com/jdx/communique/pull/${1}))" },
 ]
 commit_parsers = [
-    { message = "^chore: (release|merge) ", skip = true },
+    { message = "^chore: (release|merge) v[0-9]", skip = true },
     { message = "^feat", group = "<!-- 0 -->Added" },
     { message = "^fix", group = "<!-- 1 -->Fixed" },
     { message = "^security", group = "<!-- 2 -->Security" },
