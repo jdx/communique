@@ -117,6 +117,13 @@ How you publish is up to your own workflow. It must
 - do nothing when the tag exists already, because the branch gets another push
   when somebody resolves a conflict on it
 
+[Trusted publishing](https://crates.io/docs/trusted-publishing) on crates.io works
+from a release branch too: it is set up for a repository, a workflow file and an
+optional environment, not for a branch. Keep the name of the workflow file, and
+don't publish on `workflow_run` or `pull_request_target`, which
+[crates.io refuses](https://blog.rust-lang.org/2026/01/21/crates-io-development-update/).
+If you use an environment, its rules have to allow the release branches.
+
 ## Finish it
 
 ```sh
