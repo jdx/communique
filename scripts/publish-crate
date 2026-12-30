@@ -1,0 +1,15 @@
+#!/usr/bin/env bash
+# Publishes the crate unless crates.io has this version, so it can be repeated.
+set -euo pipefail
+
+version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -A "jdx/communique release" \
+  "https://crates.io/api/v1/crates/communique/$version")
+case $status in
+200) echo "crates.io has communique $version already" ;;
+404) cargo publish --locked "$@" ;;
+*)
+  echo "::error::crates.io answered $status for communique $version"
+  exit 1
+  ;;
+esac

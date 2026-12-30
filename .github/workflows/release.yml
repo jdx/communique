@@ -1,4 +1,9 @@
-name: Release
+# Builds and signs the files of a release and attaches them to a draft, with the
+# packslip. release-plz.yml calls this and publishes the draft.
+#
+# Keep the name of this file: installers compare the workflow that signed the
+# packslip with the one that signed the last release.
+name: Release assets
 
 permissions: {}
 
@@ -24,12 +29,13 @@ env:
   CARGO_TERM_COLOR: always
 
 jobs:
-  upload-assets:
+  build:
+    name: Build (${{ matrix.target }})
     runs-on: ${{ matrix.os }}
     # Notarization alone may wait up to 30 minutes (`notarytool --timeout 30m`).
     timeout-minutes: 90
     permissions:
-      contents: write
+      contents: read
     strategy:
       fail-fast: false
       matrix:
@@ -51,7 +57,6 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/tags/${{ inputs.tag }}
           persist-credentials: false
       - name: Import codesign certs
         if: startsWith(matrix.os, 'macos')
@@ -63,14 +68,18 @@ jobs:
         uses: taiki-e/setup-cross-toolchain-action@be8cad6b026df20e8391bf21ae06f34a569cf34a # v1
         with:
           target: ${{ matrix.target }}
-      - name: Upload binary (macOS signed)
+      # The dry run makes the archive and leaves it here. The release doesn't
+      # exist yet, and the packslip job attaches everything at once.
+      - name: Build (macOS signed)
+        id: signed
         if: startsWith(matrix.os, 'macos')
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1
         with:
           bin: communique
           target: ${{ matrix.target }}
           ref: refs/tags/${{ inputs.tag }}
-          token: ${{ secrets.GITHUB_TOKEN }}
+          dry-run: true
+          dry-run-intended: true
           codesign: "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
           codesign_prefix: dev.jdx.
           # Apple will not notarize a binary without the hardened runtime.
@@ -155,56 +164,42 @@ jobs:
             exit 1
           fi
           echo "notarized: submission $id"
-      - name: Upload binary (non-macOS)
+      - name: Build (non-macOS)
+        id: unsigned
         if: ${{ !startsWith(matrix.os, 'macos') }}
         uses: taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6 # v1
         with:
           bin: communique
           target: ${{ matrix.target }}
           ref: refs/tags/${{ inputs.tag }}
-          token: ${{ secrets.GITHUB_TOKEN }}
-
-  # The packslip is this release's signed inventory: every archive's digest,
-  # the executable inside it, the shared objects it needs from the host, and
-  # the workflow identity that signed for all of it. An installer checks a
-  # download against jdx/communique's identity rather than against a key this
-  # project would have to hold. See https://packslip.dev.
-  #
-  # Its own job because the matrix above uploads straight to the release from
-  # seven runners; one document covering the whole release can only be written
-  # once every one of them has landed.
-  packslip:
-    name: Publish the packslip
-    needs: upload-assets
-    runs-on: ubuntu-latest
-    timeout-minutes: 30
-    permissions:
-      contents: write
-      id-token: write
-      attestations: write
-    steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          ref: refs/tags/${{ inputs.tag }}
-          persist-credentials: false
-      - name: Resolve the release commit
-        id: source
-        run: |
-          echo "commit=$(git rev-parse HEAD)" >> "$GITHUB_OUTPUT"
-          # A retry for a historical tag may predate the skill.
-          if [[ -s skills/communique/SKILL.md ]]; then
-            echo "skill=skill/communique=repo:skills/communique" >> "$GITHUB_OUTPUT"
-          fi
-      - name: Download the release assets
+          dry-run: true
+          dry-run-intended: true
+      - name: Collect the archive
+        shell: bash
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          TAG: ${{ inputs.tag }}
-          REPO: ${{ github.repository }}
+          ARCHIVE: ${{ steps.signed.outputs.tar || steps.unsigned.outputs.tar || steps.unsigned.outputs.zip }}
         run: |
           mkdir -p dist
-          gh release download "$TAG" --repo "$REPO" --dir dist --clobber \
-            --pattern 'communique-*.tar.gz' --pattern 'communique-*.zip'
-          ls -la dist
+          mv "$ARCHIVE" dist/
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: archive-${{ matrix.target }}
+          path: dist/*
+          if-no-files-found: error
+          retention-days: 14
+
+  completions:
+    name: CLI specification and completions
+    needs: build
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: archive-x86_64-unknown-linux-gnu
+          path: dist
       # The spec supports documentation generation without running the binary.
       # Native completion scripts call the installed binary on each completion.
       - name: Install completion syntax checkers
@@ -219,14 +214,14 @@ jobs:
           if ! command -v pwsh >/dev/null 2>&1; then
             sudo apt-get -o Acquire::Retries=3 -o Acquire::http::Timeout=15 -o Acquire::https::Timeout=15 install -y powershell
           fi
-      - name: Publish the CLI specification and completions
+      - name: Make the CLI specification and completions
         env:
-          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
           TAG: ${{ inputs.tag }}
-          REPO: ${{ github.repository }}
         run: |
+          set -o pipefail
           mkdir -p bin
           tar -xzf dist/communique-x86_64-unknown-linux-gnu.tar.gz -C bin
+          [[ "v$(bin/communique --version | awk '{print $NF}')" == "$TAG" ]]
           bin/communique usage > communique.usage.kdl
           for shell in bash zsh fish powershell; do
             bin/communique completion "$shell" > communique.$shell
@@ -247,19 +242,69 @@ jobs:
           }
           POWERSHELL
           pwsh -NoProfile -NonInteractive -File completion-syntax-check.ps1
-          gh release upload "$TAG" communique.usage.kdl communique.bash communique.zsh communique.fish communique.powershell --repo "$REPO" --clobber
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: completions
+          path: |
+            communique.usage.kdl
+            communique.bash
+            communique.zsh
+            communique.fish
+            communique.powershell
+          if-no-files-found: error
+          retention-days: 14
+
+  packslip:
+    name: Draft and packslip
+    needs: [build, completions]
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write
+      id-token: write
+      attestations: write
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          path: ${{ runner.temp }}/assets
+      # Everything is attached before the release goes public. After that, GitHub
+      # doesn't let anybody change its files.
+      - name: Make the draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          mkdir dist
+          mv "$RUNNER_TEMP"/assets/archive-*/* "$RUNNER_TEMP"/assets/completions/* dist/
+          # A run that failed halfway may have left a draft. Without a tag, no
+          # release is out, so the draft can go.
+          drafts=$(gh api --paginate "repos/$GH_REPO/releases" \
+            --jq '.[] | select(.draft and .tag_name == env.TAG) | .id')
+          for id in $drafts; do gh api --method DELETE "repos/$GH_REPO/releases/$id"; done
+          gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+            --title "$TAG" --notes "Not published yet" dist/*
+      # The packslip is this release's signed inventory: every archive's digest,
+      # the executable inside it, the shared objects it needs from the host, and
+      # the workflow identity that signed for all of it. An installer checks a
+      # download against jdx/communique's identity rather than against a key this
+      # project would have to hold. See https://packslip.dev.
       - uses: jdx/packslip@9c99dc0dc4b5607684826dfbb1ffbb1cb27f2041 # v1.12.1
         env:
           GH_REPO: ${{ github.repository }}
         with:
           tag: ${{ inputs.tag }}
-          commit: ${{ steps.source.outputs.commit }}
+          commit: ${{ github.sha }}
           artifacts: dist/communique-*.tar.gz dist/communique-*.zip
           bin: communique
           resources: |
-            cli-spec/usage=asset:communique.usage.kdl
-            completion/bash=asset:communique.bash
-            completion/zsh=asset:communique.zsh
-            completion/fish=asset:communique.fish
-            completion/powershell=asset:communique.powershell
-            ${{ steps.source.outputs.skill }}
+            cli-spec/usage=asset:dist/communique.usage.kdl
+            completion/bash=asset:dist/communique.bash
+            completion/zsh=asset:dist/communique.zsh
+            completion/fish=asset:dist/communique.fish
+            completion/powershell=asset:dist/communique.powershell
+            skill/communique=repo:skills/communique

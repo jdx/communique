@@ -1,0 +1,65 @@
+#!/usr/bin/env bash
+# Sets the next version for `communique release start`, which runs this on the
+# commit that the release is made from and commits what it changed.
+set -euo pipefail
+
+current=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+previous="v$current"
+if ! git merge-base --is-ancestor "refs/tags/$previous" HEAD; then
+  echo "$previous isn't a release in the history of this commit" >&2
+  exit 1
+fi
+
+# The commits that a release and its merge into main made aren't changes.
+subjects="" bodies=""
+while read -r commit; do
+  subject=$(git log -1 --format=%s "$commit")
+  [[ $subject =~ ^chore:\ (release|merge)\ v[0-9] ]] && continue
+  subjects+=$subject$'\n'
+  bodies+=$(git log -1 --format=%b "$commit")$'\n'
+done < <(git rev-list "$previous..HEAD")
+# Nothing to release. Without changes, there is no release branch either.
+[[ -n $subjects ]] || exit 0
+
+IFS=. read -r major minor patch <<<"$current"
+if grep -Eq '^[a-z]+(\([^)]+\))?!: ' <<<"$subjects" ||
+  grep -Eq '^BREAKING[ -]CHANGE: ' <<<"$bodies"; then
+  next="$((major + 1)).0.0"
+elif grep -Eq '^feat(\([^)]+\))?: ' <<<"$subjects"; then
+  next="$major.$((minor + 1)).0"
+else
+  next="$major.$minor.$((patch + 1))"
+fi
+
+# A crate can't be published twice. If publishing stopped after it, the rest of
+# that release has to be repeated, and its branch must not be replaced.
+status=$(curl -sS --retry 3 -o /dev/null -w '%{http_code}' -A "jdx/communique release" \
+  "https://crates.io/api/v1/crates/communique/$next")
+case $status in
+404) ;;
+200)
+  echo "crates.io has $next already. Repeat the failed jobs of its release run instead" >&2
+  exit 1
+  ;;
+*)
+  echo "crates.io answered $status for communique $next" >&2
+  exit 1
+  ;;
+esac
+
+# The first one is the version of the package.
+NEXT=$next awk '!done && /^version = "/ { print "version = \"" ENVIRON["NEXT"] "\""; done = 1; next } { print }' \
+  Cargo.toml >Cargo.toml.new
+mv Cargo.toml.new Cargo.toml
+cargo update --workspace --quiet
+
+entry=$(git cliff --tag "v$next" --strip all "$previous..HEAD" | sed "s|/compare/PREVIOUS\.\.\.|/compare/$previous...|")
+# Newest first, after the introduction and the section without a release.
+ENTRY=$entry awk '!done && /^## \[[0-9]/ { print ENVIRON["ENTRY"] "\n"; done = 1 } { print }' CHANGELOG.md >CHANGELOG.md.new
+mv CHANGELOG.md.new CHANGELOG.md
+grep -Fq "## [$next]" CHANGELOG.md
+
+mise run render
+
+printf '%s\n' "$next" >"$COMMUNIQUE_VERSION_FILE"
+printf '%s\n' "$entry" >"$COMMUNIQUE_NOTES_FILE"
