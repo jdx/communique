@@ -1,87 +1,73 @@
-name: Release-plz
+# Tests a release branch, publishes its commit and merges it back into main.
+# start-release.yml makes the branch. release.yml makes the files.
+#
+# This doesn't use release-plz. The file keeps its name because crates.io only
+# lets this workflow file publish the crate.
+#
+# If a run stops halfway, repeat its failed jobs. Nothing is public before the
+# crate, and what is out already isn't published twice. Once the tag exists, a
+# run only merges the release back.
+name: Publish release
 
 on:
   push:
-    branches:
-      - main
+    branches: ["release/**"]
 
 permissions: {}
 
-# A release in flight must finish (no cancel). The default queue keeps one pending run and
-# replaces it with the newest, which is what release-plz wants: it acts on the SHA it checked
-# out, so stale runs queued from older commits would be wasteful and could act on old state.
+# ci-impl.yml has its own group, made of the workflow's name and the branch.
 concurrency:
-  group: ${{ github.workflow }}
+  group: release-caller-${{ github.ref }}
   cancel-in-progress: false
 
 env:
-  MBX_DISABLE: "1"
+  CARGO_TERM_COLOR: always
 
 jobs:
-  release-plz-release:
-    name: Release-plz release
+  # Resolving a conflict pushes to the branch again, after the release is out.
+  # That push only runs the tests and then merges the release back.
+  plan:
+    if: github.repository == 'jdx/communique'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 5
     permissions:
-      contents: write
-      id-token: write # crates.io trusted publishing
+      contents: read
     outputs:
-      tag: ${{ steps.release-plz.outputs.releases && fromJSON(steps.release-plz.outputs.releases)[0].tag || '' }}
+      tag: ${{ steps.plan.outputs.tag }}
+      publish: ${{ steps.plan.outputs.publish }}
     steps:
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
-        with:
-          fetch-depth: 0
-          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          persist-credentials: false
-      # Trades this job's OIDC identity for a short-lived crates.io token.
-      - name: Authenticate to crates.io
-        id: crates-io-auth
-        uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
-      - name: Run release-plz
-        id: release-plz
-        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
-        with:
-          command: release
+      - id: plan
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io-auth.outputs.token }}
-      - name: Fetch new tags
-        if: steps.release-plz.outputs.releases_created == 'true'
-        run: git fetch --tags
-      - name: Fix draft release tags
-        if: steps.release-plz.outputs.releases_created == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          STEPS_RELEASE_PLZ_OUTPUTS_RELEASES: ${{ steps.release-plz.outputs.releases }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          # Draft releases created before the tag exists get an "untagged-*" tag_name.
-          # Patch each draft release to use the correct tag.
-          # Retry because the GitHub API may not immediately list the new release.
-          for tag in $(echo "${STEPS_RELEASE_PLZ_OUTPUTS_RELEASES}" | jq -r '.[].tag'); do
-            echo "Looking for untagged draft release to fix for tag: $tag"
-            release_id=""
-            for attempt in $(seq 1 10); do
-              release_id=$(gh api repos/${{ github.repository }}/releases \
-                --jq ".[] | select(.draft and (.tag_name | startswith(\"untagged-\"))) | select(.name | contains(\"${tag}\")) | .id" \
-                | head -1) || true
-              if [ -n "$release_id" ]; then
-                break
-              fi
-              echo "  Attempt $attempt/10: untagged draft not found yet, retrying in 5s..."
-              sleep 5
-            done
-            if [ -n "$release_id" ]; then
-              echo "Fixing draft release $release_id: setting tag_name to $tag"
-              gh api "repos/${{ github.repository }}/releases/${release_id}" --method PATCH --field tag_name="$tag"
-            else
-              echo "::warning::No untagged draft release found for $tag after 10 attempts"
+          tag="v${GITHUB_REF_NAME#release/}"
+          publish=true
+          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
+          if grep -qxF "refs/tags/$tag" <<<"$tags"; then
+            publish=false
+          else
+            # Only publish what `communique release start` made. It couldn't be
+            # merged back otherwise.
+            message=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.message)
+            if ! grep -q '^Release-source: ' <<<"$message"; then
+              echo "::error::$GITHUB_SHA wasn't made by start-release. Merge the change into main and start the release again, with replace"
+              exit 1
             fi
-          done
-  upload-assets:
-    name: Upload assets
-    needs: release-plz-release
-    if: ${{ needs.release-plz-release.outputs.tag != '' }}
+          fi
+          printf 'tag=%s\npublish=%s\n' "$tag" "$publish" | tee -a "$GITHUB_OUTPUT"
+
+  test:
+    needs: plan
+    permissions:
+      contents: read
+    uses: $/.github/workflows/ci-impl.yml
+    with:
+      trusted: ${{ github.actor == 'jdx' }}
+
+  assets:
+    name: Assets
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true'
     permissions:
       contents: write
       # A called workflow's token can only be narrower than its caller's, so
@@ -90,7 +76,7 @@ jobs:
       attestations: write
     uses: $/.github/workflows/release.yml
     with:
-      tag: ${{ needs.release-plz-release.outputs.tag }}
+      tag: ${{ needs.plan.outputs.tag }}
     secrets:
       CERTIFICATES_P12: ${{ secrets.CERTIFICATES_P12 }}
       CERTIFICATES_P12_PASS: ${{ secrets.CERTIFICATES_P12_PASS }}
@@ -98,60 +84,38 @@ jobs:
       APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
       APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
 
-  publish-release:
-    name: Publish release
-    needs: [release-plz-release, upload-assets, enhance-release]
-    if: ${{ needs.release-plz-release.outputs.tag != '' }}
+  # Its own job, so that repeating a failed publish doesn't pay for new notes.
+  notes:
+    name: Release notes
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true'
     runs-on: ubuntu-latest
-    timeout-minutes: 60
+    timeout-minutes: 30
     permissions:
-      contents: write
-    steps:
-      - name: Publish GitHub release
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          NEEDS_RELEASE_PLZ_RELEASE_OUTPUTS_TAG: ${{ needs.release-plz-release.outputs.tag }}
-        run: gh release edit "${NEEDS_RELEASE_PLZ_RELEASE_OUTPUTS_TAG}" --repo jdx/communique --draft=false
-
-  enhance-release:
-    name: Enhance release notes
-    needs: release-plz-release
-    if: ${{ needs.release-plz-release.outputs.tag != '' }}
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: write
-      id-token: write
+      contents: read
+      issues: read
+      pull-requests: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
-          ref: refs/tags/${{ needs.release-plz-release.outputs.tag }}
           # communique finds the previous release from the earlier tags, so
           # it needs the full history, not only the release commit.
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        with:
-          cache: false
-      - name: Enhance GitHub release with communique
+      - name: Write the notes with the new communique
         env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
           ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-          NEEDS_RELEASE_PLZ_RELEASE_OUTPUTS_TAG: ${{ needs.release-plz-release.outputs.tag }}
+          TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          cargo build
-          ./target/debug/communique generate "${NEEDS_RELEASE_PLZ_RELEASE_OUTPUTS_TAG}" --github-release
-      - name: Append jdx.dev sponsor blurb
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          TAG: ${{ needs.release-plz-release.outputs.tag }}
-        run: |
-          set -o pipefail
-          gh release view "$TAG" --json body --jq .body \
-            | perl -0pe 's/\n*##\s+💚?\s*Sponsor communique\b.*\z//s' \
-            > /tmp/release-notes.md
-
-          cat <<'EOF' >> /tmp/release-notes.md
+          cargo build --locked
+          ./target/debug/communique generate "$TAG" --draft "$RUNNER_TEMP/draft.json"
+          mkdir notes
+          jq -er .release_title "$RUNNER_TEMP/draft.json" > notes/title.txt
+          jq -er .release_body "$RUNNER_TEMP/draft.json" > "$RUNNER_TEMP/body.md"
+          # The notes of earlier releases are its model, so it may copy this part.
+          perl -0pe 's/\n*##\s+💚?\s*Sponsor communique\b.*\z//s' "$RUNNER_TEMP/body.md" > notes/notes.md
+          cat <<'EOF' >> notes/notes.md
 
           ## 💚 Sponsor communique
 
@@ -159,89 +123,117 @@ jobs:
 
           If communique drafts your release notes or changelogs, please consider becoming an [individual or company sponsor](https://jdx.dev/sponsors.html). Your support funds ongoing development and helps keep communique fast, free, and independent.
           EOF
+      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: notes
+          path: notes/*
+          if-no-files-found: error
+          retention-days: 14
 
-          gh release edit "$TAG" --notes-file /tmp/release-notes.md
-
-  release-plz-pr:
-    name: Release-plz PR
-    runs-on: ubuntu-latest
-    timeout-minutes: 60
-    permissions:
-      contents: write
-      pull-requests: write
+  publish:
+    name: Publish
+    needs: [plan, test, assets, notes]
+    # Shared with start-release, so that this release isn't replaced meanwhile.
     concurrency:
-      group: release-plz-${{ github.ref }}
+      group: release-branch
       cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: write # drafts are only visible with it
+      id-token: write # crates.io trusted publishing
+    env:
+      GH_REPO: ${{ github.repository }}
+      TAG: ${{ needs.plan.outputs.tag }}
     steps:
-      # release-plz-pr needs persisted credentials so the later
-      # `git push --force-with-lease` can authenticate.
-      - name: Checkout repository
-        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      # Building took a while. The branch may be another one by now.
+      - name: Check that this is still the release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
+          if [[ "$head" != "$GITHUB_SHA" ]]; then
+            echo "::error::$GITHUB_REF_NAME is now at $head, so $GITHUB_SHA isn't published"
+            exit 1
+          fi
+          tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
+          if grep -qxF "refs/tags/$TAG" <<<"$tags"; then
+            echo "::error::$TAG is out already. Repeat all jobs of this run to merge it back"
+            exit 1
+          fi
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          persist-credentials: false
+      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+        with:
+          name: notes
+          path: ${{ runner.temp }}/notes
+      - name: Check that the draft is complete
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          draft=$(gh release view "$TAG" --json isDraft,targetCommitish,assets)
+          jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and
+            ([.assets[].name] | contains(["packslip.sigstore.json"]) and length == 13)' <<<"$draft"
+      # A published crate can't be taken back, so everything else is ready by now.
+      - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
+        id: crates-io
+      - name: Publish the crate
+        run: scripts/publish-crate
+        env:
+          CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+      # This makes the tag, which the built-in token may not do here. It would
+      # also start no workflow, and comment-release-fixes waits for the release.
+      - name: Publish the release
+        run: |
+          gh release edit "$TAG" --draft=false \
+            --title "$(cat "$RUNNER_TEMP/notes/title.txt")" --notes-file "$RUNNER_TEMP/notes/notes.md"
+        env:
+          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+
+  finish:
+    name: Merge back
+    needs: [plan, test, publish]
+    if: >-
+      !cancelled() && needs.test.result == 'success' &&
+      (needs.publish.result == 'success' ||
+      (needs.publish.result == 'skipped' && needs.plan.outputs.publish == 'false'))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      checks: read
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          persist-credentials: false
+      # With a conflict, GitHub starts no checks on the pull request, so look for
+      # one before waiting. On a release branch, the action only merges the
+      # commit of this run. A newer one has its own run.
+      - uses: jdx/communique/release-finish@41d7732c3bf8d033a0e0206776ab92588ddf03eb # v1.13.0
+        with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
-      - name: Hold existing release PR as draft
-        id: release-pr-state
+          dry-run: true
+      # The pull request runs CI too, and main requires it.
+      - name: Wait for the check that main requires
         env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          GH_TOKEN: ${{ github.token }}
         run: |
-          PR_NUMBER=$(gh pr list -R jdx/communique --base main --state open --limit 100 --json number,headRefName,headRepositoryOwner \
-            --jq '[.[] | select(.headRefName | startswith("release-plz-")) | select(.headRepositoryOwner.login == "jdx")] | .[0].number // empty')
-          echo "number=$PR_NUMBER" >> "$GITHUB_OUTPUT"
-          if [ -z "$PR_NUMBER" ]; then
-            exit 0
-          fi
-          IS_DRAFT=$(gh pr view "$PR_NUMBER" -R jdx/communique --json isDraft --jq .isDraft)
-          echo "was_draft=$IS_DRAFT" >> "$GITHUB_OUTPUT"
-          if [ "$IS_DRAFT" != "true" ]; then
-            gh pr ready "$PR_NUMBER" -R jdx/communique --undo
-          fi
-      - name: Run release-plz
-        id: release-plz
-        uses: release-plz/action@9e6a522cd311cdbedafbbb111a9aa82d2f97f90b # v0.5.149
+          for _ in $(seq 60); do
+            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=final" \
+              --jq '.check_runs[0] | .conclusion // .status // "missing"')
+            echo "final: $result"
+            case $result in
+              success) exit 0 ;;
+              queued | in_progress | waiting | pending | missing) sleep 30 ;;
+              *) echo "::error::CI of the release pull request ended with: $result"; exit 1 ;;
+            esac
+          done
+          echo "::warning::CI of the release pull request hasn't finished"
+      # With the built-in token, the merge would start no checks on main, and the
+      # next release couldn't start from it.
+      - uses: jdx/communique/release-finish@41d7732c3bf8d033a0e0206776ab92588ddf03eb # v1.13.0
         with:
-          command: release-pr
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-      - name: Restore unchanged release PR state
-        if: steps.release-plz.outputs.prs_created != 'true' && steps.release-pr-state.outputs.number != '' && steps.release-pr-state.outputs.was_draft != 'true'
-        env:
-          GH_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          PR_NUMBER: ${{ steps.release-pr-state.outputs.number }}
-        run: gh pr ready "$PR_NUMBER" -R jdx/communique
-      # mise is set up only after release-plz has run. mise.toml wraps `cargo`
-      # with mbx, and release-plz runs `cargo package` in temporary checkouts
-      # of older commits and of the published crate, each carrying its own
-      # mise.toml. Whenever one of those pins a mr-boxington version that is
-      # not installed on the runner, mise cannot exec mbx and release-plz
-      # fails. release-plz itself only needs rustup's cargo.
-      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        if: steps.release-plz.outputs.prs_created == 'true'
-        with:
-          cache: false
-      - name: Update release PR
-        if: steps.release-plz.outputs.prs_created == 'true'
-        env:
-          GITHUB_TOKEN: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          STEPS_RELEASE_PLZ_OUTPUTS_PR: ${{ steps.release-plz.outputs.pr }}
-        run: |
-          set -o pipefail
-          PR_NUMBER=$(echo "${STEPS_RELEASE_PLZ_OUTPUTS_PR}" | jq -r '.number')
-          gh pr checkout "$PR_NUMBER"
-
-          # Build, regenerate usage spec + docs, and fix linting in parallel
-          mise run render ::: lint-fix
-
-          VERSION=$(cargo metadata --format-version=1 --no-deps | jq -r '.packages[0].version')
-          TAG="v${VERSION}"
-
-          # Keep release-plz's changelog and PR description while the release evolves.
-          # AI notes are generated by enhance-release only after a tag is created.
-
-          # Squash all branch commits into one and push
-          git add -u
-          MERGE_BASE=$(git merge-base HEAD origin/main)
-          git reset --soft "$MERGE_BASE"
-          git commit -m "chore: release ${TAG}"
-          git push --force-with-lease
-          gh pr ready "$PR_NUMBER"
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}

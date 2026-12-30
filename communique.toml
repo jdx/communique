@@ -1,0 +1,4 @@
+[release]
+version_command = "scripts/prepare-release"
+title = "chore: release v{version}"
+labels = ["release"]

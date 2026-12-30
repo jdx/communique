@@ -1,0 +1,58 @@
+# Starts a release from the newest commit on main that passed CI, on a branch of
+# its own. release-plz.yml then tests, publishes and merges it back.
+name: start-release
+
+on:
+  schedule:
+    # Every day, but only if a release is due.
+    - cron: "0 10 * * *"
+  workflow_dispatch:
+    inputs:
+      replace:
+        description: Replace an unpublished release even if its checks passed
+        type: boolean
+        default: false
+
+permissions: {}
+
+concurrency:
+  group: start-release
+  cancel-in-progress: false
+
+env:
+  MBX_DISABLE: "1"
+
+jobs:
+  start:
+    if: github.repository == 'jdx/communique' && github.ref == 'refs/heads/main'
+    # Shared with publishing, so that a release isn't replaced while it goes out.
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      # Starting one by hand skips this.
+      - name: Check whether a release is due
+        id: due
+        run: |
+          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || scripts/release-is-due; then
+            echo "due=true" >> "$GITHUB_OUTPUT"
+          fi
+      - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
+        if: steps.due.outputs.due == 'true'
+        with:
+          cache: false
+      # GitHub starts no workflows for what the built-in token pushes.
+      - uses: jdx/communique/release-start@41d7732c3bf8d033a0e0206776ab92588ddf03eb # v1.13.0
+        if: steps.due.outputs.due == 'true'
+        with:
+          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          replace: ${{ inputs.replace || false }}
