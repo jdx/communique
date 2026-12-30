@@ -93,13 +93,28 @@ impl Repo {
         }
     }
 
-    /// Web page that compares two tags.
-    pub fn compare_url(&self, from: &str, to: &str) -> String {
-        let (from, to) = (encode_path(from, true), encode_path(to, true));
-        match self.kind {
-            ForgeKind::GitHub => format!("{}/compare/{from}...{to}", self.web_url()),
-            ForgeKind::GitLab => format!("{}/-/compare/{from}...{to}", self.web_url()),
+    /// The comparison with the previous tag and the release page of `tag`, as
+    /// they can appear in notes. Characters such as `@` and `+` also work
+    /// without encoding, so both ways of writing them are listed.
+    pub fn release_links(&self, prev_tag: &str, tag: &str) -> Vec<String> {
+        let (web, route) = match self.kind {
+            ForgeKind::GitHub => (self.web_url(), "/releases/tag"),
+            ForgeKind::GitLab => (format!("{}/-", self.web_url()), "/releases"),
+        };
+        let encode = |s: &str| encode_path(s, true);
+        let mut links = vec![
+            format!("{web}/compare/{}...{}", encode(prev_tag), encode(tag)),
+            self.release_url(tag),
+        ];
+        // These end the path or start an escape, so such a link is broken.
+        let breaks = |s: &str| s.contains(['#', '?', '%']);
+        if !breaks(tag) {
+            links.push(format!("{web}{route}/{tag}"));
+            if !breaks(prev_tag) {
+                links.push(format!("{web}/compare/{prev_tag}...{tag}"));
+            }
         }
+        links
     }
 
     pub fn release_url(&self, tag: &str) -> String {
@@ -590,19 +605,32 @@ mod tests {
     }
 
     #[test]
-    fn compare_urls_follow_the_forge() {
-        assert_eq!(
-            Repo::github("o/r").compare_url("v1.0.0", "v1.1.0"),
-            "https://github.com/o/r/compare/v1.0.0...v1.1.0"
+    fn release_links_cover_both_ways_of_writing_a_tag() {
+        let links = Repo::github("o/r").release_links("cli@1.0.0", "cli@1.1.0");
+        for link in [
+            "https://github.com/o/r/compare/cli@1.0.0...cli@1.1.0",
+            "https://github.com/o/r/compare/cli%401.0.0...cli%401.1.0",
+            "https://github.com/o/r/releases/tag/cli@1.1.0",
+            "https://github.com/o/r/releases/tag/cli%401.1.0",
+        ] {
+            assert!(links.contains(&link.to_string()), "{link}: {links:?}");
+        }
+
+        let links =
+            Repo::gitlab("group/proj", "https://gitlab.com/").release_links("v1.0.0", "v1.1.0");
+        for link in [
+            "https://gitlab.com/group/proj/-/compare/v1.0.0...v1.1.0",
+            "https://gitlab.com/group/proj/-/releases/v1.1.0",
+        ] {
+            assert!(links.contains(&link.to_string()), "{link}: {links:?}");
+        }
+
+        // Without encoding, the link would lead to another tag.
+        let links = Repo::github("o/r").release_links("v1.0.0", "v1.1.0#hotfix");
+        assert!(
+            links.contains(&"https://github.com/o/r/compare/v1.0.0...v1.1.0%23hotfix".to_string())
         );
-        assert_eq!(
-            Repo::gitlab("group/proj", "https://gitlab.com/").compare_url("v1.0.0", "v1.1.0"),
-            "https://gitlab.com/group/proj/-/compare/v1.0.0...v1.1.0"
-        );
-        assert_eq!(
-            Repo::github("o/r").compare_url("cli/v1.0.0", "cli/v1.1.0#hotfix"),
-            "https://github.com/o/r/compare/cli/v1.0.0...cli/v1.1.0%23hotfix"
-        );
+        assert!(links.iter().all(|l| !l.contains('#')), "{links:?}");
     }
 
     #[test]

@@ -602,8 +602,7 @@ async fn generate_notes(
     // The notes can be written before the tag is pushed. The links to the new
     // release, one of which the prompt asks for, only work after that.
     if !ctx.is_unreleased_head() {
-        known_links.push(ctx.repo.compare_url(&ctx.prev_tag, &ctx.tag));
-        known_links.push(ctx.repo.release_url(&ctx.tag));
+        known_links.extend(ctx.repo.release_links(&ctx.prev_tag, &ctx.tag));
     }
 
     let mut parsed = agent::run(agent::AgentContext {
