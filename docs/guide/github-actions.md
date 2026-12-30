@@ -170,6 +170,111 @@ If you want AI-generated changelog entries before merging, run
 review. This invokes the LLM and updates the changelog; it should not run on every
 push to the release PR.
 
+## Release branches
+
+`communique release start` makes a release on a branch of its own, and
+`communique release finish` merges it back after publishing. The guide "Release
+Branches" describes them. There is an action for each. It installs one exact
+communiqué version and runs the command. You don't need them to generate release
+notes.
+
+### `release-start`
+
+Start a release every day, and whenever you press the button:
+
+```yaml
+name: Start release
+
+on:
+  schedule:
+    - cron: "0 9 * * *"
+  workflow_dispatch:
+
+permissions: {}
+
+concurrency:
+  group: release-branch
+  cancel-in-progress: false
+
+jobs:
+  start:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/create-github-app-token@v3
+        id: app
+        with:
+          app-id: ${{ vars.RELEASE_APP_ID }}
+          private-key: ${{ secrets.RELEASE_APP_KEY }}
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/communique/release-start@v1.13.0
+        with:
+          token: ${{ steps.app.outputs.token }}
+```
+
+**Token and permissions:** the job itself only needs `contents: read`. The `token`
+has to come from a GitHub App, or be a personal access token. For what the built-in `GITHUB_TOKEN`
+pushes, GitHub
+[starts no workflows](https://docs.github.com/actions/using-workflows/triggering-a-workflow#triggering-a-workflow-from-a-workflow),
+so the release would never get its checks. The GitHub App needs write access to
+contents and pull requests, and read access to checks and commit statuses. If the
+release changes files in `.github/workflows`, it also needs write access to
+workflows.
+
+| Input | Description |
+|-------|-------------|
+| `token` | Token for the API and for pushing. Required |
+| `version` | Exact communiqué version. The default is the version of the action, so pinning the action pins both |
+| `version-command` | Overrides `release.version_command` |
+| `replace` | `true` replaces an unpublished release even if none of its checks failed |
+| `dry-run` | `true` changes nothing on GitHub |
+
+The outputs are `status`, `version`, `tag`, `branch`, `source`, `commit` and
+`pull-request`. `status` is `started`, `replaced`, `exists`, `nothing` or `dry-run`.
+
+### `release-finish`
+
+Merge the release back as the last job of the workflow that publishes it:
+
+```yaml
+  finish:
+    needs: publish
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      pull-requests: write
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: jdx/communique/release-finish@v1.13.0
+        with:
+          token: ${{ github.token }}
+```
+
+**Token and permissions:** the `token` needs write access to contents and pull
+requests. The built-in one works with the permissions above. Then the merge starts
+no workflows on `main`, so the merge commit gets no checks and `release-start` can't
+release it. Use the other token if nothing else is merged soon.
+
+| Input | Description |
+|-------|-------------|
+| `token` | Token for the API. Required |
+| `version` | Exact communiqué version. The default is the version of the action |
+| `release` | Version or tag to merge back. Found by itself when one release is waiting |
+| `dry-run` | `true` changes nothing on GitHub |
+
+The outputs are the same, and `merge-commit`. `status` is `merged`,
+`already-merged`, `nothing` or `dry-run`.
+
+The actions run on Linux and on macOS with Apple silicon. They check the download
+against the file list that GitHub signed for the release.
+
 ## Dry run in PRs
 
 Run communiqué in `--dry-run` mode on pull requests to preview release notes without publishing. This still invokes the LLM and incurs API charges on each run:

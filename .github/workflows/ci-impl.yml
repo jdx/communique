@@ -48,4 +48,14 @@ jobs:
           ARBITRE_ONLINE: 1
           GITHUB_TOKEN: ${{ github.token }}
       - run: cargo test
+      - run: action/test.sh
+      - name: Install a released version through the action's script
+        run: |
+          # Not the version in Cargo.toml: a release pull request has one that isn't out yet.
+          INPUT_VERSION=$(gh release view --repo jdx/communique --json tagName --jq .tagName)
+          export INPUT_VERSION
+          GITHUB_OUTPUT="$RUNNER_TEMP/action-output" action/install.sh
+          "$(sed -n 's/^path=//p' "$RUNNER_TEMP/action-output")" --version
+        env:
+          GH_TOKEN: ${{ github.token }}
       - run: cargo audit

@@ -1,0 +1,65 @@
+name: communique release finish
+description: Merge a published release back with communique
+author: jdx
+
+branding:
+  icon: git-merge
+  color: purple
+
+inputs:
+  token:
+    description: Token with write access to contents and pull requests
+    required: true
+  version:
+    description: Exact communique version to install, such as "1.13.0" (default is the version of this action)
+    required: false
+  release:
+    description: Version or tag to merge back (default is the published release that isn't merged back yet)
+    required: false
+  dry-run:
+    description: Show what would happen without changing anything on GitHub
+    default: "false"
+
+outputs:
+  status:
+    description: One of merged, already-merged, nothing or dry-run
+    value: ${{ steps.run.outputs.status }}
+  version:
+    description: Version of the release
+    value: ${{ steps.run.outputs.version }}
+  tag:
+    description: Tag of the release
+    value: ${{ steps.run.outputs.tag }}
+  branch:
+    description: Branch of the release
+    value: ${{ steps.run.outputs.branch }}
+  source:
+    description: Commit of the base branch that the release was made from
+    value: ${{ steps.run.outputs.source }}
+  commit:
+    description: The release commit
+    value: ${{ steps.run.outputs.commit }}
+  merge-commit:
+    description: The commit that merged the release back
+    value: ${{ steps.run.outputs.merge-commit }}
+  pull-request:
+    description: URL of the release pull request
+    value: ${{ steps.run.outputs.pull-request }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/install.sh"'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_VERSION: ${{ inputs.version }}
+    - id: run
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/run.sh" finish'
+      env:
+        COMMUNIQUE: ${{ steps.install.outputs.path }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        INPUT_RELEASE: ${{ inputs.release }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}

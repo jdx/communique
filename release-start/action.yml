@@ -1,0 +1,67 @@
+name: communique release start
+description: Start a release on its own branch with communique
+author: jdx
+
+branding:
+  icon: git-branch
+  color: purple
+
+inputs:
+  token:
+    description: Token with write access to contents and pull requests. It has to come from a GitHub App or be a personal access token, because GitHub starts no workflows for what the built-in token pushes
+    required: true
+  version:
+    description: Exact communique version to install, such as "1.13.0" (default is the version of this action)
+    required: false
+  version-command:
+    description: Shell command that updates the version, instead of release.version_command in communique.toml
+    required: false
+  replace:
+    description: Replace an unpublished release even if none of its checks failed
+    default: "false"
+  dry-run:
+    description: Show what would happen without changing anything on GitHub
+    default: "false"
+
+outputs:
+  status:
+    description: One of started, replaced, exists, nothing or dry-run
+    value: ${{ steps.run.outputs.status }}
+  version:
+    description: Version of the release
+    value: ${{ steps.run.outputs.version }}
+  tag:
+    description: Tag of the release
+    value: ${{ steps.run.outputs.tag }}
+  branch:
+    description: Branch of the release
+    value: ${{ steps.run.outputs.branch }}
+  source:
+    description: Commit of the base branch that the release was made from
+    value: ${{ steps.run.outputs.source }}
+  commit:
+    description: The release commit
+    value: ${{ steps.run.outputs.commit }}
+  pull-request:
+    description: URL of the release pull request
+    value: ${{ steps.run.outputs.pull-request }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/install.sh"'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_VERSION: ${{ inputs.version }}
+    - id: run
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/run.sh" start'
+      env:
+        COMMUNIQUE: ${{ steps.install.outputs.path }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        BUILT_IN_TOKEN: ${{ github.token }}
+        INPUT_VERSION_COMMAND: ${{ inputs.version-command }}
+        INPUT_REPLACE: ${{ inputs.replace }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
