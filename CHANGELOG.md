@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.14.2](https://github.com/jdx/communique/compare/v1.14.1...v1.14.2) - 2026-12-30
+
+### Fixed
+
+- *(release)* sign releases on main so that mise can install them ([#554](https://github.com/jdx/communique/pull/554))
+
 ## [1.14.1](https://github.com/jdx/communique/compare/v1.14.0...v1.14.1) - 2026-12-30
 
 ### Other
