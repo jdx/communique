@@ -212,7 +212,7 @@ jobs:
       # With a conflict, GitHub starts no checks on the pull request, so look for
       # one before waiting. On a release branch, the action only merges the
       # commit of this run. A newer one has its own run.
-      - uses: jdx/communique/release-finish@41d7732c3bf8d033a0e0206776ab92588ddf03eb # v1.13.0
+      - uses: jdx/communique/release-finish@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
           dry-run: true
@@ -234,6 +234,6 @@ jobs:
           echo "::warning::CI of the release pull request hasn't finished"
       # With the built-in token, the merge would start no checks on main, and the
       # next release couldn't start from it.
-      - uses: jdx/communique/release-finish@41d7732c3bf8d033a0e0206776ab92588ddf03eb # v1.13.0
+      - uses: jdx/communique/release-finish@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}

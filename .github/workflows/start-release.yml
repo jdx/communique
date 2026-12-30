@@ -51,7 +51,7 @@ jobs:
         with:
           cache: false
       # GitHub starts no workflows for what the built-in token pushes.
-      - uses: jdx/communique/release-start@41d7732c3bf8d033a0e0206776ab92588ddf03eb # v1.13.0
+      - uses: jdx/communique/release-start@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
         if: steps.due.outputs.due == 'true'
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
