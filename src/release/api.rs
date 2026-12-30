@@ -76,7 +76,8 @@ impl GitHubClient {
     async fn get(&self, path: &str) -> Result<Value> {
         let (status, body) = self.request(Method::GET, path, None).await?;
         if !status.is_success() {
-            return Err(failure(&format!("GET {path}"), status, &body));
+            let repo = self.full_name();
+            return Err(failure(&format!("GET /repos/{repo}{path}"), status, &body));
         }
         Ok(body)
     }
@@ -150,7 +151,8 @@ impl GitHubClient {
     }
 
     /// State of one check on a commit. When several runs carry the name, for
-    /// example from two events, all of them count.
+    /// example from two events, all of them count. A commit status doesn't say
+    /// which app made it, so it can't stand in for a check of a certain app.
     pub async fn check_state(&self, sha: &str, check: &Check) -> Result<CheckState> {
         let mut path = format!(
             "/commits/{sha}/check-runs?filter=latest&check_name={}",
@@ -169,9 +171,12 @@ impl GitHubClient {
                 Some(_) => CheckState::Failed,
             })
             .collect();
-        let statuses = self
-            .get_all(&format!("/commits/{sha}/status"), Some("statuses"))
-            .await?;
+        let statuses = if check.app.is_none() {
+            self.get_all(&format!("/commits/{sha}/status"), Some("statuses"))
+                .await?
+        } else {
+            Vec::new()
+        };
         states.extend(
             statuses
                 .iter()
@@ -239,6 +244,16 @@ impl GitHubClient {
         let payload = json!({"title": title, "body": body, "head": branch, "base": base});
         let (status, response) = self.request(Method::POST, "/pulls", Some(&payload)).await?;
         if !status.is_success() {
+            // An earlier attempt may have gone through although its answer got lost.
+            if status == StatusCode::UNPROCESSABLE_ENTITY
+                && let Some(pr) = self
+                    .pull_requests_for(branch, base)
+                    .await?
+                    .into_iter()
+                    .find(|pr| pr.state == "open")
+            {
+                return Ok(pr);
+            }
             return Err(failure(
                 &format!("could not open a pull request for {branch}"),
                 status,

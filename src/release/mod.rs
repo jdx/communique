@@ -190,12 +190,13 @@ impl Context {
         }
         .unwrap_or_default();
         let defaults = config.defaults.unwrap_or_default();
+        let remote_url = crate::git::remote_url(&root);
         let forge = forge::resolve_repo(
             forge::RepoSettings {
                 repo: repo.or(defaults.repo),
                 forge: defaults.forge,
                 forge_url: defaults.forge_url,
-                remote_url: crate::git::remote_url(&root),
+                remote_url: remote_url.clone(),
             },
             |name| std::env::var(name).ok(),
         )?;
@@ -203,6 +204,16 @@ impl Context {
             return Err(Error::Config(
                 "the release commands only support GitHub".into(),
             ));
+        }
+        // The API and git have to work on the same repository.
+        if let Some(remote) = remote_url.as_deref().and_then(forge::github_path)
+            && !remote.eq_ignore_ascii_case(&forge.path)
+        {
+            return Err(Error::Config(format!(
+                "the origin remote is {remote}, but the release is for {}. Run this in a clone \
+                 whose origin is that repository",
+                forge.path
+            )));
         }
         let token = std::env::var("GITHUB_TOKEN")
             .ok()

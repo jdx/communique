@@ -112,9 +112,13 @@ async fn release(
     command: cli::ReleaseCommand,
     config: Option<&std::path::Path>,
 ) -> jdx_err::Result<()> {
+    use jdx_err::IntoDiagnostic;
+
     let (outcome, json) = match command {
         cli::ReleaseCommand::Start(args) => {
-            let ctx = release::Context::load(config, args.repo).await?;
+            let ctx = release::Context::load(config, args.repo)
+                .await
+                .into_diagnostic()?;
             let options = release::StartOptions {
                 version_command: args.version_command,
                 replace: args.replace,
@@ -123,7 +127,9 @@ async fn release(
             (release::start(&ctx, &options).await?, args.json)
         }
         cli::ReleaseCommand::Finish(args) => {
-            let ctx = release::Context::load(config, args.repo).await?;
+            let ctx = release::Context::load(config, args.repo)
+                .await
+                .into_diagnostic()?;
             let options = release::FinishOptions {
                 version: args.version,
                 dry_run: args.dry_run,

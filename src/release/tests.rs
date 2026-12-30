@@ -343,6 +343,106 @@ async fn start_replaces_a_failed_release_once_a_newer_commit_passed() {
 }
 
 #[tokio::test]
+async fn start_never_replaces_a_release_with_an_older_one() {
+    let f = Fixture::new().await;
+    let older = f.merge("a.txt", "a");
+    let source = f.merge("b.txt", "b");
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    let release = f.start(BUMP).await.unwrap().commit.unwrap();
+
+    // Somebody repeats the checks of the source, and they fail this time.
+    f.server.reset().await;
+    f.get("/repos/o/r", json!({"default_branch": "main"})).await;
+    f.get("/repos/o/r/rules/branches/main", json!([])).await;
+    f.get("/repos/o/r/branches/main", json!({})).await;
+    Mock::given(path_regex("/status$"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"statuses": []})))
+        .mount(&f.server)
+        .await;
+    f.open_pr("release/1.1.0", &release).await;
+    f.check(&older, Some("success")).await;
+    f.check(&source, Some("failure")).await;
+    // Only `checks` in the configuration names this one, no rule does.
+    f.check(&release, Some("failure")).await;
+    let err = f.start(BUMP).await.unwrap_err().to_string();
+    assert!(err.contains("made from the newer"), "{err}");
+    assert_eq!(f.remote("refs/heads/release/1.1.0"), release);
+}
+
+#[tokio::test]
+async fn the_version_command_sees_new_tags_and_no_hook_changes_the_commit() {
+    let f = Fixture::new().await;
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    git(&f.origin(), &["tag", "other-v5", &source]);
+    let hook = f.work().join(".git/hooks/prepare-commit-msg");
+    std::fs::create_dir_all(hook.parent().unwrap()).unwrap();
+    std::fs::write(&hook, "#!/bin/sh\necho replaced > \"$1\"\n").unwrap();
+    #[cfg(unix)]
+    {
+        use std::os::unix::fs::PermissionsExt;
+        std::fs::set_permissions(&hook, std::fs::Permissions::from_mode(0o755)).unwrap();
+    }
+    let command = format!("git rev-parse --verify -q refs/tags/other-v5 || exit 1; {BUMP}");
+    let outcome = f.start(&command).await.unwrap();
+    assert_eq!(outcome.status, Status::Started);
+    let message = git(
+        &f.origin(),
+        &["log", "-1", "--format=%s", "refs/heads/release/1.1.0"],
+    );
+    assert_eq!(message, "chore: release 1.1.0");
+}
+
+#[tokio::test]
+async fn a_status_does_not_stand_in_for_a_check_of_an_app() {
+    let f = Fixture::new().await;
+    let sha = "a".repeat(40);
+    Mock::given(path(format!("/repos/o/r/commits/{sha}/status")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"statuses": [{"context": "test", "state": "success"}]})),
+        )
+        .mount(&f.server)
+        .await;
+    let api = f.context().await.api;
+    let state = async |app| {
+        let name = "test".to_string();
+        api.check_state(&sha, &api::Check { name, app })
+            .await
+            .unwrap()
+    };
+    assert_eq!(state(None).await, api::CheckState::Passed);
+    assert_eq!(state(Some(1)).await, api::CheckState::Missing);
+}
+
+#[tokio::test]
+async fn start_finds_a_pull_request_whose_creation_seemed_to_fail() {
+    let f = Fixture::new().await;
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    Mock::given(method("POST"))
+        .and(path("/repos/o/r/pulls"))
+        .respond_with(ResponseTemplate::new(422).set_body_json(json!({"message":
+            "Validation Failed", "errors": [{"message": "A pull request already exists"}]})))
+        .mount(&f.server)
+        .await;
+    Mock::given(method("GET"))
+        .and(path("/repos/o/r/pulls"))
+        .and(query_param("state", "all"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([{
+            "number": 7, "html_url": "https://github.com/o/r/pull/7", "state": "open",
+            "merged_at": null, "merge_commit_sha": null,
+            "head": {"ref": "release/1.1.0", "sha": "x", "repo": {"full_name": "o/r"}}}])))
+        .with_priority(1)
+        .mount(&f.server)
+        .await;
+    let outcome = f.start(BUMP).await.unwrap();
+    assert!(outcome.pull_request.unwrap().ends_with("/7"));
+}
+
+#[tokio::test]
 async fn start_refuses_while_a_published_release_is_not_merged_back() {
     let f = Fixture::new().await;
     f.published().await;
@@ -379,7 +479,7 @@ async fn start_never_goes_back_before_the_last_release() {
 
     // The merge itself hasn't passed, and `between` doesn't have 1.1.0 in it.
     let err = f.start(BUMP).await.unwrap_err().to_string();
-    assert!(err.contains("none of the 1 commits"), "{err}");
+    assert!(err.contains("none of the newest 1 commits"), "{err}");
 }
 
 #[tokio::test]

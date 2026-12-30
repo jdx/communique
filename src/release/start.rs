@@ -90,10 +90,29 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
             ));
         }
     };
+    // Checks can fail later on, for example when somebody repeats them. The
+    // release must not lose commits because of that.
+    let previous_source = match &existing {
+        Some(open) => ctx.repo.release_source(&open.pr.head.sha)?,
+        None => None,
+    };
+    if let (Some(open), Some(previous)) = (&existing, &previous_source)
+        && *previous != source
+        && !ctx.repo.is_ancestor(previous, &source)?
+    {
+        return Err(Error::Git(format!(
+            "the newest commit that passed its checks is {}, but release {} was made from the \
+             newer {}. Close its pull request to start from the older one: {}",
+            short(&source),
+            open.version,
+            short(previous),
+            open.pr.html_url
+        )));
+    }
     if let Some(open) = &existing
         && failed
         && !opts.replace
-        && ctx.repo.release_source(&open.pr.head.sha)?.as_deref() == Some(&source)
+        && previous_source.as_ref() == Some(&source)
     {
         return existing_outcome(
             ctx,
@@ -104,6 +123,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
     }
 
     eprintln!("Preparing a release from {}", short(&source));
+    ctx.repo.add_missing_tags()?;
     let Some(prepared) = prepare(ctx, &source, command)? else {
         return Ok(Outcome::new(
             Status::Nothing,
@@ -251,9 +271,12 @@ async fn open_release(ctx: &Context) -> Result<Option<OpenRelease>> {
     Ok(open.pop())
 }
 
-/// Whether one of the checks that the release pull request needs has failed.
+/// Whether a check that the release needs has failed: one that its pull request
+/// requires, or one from the configuration.
 async fn has_failed(ctx: &Context, sha: &str) -> Result<bool> {
-    for check in ctx.api.required_checks(&ctx.base).await? {
+    let mut checks = ctx.api.required_checks(&ctx.base).await?;
+    checks.extend(configured_checks(ctx).unwrap_or_default());
+    for check in checks {
         if ctx.api.check_state(sha, &check).await? == CheckState::Failed {
             return Ok(true);
         }
@@ -261,17 +284,20 @@ async fn has_failed(ctx: &Context, sha: &str) -> Result<bool> {
     Ok(false)
 }
 
+fn configured_checks(ctx: &Context) -> Option<Vec<Check>> {
+    let names = ctx.config.checks.as_ref()?;
+    let checks = names.iter().map(|name| Check {
+        name: name.clone(),
+        app: None,
+    });
+    Some(checks.collect())
+}
+
 /// The newest base commit whose checks passed. `None` when nothing was merged
 /// since the last release.
 async fn newest_passing_commit(ctx: &Context) -> Result<Option<String>> {
-    let checks: Vec<Check> = match &ctx.config.checks {
-        Some(names) => names
-            .iter()
-            .map(|name| Check {
-                name: name.clone(),
-                app: None,
-            })
-            .collect(),
+    let checks = match configured_checks(ctx) {
+        Some(checks) => checks,
         None => {
             let checks = ctx.api.required_checks(&ctx.base).await?;
             if checks.is_empty() {
@@ -317,7 +343,8 @@ async fn newest_passing_commit(ctx: &Context) -> Result<Option<String>> {
         skipped.push("...".into());
     }
     Err(Error::GitHub(format!(
-        "none of the {total} commits on {} since the last release has passed its checks:\n  {}",
+        "none of the newest {total} commits on {} has passed its checks. The last release is \
+         older, or more than {MAX_CANDIDATES} commits back:\n  {}",
         ctx.base,
         skipped.join("\n  ")
     )))

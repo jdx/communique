@@ -96,6 +96,29 @@ impl ReleaseRepo {
         .map(drop)
     }
 
+    /// Add the remote's tags that are missing locally, as `git fetch` does. The
+    /// version command sees the local tags, and may work out the version from them.
+    pub fn add_missing_tags(&self) -> Result<()> {
+        const LOCAL: &str = "refs/tags/";
+        let list = |prefix: &str| {
+            self.read(&["for-each-ref", "--format=%(objectname) %(refname)", prefix])
+        };
+        let local = list(LOCAL)?;
+        let local: std::collections::HashSet<_> = local
+            .lines()
+            .filter_map(|line| line.split_once(' ')?.1.strip_prefix(LOCAL))
+            .collect();
+        for line in list(TAGS)?.lines() {
+            if let Some((object, name)) = line.split_once(' ')
+                && let Some(name) = name.strip_prefix(TAGS)
+                && !local.contains(name)
+            {
+                self.read(&["update-ref", &format!("{LOCAL}{name}"), object, ""])?;
+            }
+        }
+        Ok(())
+    }
+
     /// Commit of a remote branch, as of the last fetch.
     pub fn remote_branch(&self, branch: &str) -> Result<Option<String>> {
         self.commit_of(&format!("{HEADS}{branch}"))
@@ -312,8 +335,11 @@ impl Worktree<'_> {
     }
 
     /// Commit what is staged, without running the repository's commit hooks.
+    /// One of them could change the files or the trailer.
     pub fn commit(&self, title: &str, source: &str) -> Result<String> {
         self.read(&[
+            "-c",
+            "core.hooksPath=/dev/null",
             "commit",
             "--quiet",
             "--no-verify",
@@ -323,7 +349,13 @@ impl Worktree<'_> {
             "-m",
             &format!("{SOURCE_TRAILER}: {source}"),
         ])?;
-        self.head()
+        let commit = self.head()?;
+        if self.repo.release_source(&commit)?.as_deref() != Some(source) {
+            return Err(Error::Git(format!(
+                "the release commit doesn't record {source} as its source"
+            )));
+        }
+        Ok(commit)
     }
 }
 
@@ -344,9 +376,12 @@ fn read_output(args: &[&str], output: Output) -> Result<String> {
         return Ok(String::from_utf8_lossy(&output.stdout).into_owned());
     }
     // Only the subcommand: the full command line adds nothing readable.
+    let subcommand = args
+        .iter()
+        .find(|a| !a.starts_with('-') && !a.contains('='));
     Err(Error::Git(format!(
         "git {} failed: {}",
-        args.first().unwrap_or(&""),
+        subcommand.unwrap_or(&""),
         redact(String::from_utf8_lossy(&output.stderr).trim())
     )))
 }

@@ -41,7 +41,8 @@ It
    `Release-source: <commit>` trailer
 4. pushes it as `release/<version>` and opens a pull request into `main`
 
-Your own checkout, branches and tags stay as they are.
+Your own checkout and branches stay as they are. Tags that you are missing are
+fetched, because the version command may need them.
 
 ### The version command
 
@@ -84,7 +85,8 @@ checks = ["test"]
 ```
 
 The result has to be a success. A skipped check doesn't count, although GitHub
-lets it through on pull requests. `release start` never goes back to a commit
+lets it through on pull requests. A check that `main` requires from a certain app has
+to be a check run of that app, not a commit status. `release start` never goes back to a commit
 that doesn't contain the last release yet.
 
 ### Running it again
@@ -99,7 +101,8 @@ that doesn't contain the last release yet.
 | The tag of the new version exists | Error |
 
 So when a check fails, fix the problem on `main` and start again. To give up on a
-release, close its pull request. Only the tag tells communiqué that a release is
+release, close its pull request. Nothing was published then, so the next
+`release start` makes the same version again, from the newest commit that passed. Only the tag tells communiqué that a release is
 published. If publishing stopped before the tag was made, repeat it instead of
 replacing the branch.
 
@@ -146,6 +149,11 @@ git push
 
 Run `communique release finish` again once the checks have passed. The published
 release doesn't change.
+
+The same helps when the rules of `main` require branches to be up to date before
+merging: GitHub then refuses to merge the release until `main` is merged into it.
+Better leave that rule off, because each merge to `main` makes the release outdated
+again.
 
 ## In GitHub Actions
 

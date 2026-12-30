@@ -276,6 +276,13 @@ pub fn remote_web_base(url: &str) -> Option<String> {
     parse_remote(url).map(|r| r.web_base)
 }
 
+/// `owner/repo` of a git remote on github.com.
+pub fn github_path(url: &str) -> Option<String> {
+    parse_remote(url)
+        .filter(|remote| remote.host == "github.com")
+        .map(|remote| remote.path)
+}
+
 /// Parse `git@host:path.git`, `ssh://[user@]host[:port]/path.git`, or
 /// `https://[credentials@]host[:port]/path.git`.
 fn parse_remote(url: &str) -> Option<Remote> {
