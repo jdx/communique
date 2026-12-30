@@ -73,6 +73,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
     if let Some(open) = &existing {
         failed = has_failed(ctx, &open.pr.head.sha).await?;
         if !failed && !opts.replace {
+            add_labels(ctx, opts, open.pr.number).await?;
             return existing_outcome(
                 ctx,
                 open,
@@ -114,6 +115,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
         && !opts.replace
         && previous_source.as_ref() == Some(&source)
     {
+        add_labels(ctx, opts, open.pr.number).await?;
         return existing_outcome(
             ctx,
             open,
@@ -138,6 +140,14 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
     } = prepared;
     let tag = ctx.config.tag_for(&version);
     let branch = branch_for(&version);
+    for reference in [format!("refs/tags/{tag}"), format!("refs/heads/{branch}")] {
+        if !ctx.repo.is_valid_ref(&reference)? {
+            return Err(Error::Config(format!(
+                "git doesn't accept the name {reference}. Change `tag` under [release] in \
+                 communique.toml, or the version"
+            )));
+        }
+    }
 
     if let Some(open) = &existing
         && open.version != version
@@ -206,9 +216,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
             (pr.number, pr.html_url)
         }
     };
-    if !ctx.config.labels.is_empty() {
-        ctx.api.add_labels(number, &ctx.config.labels).await?;
-    }
+    add_labels(ctx, opts, number).await?;
     outcome.message = format!(
         "{} {branch} from {}: {url}",
         if previous.is_some() {
@@ -291,6 +299,15 @@ fn configured_checks(ctx: &Context) -> Option<Vec<Check>> {
         app: None,
     });
     Some(checks.collect())
+}
+
+/// Label the pull request. An earlier run may have stopped before this, and
+/// adding a label twice changes nothing.
+async fn add_labels(ctx: &Context, opts: &StartOptions, number: u64) -> Result<()> {
+    if opts.dry_run || ctx.config.labels.is_empty() {
+        return Ok(());
+    }
+    ctx.api.add_labels(number, &ctx.config.labels).await
 }
 
 /// The newest base commit whose checks passed. `None` when nothing was merged

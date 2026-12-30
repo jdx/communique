@@ -112,7 +112,7 @@ pub async fn finish(ctx: &Context, opts: &FinishOptions) -> Result<Outcome> {
         "chore: merge {} back into {} (#{})",
         release.tag, ctx.base, pr.number
     );
-    let merge_commit = merge(ctx, pr.number, &head, &title, &release).await?;
+    let merge_commit = merge(ctx, pr.number, &head, &title, &release, &branch).await?;
     // The tag is only part of the history with a real merge commit.
     if !ctx.api.commit_parents(&merge_commit).await?.contains(&head) {
         return Err(Error::GitHub(format!(
@@ -179,6 +179,7 @@ async fn merge(
     head: &str,
     title: &str,
     release: &PublishedRelease,
+    branch: &str,
 ) -> Result<String> {
     let mut attempt = 1;
     loop {
@@ -196,6 +197,12 @@ async fn merge(
                 tokio::time::sleep(Duration::from_secs(2)).await;
             }
             Merge::Refused(reason) => {
+                // The base branch may have gained a conflict since the first look.
+                ctx.repo.fetch(&ctx.base)?;
+                let conflicts = ctx.repo.conflicts(&ctx.repo.base_ref(&ctx.base), head)?;
+                if !conflicts.is_empty() {
+                    return Err(conflict_error(ctx, release, branch, &conflicts));
+                }
                 return Err(Error::GitHub(format!(
                     "GitHub refused to merge {} back: {reason}\n\
                      Nothing was merged. The required checks have to pass on the release pull \

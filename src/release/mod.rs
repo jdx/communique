@@ -180,6 +180,22 @@ pub struct Context {
     base: String,
 }
 
+/// The API and git have to work on the same repository. Git can fetch from one
+/// URL and push to another.
+fn check_origin(root: &Path, repo: &str, push: bool) -> Result<()> {
+    for url in crate::git::origin_urls(root, push)? {
+        if !names_repo(&url, repo) {
+            return Err(Error::Config(format!(
+                "the origin remote {} {}, but the release is for {repo}. Run this in a clone \
+                 whose origin is that repository",
+                if push { "pushes to" } else { "is" },
+                without_credentials(&url),
+            )));
+        }
+    }
+    Ok(())
+}
+
 /// Whether a remote URL ends in this `owner/repo`. Only the path counts, since
 /// the host can be an alias from the SSH or git configuration.
 fn names_repo(url: &str, path: &str) -> bool {
@@ -205,7 +221,11 @@ fn without_credentials(url: &str) -> String {
 
 impl Context {
     /// Read the configuration and find the repository on GitHub.
-    pub async fn load(config_path: Option<&Path>, repo: Option<String>) -> Result<Self> {
+    pub async fn load(
+        config_path: Option<&Path>,
+        repo: Option<String>,
+        pushes: bool,
+    ) -> Result<Self> {
         let root = crate::git::repo_root()?;
         let config = match config_path {
             Some(path) => Config::load_from(path)?,
@@ -227,17 +247,9 @@ impl Context {
                 "the release commands only support GitHub".into(),
             ));
         }
-        // The API and git have to work on the same repository. Git can fetch
-        // from one URL and push to another.
-        for url in crate::git::origin_urls(&root)? {
-            if !names_repo(&url, &forge.path) {
-                return Err(Error::Config(format!(
-                    "the origin remote is {}, but the release is for {}. Run this in a clone \
-                     whose origin is that repository",
-                    without_credentials(&url),
-                    forge.path
-                )));
-            }
+        check_origin(&root, &forge.path, false)?;
+        if pushes {
+            check_origin(&root, &forge.path, true)?;
         }
         let token = std::env::var("GITHUB_TOKEN")
             .ok()

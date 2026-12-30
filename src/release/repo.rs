@@ -51,12 +51,8 @@ impl ReleaseRepo {
     fn read_remote(&self, args: &[&str]) -> Result<String> {
         let mut command = self.command(args);
         command.env("GIT_TERMINAL_PROMPT", "0");
-        if let Some(token) = &self.token
-            && self
-                .read(&["remote", "get-url", "--push", "origin"])?
-                .trim()
-                .starts_with("https://github.com/")
-        {
+        // Git only sends the header to github.com over HTTPS, see its key below.
+        if let Some(token) = &self.token {
             let credentials =
                 base64::engine::general_purpose::STANDARD.encode(format!("x-access-token:{token}"));
             let count: usize = std::env::var("GIT_CONFIG_COUNT")
@@ -175,6 +171,9 @@ impl ReleaseRepo {
 
     fn tags(&self, filter: &str) -> Result<Vec<(String, String)>> {
         let out = self.read(&[
+            // 2.0.0-beta.1 comes before 2.0.0.
+            "-c",
+            "versionsort.suffix=-",
             "for-each-ref",
             filter,
             "--sort=-v:refname",
@@ -202,6 +201,14 @@ impl ReleaseRepo {
             Some(1) => Ok(false),
             _ => read_output(&args, output).map(|_| false),
         }
+    }
+
+    /// Whether git accepts a tag or branch with this full name.
+    pub fn is_valid_ref(&self, reference: &str) -> Result<bool> {
+        Ok(self
+            .output(&["check-ref-format", reference])?
+            .status
+            .success())
     }
 
     /// The newest `limit` commits of the base branch itself, newest first.

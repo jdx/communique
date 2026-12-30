@@ -116,7 +116,7 @@ async fn release(
 
     let (outcome, json) = match command {
         cli::ReleaseCommand::Start(args) => {
-            let ctx = release::Context::load(config, args.repo)
+            let ctx = release::Context::load(config, args.repo, true)
                 .await
                 .into_diagnostic()?;
             let options = release::StartOptions {
@@ -127,7 +127,7 @@ async fn release(
             (release::start(&ctx, &options).await?, args.json)
         }
         cli::ReleaseCommand::Finish(args) => {
-            let ctx = release::Context::load(config, args.repo)
+            let ctx = release::Context::load(config, args.repo, false)
                 .await
                 .into_diagnostic()?;
             let options = release::FinishOptions {

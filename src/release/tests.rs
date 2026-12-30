@@ -483,6 +483,53 @@ async fn start_never_goes_back_before_the_last_release() {
 }
 
 #[tokio::test]
+async fn a_prerelease_is_older_than_its_release() {
+    let f = Fixture::new().await;
+    f.merge("beta.txt", "x");
+    git(&f.work(), &["tag", "v2.0.0-beta.1"]);
+    let between = f.merge("between.txt", "x");
+    f.check(&between, Some("success")).await;
+    f.merge("final.txt", "x");
+    git(&f.work(), &["tag", "v2.0.0"]);
+    git(
+        &f.work(),
+        &["push", "-q", "origin", "v2.0.0-beta.1", "v2.0.0"],
+    );
+    let outcome = f.start(BUMP).await.unwrap();
+    assert_eq!(outcome.status, Status::Nothing);
+}
+
+#[tokio::test]
+async fn start_refuses_a_tag_that_git_does_not_accept() {
+    let mut f = Fixture::new().await;
+    f.config.tag = Some("v{version}.lock".into());
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    let err = f.start(BUMP).await.unwrap_err().to_string();
+    assert!(err.contains("refs/tags/v1.1.0.lock"), "{err}");
+    assert!(!f.remote_has("refs/heads/release/1.1.0"));
+}
+
+#[tokio::test]
+async fn start_again_adds_labels_that_are_missing() {
+    let mut f = Fixture::new().await;
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    let release = f.start(BUMP).await.unwrap().commit.unwrap();
+    f.open_pr("release/1.1.0", &release).await;
+    f.config.labels = vec!["release".into()];
+    Mock::given(method("POST"))
+        .and(path("/repos/o/r/issues/7/labels"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .expect(1)
+        .mount(&f.server)
+        .await;
+    let outcome = f.start(BUMP).await.unwrap();
+    assert_eq!(outcome.status, Status::Exists);
+}
+
+#[tokio::test]
 async fn start_has_nothing_to_do_right_after_a_release() {
     let f = Fixture::new().await;
     let outcome = f.start(BUMP).await.unwrap();
@@ -588,6 +635,33 @@ async fn finish_lists_conflicts_and_merges_nothing() {
     assert!(err.contains("git merge origin/main"), "{err}");
     assert_eq!(f.remote("refs/heads/main"), main);
     assert_eq!(f.remote("refs/heads/release/1.1.0"), release);
+}
+
+#[tokio::test]
+async fn finish_lists_a_conflict_that_appears_while_it_runs() {
+    let f = Fixture::new().await;
+    f.published().await;
+    let work = f.work();
+    Mock::given(method("PUT"))
+        .respond_with(move |_: &wiremock::Request| {
+            // Somebody merges just before GitHub looks at our request.
+            std::fs::write(work.join("version.txt"), "9.9.9").unwrap();
+            git(&work, &["add", "-A"]);
+            git(&work, &["commit", "-q", "-m", "feat: conflict"]);
+            git(&work, &["push", "-q", "origin", "main"]);
+            ResponseTemplate::new(405).set_body_json(json!({"message": "Merge conflict"}))
+        })
+        .expect(1)
+        .mount(&f.server)
+        .await;
+    f.get(
+        "/repos/o/r/pulls/7",
+        json!({"number": 7, "html_url": "u", "state": "open", "merged_at": null,
+            "merge_commit_sha": null, "head": {"ref": "x", "sha": "x", "repo": null}}),
+    )
+    .await;
+    let err = f.finish().await.unwrap_err().to_string();
+    assert!(err.contains("\n  version.txt\n"), "{err}");
 }
 
 #[tokio::test]
