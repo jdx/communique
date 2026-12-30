@@ -152,7 +152,7 @@ dependencies = [
 
 [[package]]
 name = "communique"
-version = "1.14.0"
+version = "1.14.1"
 dependencies = [
  "base64 0.23.1",
  "clx",
