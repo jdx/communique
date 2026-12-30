@@ -143,6 +143,10 @@ pub struct ReleaseFinish {
     #[usage(arg)]
     pub version: Option<String>,
 
+    /// Full hash of the commit whose checks passed; refuse if the release branch is at another one
+    #[usage(long)]
+    pub tested_commit: Option<String>,
+
     /// Check the release and look for conflicts without merging
     #[usage(long, short = 'n')]
     pub dry_run: bool,

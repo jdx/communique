@@ -743,6 +743,25 @@
             ],
             "flags": [
               {
+                "name": "tested-commit",
+                "usage": "--tested-commit <TESTED_COMMIT>",
+                "help": "Full hash of the commit whose checks passed; refuse if the release branch is at another one",
+                "help_first_line": "Full hash of the commit whose checks passed; refuse if the release branch is at another one",
+                "short": [],
+                "long": [
+                  "tested-commit"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "TESTED_COMMIT",
+                  "usage": "<TESTED_COMMIT>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
                 "name": "dry-run",
                 "usage": "-n --dry-run",
                 "help": "Check the release and look for conflicts without merging",
