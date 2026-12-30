@@ -1,24 +1,32 @@
-# Tests a release branch, publishes its commit and merges it back into main.
-# start-release.yml makes the branch. release.yml makes the files.
+# Tests the commit of a release branch, publishes it and merges it back into main.
+# start-release.yml makes the branch and starts this. release.yml makes the files.
+#
+# This runs on main, not on the release branch. mise's registry accepts only what
+# a workflow on main has signed.
 #
 # This doesn't use release-plz. The file keeps its name because crates.io only
 # lets this workflow file publish the crate.
 #
 # If a run stops halfway, repeat its failed jobs. Nothing is public before the
-# crate, and what is out already isn't published twice. Once the tag exists, a
-# run only merges the release back.
+# crate, and what is out already isn't published twice. After a push to the
+# release branch, start a new run. Once the tag exists, a run only merges the
+# release back.
 name: Publish release
 
 on:
-  push:
-    branches: ["release/**"]
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Release branch, such as release/1.14.2
+        required: true
+        type: string
 
 permissions: {}
 
-# ci-impl.yml has its own group, made of the workflow's name and the branch.
 concurrency:
-  group: release-caller-${{ github.ref }}
+  group: publish-release
   cancel-in-progress: false
+  queue: max
 
 env:
   CARGO_TERM_COLOR: always
@@ -27,20 +35,27 @@ jobs:
   # Resolving a conflict pushes to the branch again, after the release is out.
   # That push only runs the tests and then merges the release back.
   plan:
-    if: github.repository == 'jdx/communique'
+    if: github.repository == 'jdx/communique' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
     outputs:
       tag: ${{ steps.plan.outputs.tag }}
+      commit: ${{ steps.plan.outputs.commit }}
       publish: ${{ steps.plan.outputs.publish }}
     steps:
       - id: plan
         env:
           GH_TOKEN: ${{ github.token }}
+          BRANCH: ${{ inputs.branch }}
         run: |
-          tag="v${GITHUB_REF_NAME#release/}"
+          if [[ ! $BRANCH =~ ^release/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+            echo "::error::not a release branch: $BRANCH"
+            exit 1
+          fi
+          tag="v${BRANCH#release/}"
+          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)
           publish=true
           tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
           if grep -qxF "refs/tags/$tag" <<<"$tags"; then
@@ -48,13 +63,13 @@ jobs:
           else
             # Only publish what `communique release start` made. It couldn't be
             # merged back otherwise.
-            message=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA" --jq .commit.message)
+            message=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit" --jq .commit.message)
             if ! grep -q '^Release-source: ' <<<"$message"; then
-              echo "::error::$GITHUB_SHA wasn't made by start-release. Merge the change into main and start the release again, with replace"
+              echo "::error::$commit wasn't made by start-release. Merge the change into main and start the release again, with replace"
               exit 1
             fi
           fi
-          printf 'tag=%s\npublish=%s\n' "$tag" "$publish" | tee -a "$GITHUB_OUTPUT"
+          printf 'tag=%s\ncommit=%s\npublish=%s\n' "$tag" "$commit" "$publish" | tee -a "$GITHUB_OUTPUT"
 
   test:
     needs: plan
@@ -62,7 +77,9 @@ jobs:
       contents: read
     uses: $/.github/workflows/ci-impl.yml
     with:
-      trusted: ${{ github.actor == 'jdx' }}
+      # start-release starts this as the bot, for the release that it made.
+      trusted: ${{ github.actor == 'jdx' || github.actor == 'github-actions[bot]' }}
+      ref: ${{ needs.plan.outputs.commit }}
 
   assets:
     name: Assets
@@ -77,6 +94,7 @@ jobs:
     uses: $/.github/workflows/release.yml
     with:
       tag: ${{ needs.plan.outputs.tag }}
+      commit: ${{ needs.plan.outputs.commit }}
     secrets:
       CERTIFICATES_P12: ${{ secrets.CERTIFICATES_P12 }}
       CERTIFICATES_P12_PASS: ${{ secrets.CERTIFICATES_P12_PASS }}
@@ -101,6 +119,7 @@ jobs:
           # communique finds the previous release from the earlier tags, so
           # it needs the full history, not only the release commit.
           fetch-depth: 0
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
       - name: Write the notes with the new communique
         env:
@@ -146,15 +165,17 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ needs.plan.outputs.tag }}
+      BRANCH: ${{ inputs.branch }}
+      COMMIT: ${{ needs.plan.outputs.commit }}
     steps:
       # Building took a while. The branch may be another one by now.
       - name: Check that this is still the release
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
-          head=$(gh api "repos/$GH_REPO/git/ref/heads/$GITHUB_REF_NAME" --jq .object.sha)
-          if [[ "$head" != "$GITHUB_SHA" ]]; then
-            echo "::error::$GITHUB_REF_NAME is now at $head, so $GITHUB_SHA isn't published"
+          head=$(gh api "repos/$GH_REPO/git/ref/heads/$BRANCH" --jq .object.sha)
+          if [[ "$head" != "$COMMIT" ]]; then
+            echo "::error::$BRANCH is now at $head, so $COMMIT isn't published"
             exit 1
           fi
           tags=$(gh api "repos/$GH_REPO/git/matching-refs/tags/$TAG" --jq '.[].ref')
@@ -164,6 +185,7 @@ jobs:
           fi
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -173,9 +195,19 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: |
+          set -o pipefail
           draft=$(gh release view "$TAG" --json isDraft,targetCommitish,assets)
-          jq -e --arg sha "$GITHUB_SHA" '.isDraft and .targetCommitish == $sha and
+          jq -e --arg sha "$COMMIT" '.isDraft and .targetCommitish == $sha and
             ([.assets[].name] | contains(["packslip.sigstore.json"]) and length == 13)' <<<"$draft"
+          # mise's registry accepts only this signer, down to the branch.
+          expected="URI:https://github.com/$GH_REPO/.github/workflows/release.yml@refs/heads/main"
+          signer=$(gh release download "$TAG" --pattern packslip.sigstore.json --output - |
+            jq -r .verificationMaterial.certificate.rawBytes | base64 -d |
+            openssl x509 -inform DER -noout -ext subjectAltName | tail -n 1 | tr -d ' ')
+          if [[ "$signer" != "$expected" ]]; then
+            echo "::error::the packslip is signed by $signer, not by $expected"
+            exit 1
+          fi
       # A published crate can't be taken back, so everything else is ready by now.
       - uses: rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9 # v1.0.6
         id: crates-io
@@ -208,21 +240,25 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
+          ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
       # With a conflict, GitHub starts no checks on the pull request, so look for
-      # one before waiting. On a release branch, the action only merges the
-      # commit of this run. A newer one has its own run.
+      # one before waiting. Only the tested commit is merged. A newer one needs
+      # a run of its own.
       - uses: jdx/communique/release-finish@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          release: ${{ needs.plan.outputs.tag }}
+          tested-commit: ${{ needs.plan.outputs.commit }}
           dry-run: true
       # The pull request runs CI too, and main requires it.
       - name: Wait for the check that main requires
         env:
           GH_TOKEN: ${{ github.token }}
+          COMMIT: ${{ needs.plan.outputs.commit }}
         run: |
           for _ in $(seq 60); do
-            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$GITHUB_SHA/check-runs?check_name=final" \
+            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/check-runs?check_name=final" \
               --jq '.check_runs[0] | .conclusion // .status // "missing"')
             echo "final: $result"
             case $result in
@@ -238,3 +274,5 @@ jobs:
       - uses: jdx/communique/release-finish@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
+          release: ${{ needs.plan.outputs.tag }}
+          tested-commit: ${{ needs.plan.outputs.commit }}
