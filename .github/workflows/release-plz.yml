@@ -111,6 +111,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+      id-token: write # signs in to Claude
       issues: read
       pull-requests: read
     steps:
@@ -124,7 +125,9 @@ jobs:
       - name: Write the notes with the new communique
         env:
           GITHUB_TOKEN: ${{ github.token }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
+          # The rule only accepts this workflow file on main.
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
           cargo build --locked
