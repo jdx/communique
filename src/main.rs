@@ -12,6 +12,7 @@ mod llm;
 mod output;
 mod prompt;
 mod providers;
+mod release;
 mod retry;
 mod tools;
 mod usage;
@@ -71,6 +72,7 @@ async fn main() -> ExitCode {
             workflow::publish_draft(&draft, dry_run, cli.config.as_deref()).await
         }
         Command::Init(init_args) => init(init_args.force),
+        Command::Release(args) => release(args.command, cli.config.as_deref()).await,
         Command::Generate(g) => {
             generate::run(generate::GenerateOptions {
                 tag: g.tag,
@@ -104,6 +106,32 @@ async fn main() -> ExitCode {
             Mode::Friendly
         })
         .handle_exit(result)
+}
+
+async fn release(
+    command: cli::ReleaseCommand,
+    config: Option<&std::path::Path>,
+) -> jdx_err::Result<()> {
+    let (outcome, json) = match command {
+        cli::ReleaseCommand::Start(args) => {
+            let ctx = release::Context::load(config, args.repo).await?;
+            let options = release::StartOptions {
+                version_command: args.version_command,
+                replace: args.replace,
+                dry_run: args.dry_run,
+            };
+            (release::start(&ctx, &options).await?, args.json)
+        }
+        cli::ReleaseCommand::Finish(args) => {
+            let ctx = release::Context::load(config, args.repo).await?;
+            let options = release::FinishOptions {
+                version: args.version,
+                dry_run: args.dry_run,
+            };
+            (release::finish(&ctx, &options).await?, args.json)
+        }
+    };
+    Ok(outcome.print(json)?)
 }
 
 fn init(force: bool) -> jdx_err::Result<()> {

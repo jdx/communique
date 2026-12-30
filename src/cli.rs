@@ -87,6 +87,75 @@ pub struct Init {
     pub force: bool,
 }
 
+/// Make a release on its own branch and merge it back afterwards
+///
+/// Neither command calls a model. Both need GITHUB_TOKEN and only support GitHub.
+#[derive(Debug, Args)]
+pub struct Release {
+    #[usage(subcommand)]
+    pub command: ReleaseCommand,
+}
+
+#[derive(Debug, Subcommands)]
+pub enum ReleaseCommand {
+    Start(Box<ReleaseStart>),
+    Finish(Box<ReleaseFinish>),
+}
+
+/// Start a release: push its branch and open the pull request
+///
+/// Takes the newest commit of the base branch that passed its checks, runs the
+/// repository's version command on it, and adds one commit with the result.
+/// Later merges don't change the branch. Running it again changes nothing,
+/// unless a check of the unpublished release failed and a newer commit passed.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ReleaseStart {
+    /// Shell command that updates the version and changelog (default: release.version_command in communique.toml)
+    #[usage(long)]
+    pub version_command: Option<String>,
+
+    /// Replace an unpublished release even if none of its checks failed
+    #[usage(long, effect = "destructive")]
+    pub replace: bool,
+
+    /// Run the version command and show the result without pushing anything
+    #[usage(long, short = 'n')]
+    pub dry_run: bool,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+
+    /// GitHub owner/repo (auto-detected from git remote)
+    #[usage(long)]
+    pub repo: Option<String>,
+}
+
+/// Finish a published release: merge its pull request back with a merge commit
+///
+/// Checks that the release tag points to the release commit. On a conflict it
+/// merges nothing and lists the files.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ReleaseFinish {
+    /// Version or tag (default: the published release that isn't merged back yet)
+    #[usage(arg)]
+    pub version: Option<String>,
+
+    /// Check the release and look for conflicts without merging
+    #[usage(long, short = 'n')]
+    pub dry_run: bool,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+
+    /// GitHub owner/repo (auto-detected from git remote)
+    #[usage(long)]
+    pub repo: Option<String>,
+}
+
 #[derive(Subcommands)]
 pub enum Command {
     /// Generate a self-contained shell completion script
@@ -108,6 +177,8 @@ pub enum Command {
         #[usage(long)]
         dry_run: bool,
     },
+    /// Make a release on its own branch and merge it back afterwards
+    Release(Box<Release>),
     /// Generate a communique.toml config file in the repo root
     Init(Box<Init>),
     /// Show the companies sponsoring communique and the jdx.dev open source tools
@@ -276,6 +347,7 @@ mod tests {
                 assert!(init.force);
             }
             Command::Publish { .. } => assert_eq!(expected, "publish"),
+            Command::Release(_) => assert_eq!(expected, "release"),
             Command::Sponsors => assert_eq!(expected, "sponsors"),
             Command::Usage(_) => assert_eq!(expected, "usage"),
             Command::Completion { shell } => {

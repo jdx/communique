@@ -56,6 +56,26 @@ The default model needs an Anthropic account with [30-day data retention](https:
 
 See the [GitLab guide](./gitlab.md) for GitLab.com and self-managed GitLab.
 
+### `[release]`
+
+Settings of [`communique release start` and `communique release finish`](./release-branches.md).
+Other commands ignore them.
+
+```toml
+[release]
+version_command = "./scripts/prepare-release"
+labels = ["release"]
+```
+
+| Key | Description | Default |
+|-----|-------------|---------|
+| `version_command` | Shell command that updates the version, changelog and generated files | Required by `release start`, unless `--version-command` is passed |
+| `base` | Branch that releases start from and are merged back into | The repository's default branch |
+| `tag` | Name of the release tag | `v{version}` |
+| `title` | Title of the release commit and pull request | `chore: release {version}` |
+| `labels` | Labels for the release pull request | None |
+| `checks` | Names of the checks that a commit must have passed. An empty list takes the newest commit | The checks that `base` requires |
+
 ## Resolution Order
 
 Configuration is resolved with the following precedence:

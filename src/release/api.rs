@@ -1,0 +1,335 @@
+//! GitHub API calls for the release commands.
+
+use reqwest::{Method, StatusCode};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+use crate::error::{Error, Result};
+use crate::forge::encode_path;
+use crate::github::GitHubClient;
+
+const PAGE: usize = 100;
+
+/// A check that has to pass, and the app that has to report it, if set.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct Check {
+    pub name: String,
+    pub app: Option<i64>,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, strum::Display)]
+#[strum(serialize_all = "lowercase")]
+pub enum CheckState {
+    Passed,
+    Failed,
+    Pending,
+    Missing,
+    /// Finished without a result. GitHub lets a skipped check through, but it
+    /// says nothing about the commit.
+    Skipped,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct PullRequest {
+    pub number: u64,
+    pub html_url: String,
+    pub state: String,
+    pub merged_at: Option<String>,
+    pub merge_commit_sha: Option<String>,
+    pub head: Head,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Head {
+    #[serde(rename = "ref")]
+    pub branch: String,
+    pub sha: String,
+    pub repo: Option<HeadRepo>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct HeadRepo {
+    pub full_name: String,
+}
+
+pub enum Merge {
+    Merged(String),
+    Refused(String),
+}
+
+fn failure(what: &str, status: StatusCode, body: &Value) -> Error {
+    Error::GitHub(format!("{what}: {status} {}", message(body)))
+}
+
+/// GitHub's explanation, with the details that a 422 keeps in a list.
+fn message(body: &Value) -> String {
+    let mut out = body["message"].as_str().unwrap_or_default().to_string();
+    for error in body["errors"].as_array().into_iter().flatten() {
+        if let Some(detail) = error["message"].as_str().or(error.as_str()) {
+            out.push_str(&format!(" ({detail})"));
+        }
+    }
+    out
+}
+
+impl GitHubClient {
+    async fn get(&self, path: &str) -> Result<Value> {
+        let (status, body) = self.request(Method::GET, path, None).await?;
+        if !status.is_success() {
+            return Err(failure(&format!("GET {path}"), status, &body));
+        }
+        Ok(body)
+    }
+
+    /// All pages of a list. `key` names the list when it isn't the whole body.
+    async fn get_all(&self, path: &str, key: Option<&str>) -> Result<Vec<Value>> {
+        let separator = if path.contains('?') { '&' } else { '?' };
+        let mut all = Vec::new();
+        for page in 1.. {
+            let mut body = self
+                .get(&format!("{path}{separator}per_page={PAGE}&page={page}"))
+                .await?;
+            let list = match key {
+                Some(key) => body[key].take(),
+                None => body,
+            };
+            let Value::Array(list) = list else {
+                return Err(Error::GitHub(format!("GET {path}: expected a list")));
+            };
+            let full = list.len() == PAGE;
+            all.extend(list);
+            if !full {
+                break;
+            }
+        }
+        Ok(all)
+    }
+
+    pub async fn default_branch(&self) -> Result<String> {
+        self.get("").await?["default_branch"]
+            .as_str()
+            .map(String::from)
+            .ok_or_else(|| Error::GitHub("the repository has no default branch".into()))
+    }
+
+    /// Checks that rulesets and branch protection require on a branch.
+    pub async fn required_checks(&self, branch: &str) -> Result<Vec<Check>> {
+        let branch = encode_path(branch, false);
+        let mut checks = Vec::new();
+        let mut add = |name: &Value, app: &Value| {
+            if let Some(name) = name.as_str() {
+                let check = Check {
+                    name: name.to_string(),
+                    // Branch protection writes -1 for "any app".
+                    app: app.as_i64().filter(|id| *id > 0),
+                };
+                if !checks.contains(&check) {
+                    checks.push(check);
+                }
+            }
+        };
+        for rule in self
+            .get_all(&format!("/rules/branches/{branch}"), None)
+            .await?
+        {
+            if rule["type"] == "required_status_checks" {
+                let required = &rule["parameters"]["required_status_checks"];
+                for check in required.as_array().into_iter().flatten() {
+                    add(&check["context"], &check["integration_id"]);
+                }
+            }
+        }
+        let protection = self.get(&format!("/branches/{branch}")).await?;
+        let required = &protection["protection"]["required_status_checks"];
+        if required["enforcement_level"] != "off" {
+            for check in required["checks"].as_array().into_iter().flatten() {
+                add(&check["context"], &check["app_id"]);
+            }
+        }
+        Ok(checks)
+    }
+
+    /// State of one check on a commit. When several runs carry the name, for
+    /// example from two events, all of them count.
+    pub async fn check_state(&self, sha: &str, check: &Check) -> Result<CheckState> {
+        let mut path = format!(
+            "/commits/{sha}/check-runs?filter=latest&check_name={}",
+            encode_path(&check.name, false)
+        );
+        if let Some(app) = check.app {
+            path.push_str(&format!("&app_id={app}"));
+        }
+        let runs = self.get_all(&path, Some("check_runs")).await?;
+        let mut states: Vec<_> = runs
+            .iter()
+            .map(|run| match run["conclusion"].as_str() {
+                None => CheckState::Pending,
+                Some("success") => CheckState::Passed,
+                Some("skipped" | "neutral") => CheckState::Skipped,
+                Some(_) => CheckState::Failed,
+            })
+            .collect();
+        let statuses = self
+            .get_all(&format!("/commits/{sha}/status"), Some("statuses"))
+            .await?;
+        states.extend(
+            statuses
+                .iter()
+                .filter(|s| s["context"] == check.name.as_str())
+                .map(|status| match status["state"].as_str() {
+                    Some("success") => CheckState::Passed,
+                    Some("pending") => CheckState::Pending,
+                    _ => CheckState::Failed,
+                }),
+        );
+        for state in [CheckState::Failed, CheckState::Pending, CheckState::Skipped] {
+            if states.contains(&state) {
+                return Ok(state);
+            }
+        }
+        Ok(if states.is_empty() {
+            CheckState::Missing
+        } else {
+            CheckState::Passed
+        })
+    }
+
+    /// Pull requests from this repository's own branches, never from a fork.
+    pub async fn open_pull_requests(&self, base: &str) -> Result<Vec<PullRequest>> {
+        let path = format!("/pulls?state=open&base={}", encode_path(base, false));
+        self.pull_requests(&path).await
+    }
+
+    /// All pull requests that were ever opened for a branch, newest first.
+    pub async fn pull_requests_for(&self, branch: &str, base: &str) -> Result<Vec<PullRequest>> {
+        let path = format!(
+            "/pulls?state=all&base={}&head={}",
+            encode_path(base, false),
+            encode_path(&format!("{}:{branch}", self.owner()), false),
+        );
+        let mut prs = self.pull_requests(&path).await?;
+        prs.retain(|pr| pr.head.branch == branch);
+        Ok(prs)
+    }
+
+    async fn pull_requests(&self, path: &str) -> Result<Vec<PullRequest>> {
+        let full_name = self.full_name();
+        let mut prs = Vec::new();
+        for pr in self.get_all(path, None).await? {
+            let pr: PullRequest = serde_json::from_value(pr)?;
+            if pr
+                .head
+                .repo
+                .as_ref()
+                .is_some_and(|r| r.full_name.eq_ignore_ascii_case(&full_name))
+            {
+                prs.push(pr);
+            }
+        }
+        Ok(prs)
+    }
+
+    pub async fn create_pull_request(
+        &self,
+        branch: &str,
+        base: &str,
+        title: &str,
+        body: &str,
+    ) -> Result<PullRequest> {
+        let payload = json!({"title": title, "body": body, "head": branch, "base": base});
+        let (status, response) = self.request(Method::POST, "/pulls", Some(&payload)).await?;
+        if !status.is_success() {
+            return Err(failure(
+                &format!("could not open a pull request for {branch}"),
+                status,
+                &response,
+            ));
+        }
+        Ok(serde_json::from_value(response)?)
+    }
+
+    pub async fn update_pull_request(&self, number: u64, title: &str, body: &str) -> Result<()> {
+        let payload = json!({"title": title, "body": body});
+        let (status, response) = self
+            .request(Method::PATCH, &format!("/pulls/{number}"), Some(&payload))
+            .await?;
+        if !status.is_success() {
+            return Err(failure(
+                &format!("could not update pull request #{number}"),
+                status,
+                &response,
+            ));
+        }
+        Ok(())
+    }
+
+    pub async fn add_labels(&self, number: u64, labels: &[String]) -> Result<()> {
+        let (status, response) = self
+            .request(
+                Method::POST,
+                &format!("/issues/{number}/labels"),
+                Some(&json!({"labels": labels})),
+            )
+            .await?;
+        if !status.is_success() {
+            return Err(failure(
+                &format!("could not label pull request #{number}"),
+                status,
+                &response,
+            ));
+        }
+        Ok(())
+    }
+
+    /// Merge a pull request with a merge commit, if its head is still `sha`.
+    pub async fn merge_pull_request(&self, number: u64, sha: &str, title: &str) -> Result<Merge> {
+        let payload = json!({
+            "merge_method": "merge",
+            "sha": sha,
+            "commit_title": title,
+            "commit_message": "",
+        });
+        let (status, response) = self
+            .request(
+                Method::PUT,
+                &format!("/pulls/{number}/merge"),
+                Some(&payload),
+            )
+            .await?;
+        if status.is_success() {
+            return match response["sha"].as_str() {
+                Some(sha) => Ok(Merge::Merged(sha.to_string())),
+                None => Err(Error::GitHub(
+                    "the merge response has no commit in it".into(),
+                )),
+            };
+        }
+        // The first attempt may have gone through although its answer got lost.
+        let pr: PullRequest = serde_json::from_value(self.get(&format!("/pulls/{number}")).await?)?;
+        if pr.merged_at.is_some()
+            && let Some(sha) = pr.merge_commit_sha
+        {
+            return Ok(Merge::Merged(sha));
+        }
+        match status {
+            StatusCode::METHOD_NOT_ALLOWED
+            | StatusCode::CONFLICT
+            | StatusCode::UNPROCESSABLE_ENTITY => Ok(Merge::Refused(message(&response))),
+            _ => Err(failure(
+                &format!("could not merge pull request #{number}"),
+                status,
+                &response,
+            )),
+        }
+    }
+
+    pub async fn commit_parents(&self, sha: &str) -> Result<Vec<String>> {
+        let commit = self.get(&format!("/git/commits/{sha}")).await?;
+        Ok(commit["parents"]
+            .as_array()
+            .into_iter()
+            .flatten()
+            .filter_map(|p| p["sha"].as_str().map(String::from))
+            .collect())
+    }
+}

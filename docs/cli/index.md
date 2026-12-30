@@ -19,5 +19,8 @@
 - [`communique completion <SHELL>`](/cli/completion.md)
 - [`communique generate [FLAGS] <TAG> [PREV_TAG]`](/cli/generate.md)
 - [`communique publish [--dry-run] <DRAFT>`](/cli/publish.md)
+- [`communique release <SUBCOMMAND>`](/cli/release.md)
+- [`communique release start [FLAGS]`](/cli/release/start.md)
+- [`communique release finish [FLAGS] [VERSION]`](/cli/release/finish.md)
 - [`communique init [--force]`](/cli/init.md)
 - [`communique sponsors`](/cli/sponsors.md)

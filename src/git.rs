@@ -67,7 +67,7 @@ pub fn previous_tag_filtered(
     root_commit(repo_root, &target)
 }
 
-fn is_shallow(repo_root: &Path) -> Result<bool> {
+pub fn is_shallow(repo_root: &Path) -> Result<bool> {
     let stdout = process::cmd("git", ["rev-parse", "--is-shallow-repository"])
         .cwd(repo_root)
         .read()?;

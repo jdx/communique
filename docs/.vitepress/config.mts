@@ -160,6 +160,7 @@ export default defineConfig({
           { text: "Configuration", link: "/guide/configuration" },
           { text: "GitHub Actions", link: "/guide/github-actions" },
           { text: "GitLab", link: "/guide/gitlab" },
+          { text: "Release Branches", link: "/guide/release-branches" },
           { text: "Contributing", link: "/contributing" },
         ],
       },

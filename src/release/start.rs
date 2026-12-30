@@ -1,0 +1,433 @@
+//! `communique release start`
+
+use std::path::Path;
+use std::process::{Command, Stdio};
+
+use super::api::{Check, CheckState, PullRequest};
+use super::{BRANCH_PREFIX, Context, Outcome, Status, branch_for, is_version, short};
+use crate::error::{Error, Result};
+
+/// How many commits of the base branch to look at for one that passed.
+const MAX_CANDIDATES: usize = 200;
+/// GitHub refuses a pull request body above 65,536 characters.
+const MAX_NOTES: usize = 60_000;
+
+#[derive(Debug, Default)]
+pub struct StartOptions {
+    pub version_command: Option<String>,
+    /// Replace an unpublished release even though none of its checks failed.
+    pub replace: bool,
+    pub dry_run: bool,
+}
+
+/// An open release pull request that isn't published yet.
+struct OpenRelease {
+    version: String,
+    pr: PullRequest,
+}
+
+/// What the version command left behind.
+struct Prepared {
+    version: String,
+    notes: String,
+    commit: String,
+    files: Vec<String>,
+}
+
+pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
+    let command = opts
+        .version_command
+        .as_deref()
+        .or(ctx.config.version_command.as_deref())
+        .filter(|c| !c.trim().is_empty())
+        .ok_or_else(|| {
+            Error::Config(
+                "no version command. Set `version_command` under [release] in communique.toml, \
+                 or pass --version-command"
+                    .into(),
+            )
+        })?;
+
+    ctx.repo.fetch(&ctx.base)?;
+    if let Some(release) = ctx.unmerged_releases()?.first() {
+        return Err(Error::Git(format!(
+            "{} is published but not merged back into {} yet. \
+             Run `communique release finish {}` first",
+            release.tag, ctx.base, release.version
+        )));
+    }
+    // Git can't store `release` and `release/1.2.3` next to each other.
+    let blocker = BRANCH_PREFIX.trim_end_matches('/');
+    if ctx
+        .repo
+        .exists_on_remote(&format!("refs/heads/{blocker}"))?
+    {
+        return Err(Error::Git(format!(
+            "the remote has a branch named `{blocker}`, so `{BRANCH_PREFIX}<version>` can't be \
+             created. Delete or rename that branch first"
+        )));
+    }
+
+    let existing = open_release(ctx).await?;
+    let mut failed = false;
+    if let Some(open) = &existing {
+        failed = has_failed(ctx, &open.pr.head.sha).await?;
+        if !failed && !opts.replace {
+            return existing_outcome(
+                ctx,
+                open,
+                "is already started. Pass --replace to make it again from a newer commit",
+            );
+        }
+    }
+
+    let source = match newest_passing_commit(ctx).await? {
+        Some(source) => source,
+        None => {
+            return Ok(Outcome::new(
+                Status::Nothing,
+                format!("Nothing to release: {} has no new commits", ctx.base),
+            ));
+        }
+    };
+    if let Some(open) = &existing
+        && failed
+        && !opts.replace
+        && ctx.repo.release_source(&open.pr.head.sha)?.as_deref() == Some(&source)
+    {
+        return existing_outcome(
+            ctx,
+            open,
+            "failed its checks, and no newer commit has passed yet. \
+             Fix the problem on the base branch, or repeat the checks",
+        );
+    }
+
+    eprintln!("Preparing a release from {}", short(&source));
+    let Some(prepared) = prepare(ctx, &source, command)? else {
+        return Ok(Outcome::new(
+            Status::Nothing,
+            "Nothing to release: the version command changed no files",
+        ));
+    };
+    let Prepared {
+        version,
+        notes,
+        commit,
+        files,
+    } = prepared;
+    let tag = ctx.config.tag_for(&version);
+    let branch = branch_for(&version);
+
+    if let Some(open) = &existing
+        && open.version != version
+    {
+        return Err(Error::Git(format!(
+            "the version command chose {version}, but release {} is still open: {}. \
+             Close that pull request to give up on it",
+            open.version, open.pr.html_url
+        )));
+    }
+
+    // The version command can take long enough for a release to come out.
+    if ctx.repo.exists_on_remote(&format!("refs/tags/{tag}"))? {
+        return Err(Error::Git(format!(
+            "the tag {tag} exists already. The version command has to choose a newer version"
+        )));
+    }
+
+    let title = ctx.config.title_for(&version);
+    let previous = ctx.repo.remote_branch(&branch)?;
+    let status = if previous.is_some() {
+        Status::Replaced
+    } else {
+        Status::Started
+    };
+    let mut outcome = Outcome {
+        version: Some(version.clone()),
+        tag: Some(tag),
+        branch: Some(branch.clone()),
+        source: Some(source.clone()),
+        commit: Some(commit.clone()),
+        ..Outcome::new(status, "")
+    };
+    if opts.dry_run {
+        outcome.status = Status::DryRun;
+        outcome.commit = None;
+        outcome.message = format!(
+            "Dry run, nothing was pushed.\n\
+             Would {} {branch} with one commit on top of {}: {title}\n\
+             Changed files:\n  {}",
+            if previous.is_some() {
+                "replace"
+            } else {
+                "create"
+            },
+            short(&source),
+            files.join("\n  ")
+        );
+        return Ok(outcome);
+    }
+
+    ctx.repo.push(&commit, &branch, previous.as_deref())?;
+    let body = pull_request_body(ctx, &version, &source, &notes);
+    let (number, url) = match existing {
+        Some(open) => {
+            ctx.api
+                .update_pull_request(open.pr.number, &title, &body)
+                .await?;
+            (open.pr.number, open.pr.html_url)
+        }
+        None => {
+            let pr = ctx
+                .api
+                .create_pull_request(&branch, &ctx.base, &title, &body)
+                .await?;
+            (pr.number, pr.html_url)
+        }
+    };
+    if !ctx.config.labels.is_empty() {
+        ctx.api.add_labels(number, &ctx.config.labels).await?;
+    }
+    outcome.message = format!(
+        "{} {branch} from {}: {url}",
+        if previous.is_some() {
+            "Replaced"
+        } else {
+            "Started"
+        },
+        short(&source)
+    );
+    outcome.pull_request = Some(url);
+    Ok(outcome)
+}
+
+fn existing_outcome(ctx: &Context, open: &OpenRelease, state: &str) -> Result<Outcome> {
+    let source = ctx.repo.release_source(&open.pr.head.sha)?;
+    Ok(Outcome {
+        version: Some(open.version.clone()),
+        tag: Some(ctx.config.tag_for(&open.version)),
+        branch: Some(open.pr.head.branch.clone()),
+        commit: source.is_some().then(|| open.pr.head.sha.clone()),
+        source,
+        pull_request: Some(open.pr.html_url.clone()),
+        ..Outcome::new(
+            Status::Exists,
+            format!("Release {} {state}: {}", open.version, open.pr.html_url),
+        )
+    })
+}
+
+/// The release pull request that is under way, if there is one.
+async fn open_release(ctx: &Context) -> Result<Option<OpenRelease>> {
+    let mut open = Vec::new();
+    for pr in ctx.api.open_pull_requests(&ctx.base).await? {
+        let Some(version) = pr
+            .head
+            .branch
+            .strip_prefix(BRANCH_PREFIX)
+            .filter(|v| is_version(v))
+        else {
+            continue;
+        };
+        let version = version.to_string();
+        let tag = ctx.config.tag_for(&version);
+        if ctx.repo.remote_tag(&tag)?.is_some() {
+            return Err(Error::Git(format!(
+                "the tag {tag} exists, but its release pull request is still open and the tag \
+                 isn't on a release commit: {}",
+                pr.html_url
+            )));
+        }
+        open.push(OpenRelease { version, pr });
+    }
+    if open.len() > 1 {
+        let urls: Vec<_> = open.iter().map(|o| o.pr.html_url.as_str()).collect();
+        return Err(Error::Git(format!(
+            "more than one release is open. Close all but one of them: {}",
+            urls.join(", ")
+        )));
+    }
+    Ok(open.pop())
+}
+
+/// Whether one of the checks that the release pull request needs has failed.
+async fn has_failed(ctx: &Context, sha: &str) -> Result<bool> {
+    for check in ctx.api.required_checks(&ctx.base).await? {
+        if ctx.api.check_state(sha, &check).await? == CheckState::Failed {
+            return Ok(true);
+        }
+    }
+    Ok(false)
+}
+
+/// The newest base commit whose checks passed. `None` when nothing was merged
+/// since the last release.
+async fn newest_passing_commit(ctx: &Context) -> Result<Option<String>> {
+    let checks: Vec<Check> = match &ctx.config.checks {
+        Some(names) => names
+            .iter()
+            .map(|name| Check {
+                name: name.clone(),
+                app: None,
+            })
+            .collect(),
+        None => {
+            let checks = ctx.api.required_checks(&ctx.base).await?;
+            if checks.is_empty() {
+                return Err(Error::Config(format!(
+                    "{} has no required checks. List the checks a commit must pass as `checks` \
+                     under [release] in communique.toml, or set `checks = []` to take the newest \
+                     commit",
+                    ctx.base
+                )));
+            }
+            checks
+        }
+    };
+
+    // Older commits don't contain the last release, neither its version nor
+    // its changelog.
+    let last = ctx
+        .repo
+        .merged_tags(&ctx.base)?
+        .into_iter()
+        .find(|(tag, _)| ctx.config.version_of_tag(tag).is_some());
+    let mut skipped = Vec::new();
+    for sha in ctx.repo.base_commits(&ctx.base, MAX_CANDIDATES)? {
+        if let Some((_, last)) = &last
+            && (!ctx.repo.is_ancestor(last, &sha)? || ctx.repo.count_commits(last, &sha)? == 0)
+        {
+            break;
+        }
+        match first_unpassed(ctx, &sha, &checks).await? {
+            None => return Ok(Some(sha)),
+            Some((name, state)) => {
+                log::info!("{}: {name} is {state}", short(&sha));
+                skipped.push(format!("{}: {name} is {state}", short(&sha)));
+            }
+        }
+    }
+    if skipped.is_empty() {
+        return Ok(None);
+    }
+    let total = skipped.len();
+    skipped.truncate(10);
+    if total > skipped.len() {
+        skipped.push("...".into());
+    }
+    Err(Error::GitHub(format!(
+        "none of the {total} commits on {} since the last release has passed its checks:\n  {}",
+        ctx.base,
+        skipped.join("\n  ")
+    )))
+}
+
+async fn first_unpassed<'a>(
+    ctx: &Context,
+    sha: &str,
+    checks: &'a [Check],
+) -> Result<Option<(&'a str, CheckState)>> {
+    for check in checks {
+        let state = ctx.api.check_state(sha, check).await?;
+        if state != CheckState::Passed {
+            return Ok(Some((&check.name, state)));
+        }
+    }
+    Ok(None)
+}
+
+/// Run the version command on a clean checkout of `source` and commit what it
+/// changed. `None` when it changed nothing.
+fn prepare(ctx: &Context, source: &str, command: &str) -> Result<Option<Prepared>> {
+    let worktree = ctx.repo.worktree(source)?;
+    let answers = tempfile::Builder::new()
+        .prefix("communique-answers-")
+        .tempdir()?;
+    let version_file = answers.path().join("version");
+    let notes_file = answers.path().join("notes.md");
+
+    let status = shell(command)
+        .current_dir(worktree.path())
+        .env("COMMUNIQUE_RELEASE_SOURCE", source)
+        .env("COMMUNIQUE_VERSION_FILE", &version_file)
+        .env("COMMUNIQUE_NOTES_FILE", &notes_file)
+        .stdin(Stdio::null())
+        // Keep stdout for --json.
+        .stdout(std::io::stderr())
+        .status()?;
+    if !status.success() {
+        return Err(Error::Git(format!("the version command failed: {status}")));
+    }
+    if worktree.head()? != source {
+        return Err(Error::Git(
+            "the version command made a commit. It should only change files; \
+             communique makes the release commit"
+                .into(),
+        ));
+    }
+    let files = worktree.stage()?;
+    if files.is_empty() {
+        return Ok(None);
+    }
+    let version = read_optional(&version_file)?.trim().to_string();
+    if !is_version(&version) {
+        return Err(Error::Config(if version.is_empty() {
+            "the version command changed files but wrote no version to \
+             $COMMUNIQUE_VERSION_FILE"
+                .into()
+        } else {
+            format!("the version command wrote an invalid version: '{version}'")
+        }));
+    }
+    let commit = worktree.commit(&ctx.config.title_for(&version), source)?;
+    Ok(Some(Prepared {
+        notes: read_optional(&notes_file)?,
+        version,
+        commit,
+        files,
+    }))
+}
+
+fn read_optional(path: &Path) -> Result<String> {
+    match std::fs::read_to_string(path) {
+        Ok(contents) => Ok(contents),
+        Err(err) if err.kind() == std::io::ErrorKind::NotFound => Ok(String::new()),
+        Err(err) => Err(err.into()),
+    }
+}
+
+fn shell(command: &str) -> Command {
+    #[cfg(windows)]
+    {
+        use std::os::windows::process::CommandExt;
+        let mut shell = Command::new("cmd");
+        shell.arg("/C").raw_arg(command);
+        shell
+    }
+    #[cfg(not(windows))]
+    {
+        let mut shell = Command::new("sh");
+        shell.args(["-c", command]);
+        shell
+    }
+}
+
+fn pull_request_body(ctx: &Context, version: &str, source: &str, notes: &str) -> String {
+    let mut notes = notes.trim().to_string();
+    if notes.chars().count() > MAX_NOTES {
+        notes = notes.chars().take(MAX_NOTES).collect();
+        notes.push_str("\n\n(shortened)");
+    }
+    if !notes.is_empty() {
+        notes.push_str("\n\n---\n\n");
+    }
+    format!(
+        "{notes}This release was made from {source}. Later merges to `{}` don't change it.\n\n\
+         It is published from this branch first. Then `communique release finish {version}` merges \
+         it back with a merge commit. Don't squash or rebase it: `{}` has to stay part of the \
+         history.\n",
+        ctx.base,
+        ctx.config.tag_for(version),
+    )
+}

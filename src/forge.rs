@@ -147,7 +147,7 @@ impl Repo {
 
 /// Percent-encode `s` for use in a URL path, leaving RFC 3986 unreserved
 /// characters (and `/` when `keep_slash`) as they are.
-fn encode_path(s: &str, keep_slash: bool) -> String {
+pub(crate) fn encode_path(s: &str, keep_slash: bool) -> String {
     let mut out = String::with_capacity(s.len());
     for b in s.bytes() {
         if b.is_ascii_alphanumeric() || b"-._~".contains(&b) || (keep_slash && b == b'/') {
