@@ -156,6 +156,26 @@ _Otherwise a maintenance release: CI hardening, `mbx`/`mr-boxington` tooling upd
 
 - *(generate)* Support `communique generate HEAD --changelog` as an intentional `[Unreleased]` target — replaces the existing `## [Unreleased]` section in place instead of inserting a literal `## [HEAD]` entry, with prompt/title labels switched to "unreleased" wording and an early guard rejecting `HEAD --github-release`. ([#121](https://github.com/jdx/communique/pull/121)) (@ThomasK33)
 
+## [1.13.0](https://github.com/jdx/communique/compare/v1.12.0...v1.13.0) - 2026-12-30
+
+### Added
+
+- *(release)* add the actions release-start and release-finish ([#546](https://github.com/jdx/communique/pull/546))
+- *(release)* make releases on their own branch with release start and finish ([#545](https://github.com/jdx/communique/pull/545))
+
+### Other
+
+- *(deps)* update usage to v8 ([#544](https://github.com/jdx/communique/pull/544))
+- *(deps)* update xx to v3 ([#543](https://github.com/jdx/communique/pull/543))
+- *(deps)* update cargo-jdx dependencies ([#542](https://github.com/jdx/communique/pull/542))
+- migrate from miette to jdx-err ([#541](https://github.com/jdx/communique/pull/541))
+- update jdx's crates daily ([#540](https://github.com/jdx/communique/pull/540))
+- redo update pull requests that get merge conflicts ([#539](https://github.com/jdx/communique/pull/539))
+- *(deps)* update jdx/mr-boxington-action to v1.10.2 ([#538](https://github.com/jdx/communique/pull/538))
+- *(deps)* upgrade 4 tools (mr-boxington, usage, hk, arbitre) ([#536](https://github.com/jdx/communique/pull/536))
+- *(deps)* update docs dependencies ([#537](https://github.com/jdx/communique/pull/537))
+- update dependencies with mise instead of Renovate ([#534](https://github.com/jdx/communique/pull/534))
+
 ## [1.12.0](https://github.com/jdx/communique/compare/v1.11.0...v1.12.0) - 2026-12-25
 
 ### Added
