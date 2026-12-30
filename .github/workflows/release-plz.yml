@@ -231,7 +231,8 @@ jobs:
               *) echo "::error::CI of the release pull request ended with: $result"; exit 1 ;;
             esac
           done
-          echo "::warning::CI of the release pull request hasn't finished"
+          echo "::error::CI of the release pull request hasn't finished. Repeat this job once it has"
+          exit 1
       # With the built-in token, the merge would start no checks on main, and the
       # next release couldn't start from it.
       - uses: jdx/communique/release-finish@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0

@@ -43,9 +43,11 @@ jobs:
       - name: Check whether a release is due
         id: due
         run: |
-          if [[ "$GITHUB_EVENT_NAME" == workflow_dispatch ]] || scripts/release-is-due; then
-            echo "due=true" >> "$GITHUB_OUTPUT"
+          due=true
+          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
+            due=$(scripts/release-is-due)
           fi
+          echo "due=$due" >> "$GITHUB_OUTPUT"
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         if: steps.due.outputs.due == 'true'
         with:
