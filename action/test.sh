@@ -15,10 +15,12 @@ STUB
 chmod +x "$dir/communique"
 
 run() {
+  local command=$1
+  shift
   : >"$dir/output"
   env COMMUNIQUE="$dir/communique" ARGS_FILE="$dir/args" GITHUB_OUTPUT="$dir/output" \
     GITHUB_STEP_SUMMARY="$dir/summary" GITHUB_TOKEN=app BUILT_IN_TOKEN=built-in "$@" \
-    ./run.sh >"$dir/log" 2>&1
+    ./run.sh "$command" >"$dir/log" 2>&1
 }
 expect() {
   grep -Fq -- "$2" "$1" || {
@@ -28,20 +30,20 @@ expect() {
   }
 }
 
-run INPUT_COMMAND="release start" INPUT_VERSION_COMMAND='./bump "a b"; true' INPUT_REPLACE=true
+run start INPUT_VERSION_COMMAND='./bump "a b"; true' INPUT_REPLACE=true
 expect "$dir/args" '[release][start][--json][--replace][--version-command][./bump "a b"; true]'
 expect "$dir/output" "status=started"
 expect "$dir/output" "pull-request=https://example.com/1"
 expect "$dir/output" "merge-commit=abc"
 
-run INPUT_COMMAND="release start" GITHUB_TOKEN=built-in
+run start GITHUB_TOKEN=built-in
 expect "$dir/log" "::warning::"
 
-run INPUT_COMMAND="release finish" INPUT_RELEASE=--help INPUT_DRY_RUN=true
+run finish INPUT_RELEASE=--help INPUT_DRY_RUN=true
 expect "$dir/args" '[release][finish][--json][--dry-run][--][--help]'
 
-for bad in 'INPUT_COMMAND=generate' 'INPUT_DRY_RUN=yes' 'STUB_EXIT=1'; do
-  if run INPUT_COMMAND="release start" "$bad"; then
+for bad in 'INPUT_DRY_RUN=yes' 'STUB_EXIT=1'; do
+  if run start "$bad"; then
     echo "$bad should fail"
     exit 1
   fi

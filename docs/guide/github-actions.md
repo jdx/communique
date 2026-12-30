@@ -174,8 +174,9 @@ push to the release PR.
 
 `communique release start` makes a release on a branch of its own, and
 `communique release finish` merges it back after publishing. The guide "Release
-Branches" describes them. The action installs one exact communiqué version and runs
-one of these commands. You don't need it to generate release notes.
+Branches" describes them. There is an action for each. It installs one exact
+communiqué version and runs the command. You don't need them to generate release
+notes.
 
 Start a release every day, and whenever you press the button:
 
@@ -208,9 +209,8 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/communique@v1.13.0
+      - uses: jdx/communique/release-start@v1.13.0
         with:
-          command: release start
           token: ${{ steps.app.outputs.token }}
 ```
 
@@ -236,27 +236,25 @@ Merge the release back as the last job of the workflow that publishes it:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/communique@v1.13.0
+      - uses: jdx/communique/release-finish@v1.13.0
         with:
-          command: release finish
           token: ${{ github.token }}
 ```
 
-| Input | Description |
-|-------|-------------|
-| `command` | `release start` or `release finish`. Required |
-| `token` | Token for the API and for pushing. Required |
-| `version` | Exact communiqué version. The default is the version of the action, so pinning the action pins both |
-| `version-command` | Overrides `release.version_command` for `release start` |
-| `replace` | `true` replaces an unpublished release even if none of its checks failed |
-| `release` | Version or tag for `release finish`. Found by itself when one release is waiting |
-| `dry-run` | `true` changes nothing on GitHub |
+| Input | Action | Description |
+|-------|--------|-------------|
+| `token` | both | Token for the API and for pushing. Required |
+| `version` | both | Exact communiqué version. The default is the version of the action, so pinning the action pins both |
+| `dry-run` | both | `true` changes nothing on GitHub |
+| `version-command` | `release-start` | Overrides `release.version_command` |
+| `replace` | `release-start` | `true` replaces an unpublished release even if none of its checks failed |
+| `release` | `release-finish` | Version or tag. Found by itself when one release is waiting |
 
-The outputs are `status`, `version`, `tag`, `branch`, `source`, `commit`,
-`merge-commit` and `pull-request`. `status` is `started`, `replaced`, `exists`,
-`nothing`, `merged`, `already-merged` or `dry-run`.
+Both have the outputs `status`, `version`, `tag`, `branch`, `source`, `commit` and
+`pull-request`. `release-finish` also has `merge-commit`. `status` is `started`,
+`replaced`, `exists`, `merged`, `already-merged`, `nothing` or `dry-run`.
 
-The action runs on Linux and on macOS with Apple silicon. It checks the download
+The actions run on Linux and on macOS with Apple silicon. They check the download
 against the file list that GitHub signed for the release.
 
 ## Dry run in PRs

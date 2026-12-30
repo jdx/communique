@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Run one release command and turn its JSON into outputs.
+# Run `communique release $1` and turn its JSON into outputs.
 set -euo pipefail
 
 flag() {
@@ -13,10 +13,11 @@ flag() {
   esac
 }
 
+command=$1
 args=(--json)
 flag dry-run "${INPUT_DRY_RUN:-}"
-case "$INPUT_COMMAND" in
-"release start")
+case "$command" in
+start)
   if [[ $GITHUB_TOKEN == "$BUILT_IN_TOKEN" ]]; then
     echo "::warning::GitHub starts no workflows for what the built-in token pushes, so the release gets no checks. Use a token of a GitHub App instead."
   fi
@@ -33,20 +34,20 @@ case "$INPUT_COMMAND" in
     export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
   fi
   ;;
-"release finish")
+finish)
   if [[ -n ${INPUT_RELEASE:-} ]]; then
     args+=(-- "$INPUT_RELEASE")
   fi
   ;;
 *)
-  echo "::error::command must be \"release start\" or \"release finish\", got: $INPUT_COMMAND"
+  echo "::error::unknown command: $command"
   exit 1
   ;;
 esac
 # The version command must not see it.
 unset BUILT_IN_TOKEN
 
-result=$("$COMMUNIQUE" release "${INPUT_COMMAND#release }" "${args[@]}")
+result=$("$COMMUNIQUE" release "$command" "${args[@]}")
 jq -r '
   to_entries[] | "\(.key | gsub("_"; "-"))=\(.value | tostring | gsub("[\r\n]"; " "))"
 ' <<<"$result" >>"$GITHUB_OUTPUT"
