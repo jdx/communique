@@ -1,8 +1,8 @@
 # Builds and signs the files of a release and attaches them to a draft, with the
 # packslip. release-plz.yml calls this and publishes the draft.
 #
-# Keep the name of this file: installers compare the workflow that signed the
-# packslip with the one that signed the last release.
+# Keep the name of this file, and run it on main only: installers compare the
+# workflow that signed the packslip, and mise's registry its branch too.
 name: Release assets
 
 permissions: {}
@@ -11,6 +11,10 @@ on:
   workflow_call:
     inputs:
       tag:
+        required: true
+        type: string
+      commit:
+        description: The release commit
         required: true
         type: string
     secrets:
@@ -57,6 +61,7 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - name: Import codesign certs
         if: startsWith(matrix.os, 'macos')
@@ -266,9 +271,11 @@ jobs:
     env:
       GH_REPO: ${{ github.repository }}
       TAG: ${{ inputs.tag }}
+      COMMIT: ${{ inputs.commit }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
+          ref: ${{ inputs.commit }}
           persist-credentials: false
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
         with:
@@ -286,7 +293,7 @@ jobs:
           drafts=$(gh api --paginate "repos/$GH_REPO/releases" \
             --jq '.[] | select(.draft and .tag_name == env.TAG) | .id')
           for id in $drafts; do gh api --method DELETE "repos/$GH_REPO/releases/$id"; done
-          gh release create "$TAG" --draft --target "$GITHUB_SHA" \
+          gh release create "$TAG" --draft --target "$COMMIT" \
             --title "$TAG" --notes "Not published yet" dist/*
       # The packslip is this release's signed inventory: every archive's digest,
       # the executable inside it, the shared objects it needs from the host, and
@@ -298,7 +305,7 @@ jobs:
           GH_REPO: ${{ github.repository }}
         with:
           tag: ${{ inputs.tag }}
-          commit: ${{ github.sha }}
+          commit: ${{ inputs.commit }}
           artifacts: dist/communique-*.tar.gz dist/communique-*.zip
           bin: communique
           resources: |

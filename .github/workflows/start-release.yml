@@ -1,5 +1,5 @@
 # Starts a release from the newest commit on main that passed CI, on a branch of
-# its own. release-plz.yml then tests, publishes and merges it back.
+# its own, and then release-plz.yml, which tests, publishes and merges it back.
 name: start-release
 
 on:
@@ -34,6 +34,9 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
+    outputs:
+      status: ${{ steps.start.outputs.status }}
+      branch: ${{ steps.start.outputs.branch }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
@@ -54,7 +57,23 @@ jobs:
           cache: false
       # GitHub starts no workflows for what the built-in token pushes.
       - uses: jdx/communique/release-start@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
+        id: start
         if: steps.due.outputs.due == 'true'
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
           replace: ${{ inputs.replace || false }}
+
+  # A run on main, for the commit on the release branch.
+  publish:
+    needs: start
+    if: needs.start.outputs.status == 'started' || needs.start.outputs.status == 'replaced'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      actions: write
+    steps:
+      - run: gh workflow run release-plz.yml --ref main --field "branch=$BRANCH"
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          BRANCH: ${{ needs.start.outputs.branch }}
