@@ -77,8 +77,8 @@ jobs:
       contents: read
     uses: $/.github/workflows/ci-impl.yml
     with:
-      # Only people who can write to the repository can start this.
-      trusted: true
+      # start-release starts this as the bot, for the release that it made.
+      trusted: ${{ github.actor == 'jdx' || github.actor == 'github-actions[bot]' }}
       ref: ${{ needs.plan.outputs.commit }}
 
   assets:

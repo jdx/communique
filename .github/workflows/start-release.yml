@@ -66,7 +66,12 @@ jobs:
   # A run on main, for the commit on the release branch.
   publish:
     needs: start
-    if: needs.start.outputs.status == 'started' || needs.start.outputs.status == 'replaced'
+    # An earlier run may have stopped before this. Repeating it, or starting a
+    # release by hand, continues the one that exists. The daily run leaves it.
+    if: >-
+      needs.start.outputs.status == 'started' || needs.start.outputs.status == 'replaced' ||
+      (needs.start.outputs.status == 'exists' &&
+      (github.event_name == 'workflow_dispatch' || github.run_attempt > 1))
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
