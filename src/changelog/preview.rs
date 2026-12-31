@@ -490,7 +490,8 @@ pub fn withdrawn(root: &Path, head: &str, added: &[(&str, &str)]) -> Result<Hash
 }
 
 /// A revert that leaves the file doesn't withdraw the correction. Merging the revert can
-/// change what it leaves. If the release still has the file, no revert before it did.
+/// change what it leaves. If the release still has the file, no revert before it did. The
+/// release itself can delete the file, because it used it.
 fn is_withdrawn_in(
     root: &Path,
     changes: &[Change<'_>],
@@ -503,14 +504,23 @@ fn is_withdrawn_in(
         let names = files::names(root, commit)?;
         Ok(names.iter().any(|name| name == path))
     };
+    let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
+    let mut with_file = Vec::new();
+    for state in [Some(release), before.as_deref()].into_iter().flatten() {
+        if has_file(state)? {
+            with_file.push(state);
+        }
+    }
     let own = changes.iter().position(|c| c.commit.sha == commit);
     let owner = owner(root, changes, commit, head)?;
     for change in own.iter().chain(&owner) {
         for revert in reverts.all.get(change).into_iter().flatten() {
             let revert = &changes[*revert].commit.sha;
             let merge = history::merged_by(root, revert, head)?;
-            let is_left = has_file(merge.as_ref().unwrap_or(revert))?
-                || history::contains(root, release, revert)? && has_file(release)?;
+            let mut is_left = has_file(merge.as_ref().unwrap_or(revert))?;
+            for state in &with_file {
+                is_left = is_left || history::contains(root, state, revert)?;
+            }
             if !is_left {
                 return Ok(true);
             }

@@ -1013,17 +1013,22 @@ fn a_correction_that_the_release_has_was_not_taken_back() {
     let texts: Vec<&str> = entries.iter().map(|e| e.entry.text.as_str()).collect();
     assert!(texts.contains(&"Old."), "{texts:?}");
 
+    // The files can be deleted after the release, or by the release itself.
     repo.tag("v1.1.0");
     git(&["rm", "-r", "-q", "changes"]);
     commit_files(&repo, "chore: clean up (#4)");
-    assert_eq!(next(&repo).removals_due.len(), 1);
-    let report = run(
-        &repo,
-        "HEAD",
-        "feat: x",
-        "## Changelog\n\n- Removed #1: Gone.\n",
-    );
-    assert_eq!(report.status, Status::Ok, "{report:?}");
+    for is_in_release in [false, true] {
+        if is_in_release {
+            git(&["tag", "-d", "v1.1.0"]);
+            repo.tag("v1.1.0");
+            let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+            assert!(release.entries.iter().any(|e| e.entry.text == "Old."));
+        }
+        assert_eq!(next(&repo).removals_due.len(), 1);
+        let removed = "## Changelog\n\n- Removed #1: Gone.\n";
+        let report = run(&repo, "HEAD", "feat: x", removed);
+        assert_eq!(report.status, Status::Ok, "{report:?}");
+    }
 
     // A revert after the release still takes it back.
     commit(&repo, "Revert \"docs: b\" (#5)\n\nReverts #2");
