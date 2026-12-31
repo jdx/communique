@@ -133,7 +133,7 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
     crates::add(&mut material, &repo, base, &commit, crates::CRATES_IO).await?;
     let model = settings.model.as_deref().unwrap_or(DEFAULT_MODEL);
     if options.dry_run {
-        print_plan(model, &material);
+        println!("{}", plan(model, &material));
         return Ok(());
     }
     let payment = Payment::new(
@@ -263,21 +263,25 @@ struct PublishedRelease {
     immutable: bool,
 }
 
-fn print_plan(model: &str, material: &Material) {
+/// What a dry run shows. Its log can be public, and the reason why something
+/// can't be read can already be a finding. So it only gives the names.
+fn plan(model: &str, material: &Material) -> String {
     let parts = parts::parts(&material.items);
     let overview = parts::overview(material);
     let cost: f64 = parts
         .iter()
         .map(|part| price(model, part, &overview).0)
         .sum();
-    println!(
+    let mut plan = format!(
         "Would read {} files in {} parts with {model}, for about ${cost:.2} at API prices",
         material.items.len(),
         parts.len()
     );
-    for name in &material.unread {
-        println!("Can't read {name}");
+    for unread in &material.unread {
+        let name = unread.split(" (").next().unwrap_or_default();
+        plan.push_str(&format!("\nWould not read {name}"));
     }
+    plan
 }
 
 fn price(model: &str, part: &Part<'_>, overview: &str) -> (f64, f64) {
