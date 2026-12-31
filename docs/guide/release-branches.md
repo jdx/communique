@@ -164,7 +164,8 @@ Both lists have the format of `sha256sum`. An empty list is an error.
    files, and GitHub's own checksums are the listed ones.
 4. The packslip is valid, has the right signer, and names this commit. Every file that it
    lists is in the release with that checksum. Files that it doesn't list are no error,
-   since some releases have them on purpose. The command prints their names.
+   since some releases have them on purpose. The command prints their names, also when
+   there is no packslip at all.
 5. crates.io doesn't have these versions of the crates with other content.
 6. The crates pack to the listed checksums here too.
 
