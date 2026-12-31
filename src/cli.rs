@@ -53,6 +53,10 @@ pub struct Generate {
     #[usage(long)]
     pub max_tokens: Option<u32>,
 
+    /// How to pay for Claude models: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit
+    #[usage(long, env = "COMMUNIQUE_CLAUDE")]
+    pub claude: Option<crate::claude::BillingOrder>,
+
     /// LLM provider (anthropic or openai, auto-detected from model if omitted)
     #[usage(long)]
     pub provider: Option<Provider>,
@@ -188,6 +192,8 @@ pub enum Command {
     /// Show the companies sponsoring communique and the jdx.dev open source tools
     #[usage(effect = "read")]
     Sponsors,
+    #[usage(hide)]
+    McpRelay,
     #[usage(hide)]
     Usage(Box<usage::Usage>),
 }
@@ -353,7 +359,7 @@ mod tests {
             Command::Publish { .. } => assert_eq!(expected, "publish"),
             Command::Release(_) => assert_eq!(expected, "release"),
             Command::Sponsors => assert_eq!(expected, "sponsors"),
-            Command::Usage(_) => assert_eq!(expected, "usage"),
+            Command::McpRelay | Command::Usage(_) => assert_eq!(expected, "usage"),
             Command::Completion { shell } => {
                 assert_eq!(expected, "completion");
                 assert_eq!(shell, "bash");

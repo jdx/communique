@@ -1,4 +1,5 @@
 mod agent;
+mod claude;
 mod cli;
 mod config;
 mod error;
@@ -67,6 +68,7 @@ async fn main() -> ExitCode {
             None => Err(jdx_err::err!("unsupported shell: {shell}")),
         },
         Command::Usage(usage) => usage.run(),
+        Command::McpRelay => claude::relay(),
         Command::Sponsors => sponsors(),
         Command::Publish { draft, dry_run } => {
             workflow::publish_draft(&draft, dry_run, cli.config.as_deref()).await
@@ -86,6 +88,7 @@ async fn main() -> ExitCode {
                 repo: g.repo,
                 model: g.model,
                 max_tokens: g.max_tokens,
+                claude: g.claude,
                 provider: g.provider,
                 base_url: g.base_url,
                 headers: g.headers,

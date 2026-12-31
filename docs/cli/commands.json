@@ -382,6 +382,26 @@
             }
           },
           {
+            "name": "claude",
+            "usage": "--claude <CLAUDE>",
+            "help": "How to pay for Claude models: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit",
+            "help_first_line": "How to pay for Claude models: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit",
+            "short": [],
+            "long": [
+              "claude"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "CLAUDE",
+              "usage": "<CLAUDE>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            },
+            "env": "COMMUNIQUE_CLAUDE"
+          },
+          {
             "name": "provider",
             "usage": "--provider <PROVIDER>",
             "help": "LLM provider (anthropic or openai, auto-detected from model if omitted)",
@@ -951,6 +971,41 @@
         "args_override_self": true,
         "help": "Show the companies sponsoring communique and the jdx.dev open source tools",
         "name": "sponsors",
+        "aliases": [],
+        "hidden_aliases": [],
+        "examples": [],
+        "headings": []
+      },
+      "mcp-relay": {
+        "full_cmd": [
+          "mcp-relay"
+        ],
+        "usage": "mcp-relay",
+        "subcommands": {},
+        "args": [],
+        "flags": [
+          {
+            "name": "help",
+            "usage": "-h --help",
+            "help": "Print help",
+            "help_first_line": "Print help",
+            "short": [
+              "h"
+            ],
+            "long": [
+              "help"
+            ],
+            "hide": false,
+            "global": false,
+            "action": "help",
+            "builtin": true
+          }
+        ],
+        "mounts": [],
+        "unknown_flags": null,
+        "hide": true,
+        "args_override_self": true,
+        "name": "mcp-relay",
         "aliases": [],
         "hidden_aliases": [],
         "examples": [],

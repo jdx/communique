@@ -175,7 +175,7 @@ impl AnthropicProvider {
         request: &MessagesRequest,
         access_token: Option<&str>,
     ) -> Result<reqwest::Response> {
-        crate::retry::retry_request("Anthropic API", || {
+        crate::retry::retry_request_unless("Anthropic API", is_lasting_limit, || {
             let req = self
                 .client
                 .post(format!("{}/v1/messages", self.base_url))
@@ -264,7 +264,12 @@ impl LlmClient for AnthropicProvider {
             if !resp.status().is_success() {
                 let status = resp.status();
                 let body = resp.text().await.unwrap_or_default();
-                return Err(Error::Llm(format!("{status}: {body}")));
+                let message = format!("{status}: {body}");
+                return Err(if is_lasting_limit(status, &body) {
+                    Error::LimitReached(message)
+                } else {
+                    Error::Llm(message)
+                });
             }
 
             let response: MessagesResponse = resp.json().await?;
@@ -314,6 +319,24 @@ impl LlmClient for AnthropicProvider {
                 },
             })
         })
+    }
+}
+
+/// Whether the account can't make requests until its limit is raised or renewed.
+/// <https://platform.claude.com/docs/en/api/rate-limits#reaching-your-spend-cap>
+fn is_lasting_limit(status: reqwest::StatusCode, body: &str) -> bool {
+    let body: Value = serde_json::from_str(body).unwrap_or_default();
+    let error = &body["error"];
+    let message = error["message"].as_str().unwrap_or_default();
+    match status.as_u16() {
+        402 => true,
+        429 => error["details"]["error_code"] == "enforced_spend_limit_reached",
+        // A spending limit set in the Console, and used-up prepaid credits.
+        400 => {
+            message.starts_with("You have reached your specified")
+                || message.starts_with("Your credit balance is too low")
+        }
+        _ => false,
     }
 }
 
@@ -795,5 +818,29 @@ mod tests {
             .await
             .unwrap_err();
         assert!(err.to_string().contains("401"));
+    }
+
+    #[test]
+    fn only_lasting_limits_count_as_reached() {
+        let check = |status: u16, error: Value| {
+            let status = reqwest::StatusCode::from_u16(status).unwrap();
+            is_lasting_limit(status, &json!({ "error": error }).to_string())
+        };
+        assert!(check(402, json!({ "type": "billing_error" })));
+        assert!(check(
+            429,
+            json!({ "details": { "error_code": "enforced_spend_limit_reached" } })
+        ));
+        for message in [
+            "You have reached your specified API usage limits.",
+            "You have reached your specified workspace API usage limits.",
+            "Your credit balance is too low to access the Anthropic API.",
+        ] {
+            assert!(check(400, json!({ "message": message })), "{message}");
+        }
+        assert!(!check(429, json!({ "type": "rate_limit_error" })));
+        assert!(!check(400, json!({ "message": "prompt is too long" })));
+        assert!(!check(401, json!({ "type": "authentication_error" })));
+        assert!(!is_lasting_limit(reqwest::StatusCode::BAD_REQUEST, "no"));
     }
 }

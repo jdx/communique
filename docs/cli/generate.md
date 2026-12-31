@@ -42,6 +42,9 @@ Generate release notes for a git tag
 - **`--repo <REPO>`** — Repository: GitHub owner/repo, or a GitLab group/subgroup/project path when `forge = "gitlab"` is set in communique.toml (auto-detected from git remote)
 - **`--model <MODEL>`** — LLM model to use
 - **`--max-tokens <MAX_TOKENS>`** — Max response tokens
+- **`--claude <CLAUDE>`** — How to pay for Claude models: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit
+
+  **Environment Variable:** `COMMUNIQUE_CLAUDE`
 - **`--provider <PROVIDER>`** — LLM provider (anthropic or openai, auto-detected from model if omitted)
 - **`--base-url <BASE_URL>`** — Base URL for the LLM API
 - **`--header <HEADER>`** — Custom OpenAI-compatible HTTP header (name: value); repeat to add more

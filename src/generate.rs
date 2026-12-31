@@ -5,6 +5,7 @@ use clx::progress::{ProgressJob, ProgressJobBuilder, ProgressStatus};
 use jdx_err::IntoDiagnostic;
 use log::info;
 
+use crate::claude::{Billing, BillingOrder, ClaudeContext, ClaudeProgram};
 use crate::config::Defaults;
 use crate::forge::{self, ForgeClient, ForgeKind};
 use crate::llm::LlmClient;
@@ -25,6 +26,7 @@ pub struct GenerateOptions {
     pub repo: Option<String>,
     pub model: Option<String>,
     pub max_tokens: Option<u32>,
+    pub claude: Option<BillingOrder>,
     pub provider: Option<Provider>,
     pub base_url: Option<String>,
     pub headers: Vec<String>,
@@ -34,13 +36,89 @@ pub struct GenerateOptions {
     pub config: Option<PathBuf>,
 }
 
+/// A way to reach the model.
+enum Source {
+    Api(Box<dyn LlmClient>),
+    /// Resolves the API credentials only when it is needed.
+    ApiFallback(ClientSettings),
+    Subscription(ClaudeProgram),
+}
+
+impl Source {
+    fn billing(&self) -> Billing {
+        match self {
+            Source::Api(_) | Source::ApiFallback(_) => Billing::Api,
+            Source::Subscription(_) => Billing::Subscription,
+        }
+    }
+}
+
+struct ClientSettings {
+    provider: Provider,
+    api_key: String,
+    model: String,
+    max_tokens: u32,
+    base_url: Option<String>,
+    headers: Vec<String>,
+    openai_api: OpenAiApi,
+    openai_reasoning: OpenAiReasoning,
+}
+
+impl ClientSettings {
+    async fn build(&self) -> crate::error::Result<Box<dyn LlmClient>> {
+        providers::build_client(
+            &self.provider,
+            self.api_key.clone(),
+            self.model.clone(),
+            self.max_tokens,
+            self.base_url.clone(),
+            providers::OpenAiOptions {
+                headers: &self.headers,
+                api: self.openai_api,
+                reasoning: self.openai_reasoning,
+            },
+        )
+        .await
+    }
+
+    /// The order only applies to Claude models. Without one, nothing but the
+    /// API is used.
+    async fn sources(self, order: Option<&BillingOrder>) -> crate::error::Result<Vec<Source>> {
+        let Some(order) = order.filter(|_| self.provider == Provider::Anthropic) else {
+            return Ok(vec![Source::Api(self.build().await?)]);
+        };
+        let program = ClaudeProgram {
+            command: "claude".into(),
+            model: self.model.clone(),
+            max_tokens: self.max_tokens,
+        };
+        let mut settings = Some(self);
+        let mut sources = Vec::new();
+        for billing in order.iter() {
+            sources.push(match (billing, settings.take()) {
+                (Billing::Subscription, rest) => {
+                    settings = rest;
+                    Source::Subscription(program.clone())
+                }
+                (Billing::Api, Some(settings)) if sources.is_empty() => {
+                    Source::Api(settings.build().await?)
+                }
+                (Billing::Api, Some(settings)) => Source::ApiFallback(settings),
+                (Billing::Api, None) => continue,
+            });
+        }
+        Ok(sources)
+    }
+}
+
 struct Context {
     repo_root: PathBuf,
     repo: forge::Repo,
     tag: String,
     target_commit: String,
     prev_tag: String,
-    client: Box<dyn LlmClient>,
+    /// Ways to reach the model, in the order to try them.
+    sources: Vec<Source>,
     defaults: Defaults,
     workflow: crate::workflow::WorkflowOptions,
     rules: crate::workflow::Rules,
@@ -328,21 +406,20 @@ async fn gather_context(
         std::env::var("OPENAI_BASE_URL").ok(),
     );
 
-    let client = providers::build_client(
-        &provider,
+    let sources = ClientSettings {
+        provider,
         api_key,
         model,
         max_tokens,
         base_url,
-        providers::OpenAiOptions {
-            headers: &opts.headers,
-            api: opts.openai_api.or(defaults.openai_api).unwrap_or_default(),
-            reasoning: opts
-                .openai_reasoning
-                .or(defaults.openai_reasoning)
-                .unwrap_or_default(),
-        },
-    )
+        headers: opts.headers.clone(),
+        openai_api: opts.openai_api.or(defaults.openai_api).unwrap_or_default(),
+        openai_reasoning: opts
+            .openai_reasoning
+            .or(defaults.openai_reasoning)
+            .unwrap_or_default(),
+    }
+    .sources(opts.claude.as_ref().or(defaults.claude.as_ref()))
     .await?;
 
     let prev_tag = match &opts.prev_tag {
@@ -374,7 +451,7 @@ async fn gather_context(
         tag: opts.tag.clone(),
         target_commit,
         prev_tag,
-        client,
+        sources,
         defaults,
         workflow: opts.workflow.clone(),
         rules: config.rules,
@@ -606,21 +683,71 @@ async fn generate_notes(
         known_links.extend(ctx.repo.release_links(&ctx.prev_tag, &ctx.tag));
     }
 
-    let mut parsed = agent::run(agent::AgentContext {
-        client: &*ctx.client,
-        system: &system,
-        user_message: &user_msg,
-        tool_defs,
-        repo_root: &ctx.repo_root,
-        forge: ctx.forge_client.as_ref(),
-        verify_links,
-        known_links: &known_links,
-        require_release_notes: include_release_notes,
-        require_changelog: include_changelog,
-        job,
-    })
-    .await
-    .into_diagnostic()?;
+    let mut result = Err(crate::error::Error::Llm("no way to reach the model".into()));
+    for (i, source) in ctx.sources.iter().enumerate() {
+        let next = ctx.sources.get(i + 1).map(Source::billing);
+        let built;
+        let client = match source {
+            Source::Subscription(_) => None,
+            Source::Api(client) => Some(&**client),
+            Source::ApiFallback(settings) => {
+                built = settings.build().await?;
+                Some(&*built)
+            }
+        };
+        result = match (source, client) {
+            (Source::Subscription(program), _) => {
+                program
+                    .run(ClaudeContext {
+                        system: &system,
+                        user_message: &user_msg,
+                        tool_defs: tool_defs.clone(),
+                        repo_root: &ctx.repo_root,
+                        forge: ctx.forge_client.as_ref(),
+                        verify_links,
+                        known_links: &known_links,
+                        require_release_notes: include_release_notes,
+                        require_changelog: include_changelog,
+                        stop_at_extra_usage: next.is_some(),
+                        job,
+                    })
+                    .await
+            }
+            (_, Some(client)) => {
+                agent::run(agent::AgentContext {
+                    client,
+                    system: &system,
+                    user_message: &user_msg,
+                    tool_defs: tool_defs.clone(),
+                    repo_root: &ctx.repo_root,
+                    forge: ctx.forge_client.as_ref(),
+                    verify_links,
+                    known_links: &known_links,
+                    require_release_notes: include_release_notes,
+                    require_changelog: include_changelog,
+                    job,
+                })
+                .await
+            }
+            (_, None) => unreachable!("only a subscription has no client"),
+        };
+        match (&result, next) {
+            (Err(crate::error::Error::LimitReached(reason)), Some(next)) => {
+                log::warn!(
+                    "{} limit reached ({reason}); starting over with the {}",
+                    source.billing().description(),
+                    next.description()
+                );
+                job.prop("message", "Generating release notes...");
+            }
+            (Ok(_), _) if ctx.sources.len() > 1 || client.is_none() => {
+                eprintln!("Generated with the {}", source.billing().description());
+                break;
+            }
+            _ => break,
+        }
+    }
+    let mut parsed = result.into_diagnostic()?;
     parsed.review.reconcile(&git_log, excluded);
     Ok(parsed)
 }
@@ -1396,6 +1523,7 @@ mod tests {
             repo: None,
             model: None,
             max_tokens: None,
+            claude: None,
             provider: None,
             base_url: None,
             headers: vec![],
@@ -1413,7 +1541,7 @@ mod tests {
             tag: tag.into(),
             target_commit: tag.into(),
             prev_tag: prev_tag.into(),
-            client: Box::new(MockLlmClient::new(vec![])),
+            sources: vec![Source::Api(Box::new(MockLlmClient::new(vec![])))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -1507,7 +1635,7 @@ mod tests {
             }]);
             let prompts = client.prompts.clone();
             let mut ctx = test_context(repo.path().to_path_buf(), "v2.0.0", "v1.0.0");
-            ctx.client = Box::new(client);
+            ctx.sources = vec![Source::Api(Box::new(client))];
             ctx.workflow.preserve_sections = true;
             ctx.forge_client = Some(gh_client("token", &server.uri()));
             let job = Arc::new(ProgressJobBuilder::new().build());
@@ -1555,7 +1683,7 @@ mod tests {
             usage: fake_usage(),
         }]);
         let prompts = client.prompts.clone();
-        ctx.client = Box::new(client);
+        ctx.sources = vec![Source::Api(Box::new(client))];
         let job = Arc::new(ProgressJobBuilder::new().build());
         generate_notes(&ctx, true, true, true, &job).await.unwrap();
         let prompt = &prompts.lock().unwrap()[0];
@@ -1616,7 +1744,7 @@ mod tests {
         }]);
         let prompts = client.prompts.clone();
         let mut ctx = test_context(repo.path().to_path_buf(), "v2", "v1");
-        ctx.client = Box::new(client);
+        ctx.sources = vec![Source::Api(Box::new(client))];
         ctx.defaults.verify_links = Some(false);
         (repo, ctx, prompts)
     }
@@ -2034,7 +2162,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults {
@@ -2079,7 +2207,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults {
@@ -2142,7 +2270,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults {
@@ -2185,7 +2313,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(MockLlmClient::new(vec![])),
+            sources: vec![Source::Api(Box::new(MockLlmClient::new(vec![])))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -2244,7 +2372,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "a".repeat(40),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(MockLlmClient::new(vec![])),
+            sources: vec![Source::Api(Box::new(MockLlmClient::new(vec![])))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -2272,7 +2400,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(MockLlmClient::new(vec![])),
+            sources: vec![Source::Api(Box::new(MockLlmClient::new(vec![])))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -2322,7 +2450,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(MockLlmClient::new(vec![])),
+            sources: vec![Source::Api(Box::new(MockLlmClient::new(vec![])))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -2487,7 +2615,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults {
@@ -2572,7 +2700,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults {
@@ -2710,7 +2838,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults {
@@ -2784,7 +2912,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults {
@@ -2849,7 +2977,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults {
@@ -3200,7 +3328,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -3260,7 +3388,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -3309,7 +3437,7 @@ mod tests {
             tag: "v1.0.0".into(),
             target_commit: "v1.0.0".into(),
             prev_tag: "v0.9.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -3401,7 +3529,7 @@ mod tests {
             tag: "v4.0.0".into(),
             target_commit: "v4.0.0".into(),
             prev_tag: "v3.0.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),
@@ -3475,7 +3603,7 @@ mod tests {
             tag: "v1.1.0".into(),
             target_commit: "v1.1.0".into(),
             prev_tag: "v1.0.0".into(),
-            client: Box::new(mock_client),
+            sources: vec![Source::Api(Box::new(mock_client))],
             workflow: Default::default(),
             rules: Default::default(),
             defaults: Defaults::default(),

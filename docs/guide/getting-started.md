@@ -54,6 +54,32 @@ communiqué takes the first of these that is configured:
 
 The login is only sent to `https://api.anthropic.com`. With another `base_url`, set `ANTHROPIC_API_KEY` or `ANTHROPIC_AUTH_TOKEN`.
 
+### Claude subscription
+
+communiqué can also generate notes with your Claude subscription. It runs the official [`claude` program](https://code.claude.com/docs/en/setup), which you sign in to once:
+
+```sh
+claude auth login
+communique generate --dry-run --claude subscription
+```
+
+List both ways to pay, and the second one takes over when the first reaches a usage limit:
+
+```toml
+# communique.toml
+[defaults]
+claude = ["subscription", "api"]  # or ["api", "subscription"]
+```
+
+`api` is the default. It uses the credentials described above. To choose for one computer instead of a repository, set `COMMUNIQUE_CLAUDE=subscription,api` in its environment.
+
+- **When it switches:** only at a limit that lasts. For the subscription that is a session, weekly or model limit, or the start of paid extra usage. For the API it is used-up credits or a spending limit, so turn off automatic credit reloads or set a [spending limit](https://platform.claude.com/docs/en/api/rate-limits#setting-your-own-spend-limit) if you want the subscription to take over. The notes are started over.
+- **When it doesn't:** a short rate limit is retried, and other errors, such as a failed sign-in, are shown. Without `api` in the list, the API is never used.
+- **What `claude` can do:** it gets only communiqué's own tools for reading the repository and its pull requests, and none of your `claude` settings or project instructions. API keys and other `ANTHROPIC_` variables are not passed on. communiqué never sees the subscription's credentials.
+- **Limits:** it only applies to Claude models, and `base_url` only affects the API. For a machine without a browser, create a token with `claude setup-token` and set it as `CLAUDE_CODE_OAUTH_TOKEN`.
+
+communiqué reports which one generated the notes.
+
 For GitHub features (reading PR details, publishing releases), you also need a GitHub token:
 
 ```sh
