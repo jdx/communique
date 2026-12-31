@@ -621,6 +621,175 @@
         "examples": [],
         "headings": []
       },
+      "changelog": {
+        "full_cmd": [
+          "changelog"
+        ],
+        "usage": "changelog <SUBCOMMAND>",
+        "subcommands": {
+          "check": {
+            "full_cmd": [
+              "changelog",
+              "check"
+            ],
+            "usage": "changelog check [FLAGS] [DESCRIPTION]",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "DESCRIPTION",
+                "usage": "[DESCRIPTION]",
+                "help": "File with the description, or - for standard input (default: the pull request of the GitHub Actions run)",
+                "help_first_line": "File with the description, or - for standard input (default: the pull request of the GitHub Actions run)",
+                "required": false,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "title",
+                "usage": "--title <TITLE>",
+                "help": "Title of the pull request. Without it, only the section itself is checked",
+                "help_first_line": "Title of the pull request. Without it, only the section itself is checked",
+                "short": [],
+                "long": [
+                  "title"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "TITLE",
+                  "usage": "<TITLE>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "warn-only",
+                "usage": "--warn-only",
+                "help": "Show the problems without failing",
+                "help_first_line": "Show the problems without failing",
+                "short": [],
+                "long": [
+                  "warn-only"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the result as JSON",
+                "help_first_line": "Print the result as JSON",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "read",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Check the `## Changelog` section of a pull request description",
+            "help_long": "Check the `## Changelog` section of a pull request description\n\nNeeds a clone with the full history. In GitHub Actions it reads the pull request from the event, so nothing has to be passed.",
+            "name": "check",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
+          "guide": {
+            "full_cmd": [
+              "changelog",
+              "guide"
+            ],
+            "usage": "changelog guide",
+            "subcommands": {},
+            "args": [],
+            "flags": [
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "read",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Explain how to write a pull request description with changelog entries",
+            "name": "guide",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          }
+        },
+        "args": [],
+        "flags": [
+          {
+            "name": "help",
+            "usage": "-h --help",
+            "help": "Print help",
+            "help_first_line": "Print help",
+            "short": [
+              "h"
+            ],
+            "long": [
+              "help"
+            ],
+            "hide": false,
+            "global": false,
+            "action": "help",
+            "builtin": true
+          }
+        ],
+        "mounts": [],
+        "unknown_flags": null,
+        "hide": false,
+        "subcommand_required": true,
+        "args_override_self": true,
+        "help": "Work with changelog entries in pull request descriptions",
+        "help_long": "Work with changelog entries in pull request descriptions\n\nNeither command calls a model or needs a token.",
+        "name": "changelog",
+        "aliases": [],
+        "hidden_aliases": [],
+        "examples": [],
+        "headings": []
+      },
       "release": {
         "full_cmd": [
           "release"
