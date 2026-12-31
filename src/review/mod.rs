@@ -21,6 +21,7 @@ use std::sync::Mutex;
 
 use futures_util::{StreamExt, stream};
 use serde::Deserialize;
+use tokio::sync::Notify;
 
 use crate::claude::BillingOrder;
 use crate::error::{Error, Result};
@@ -67,6 +68,10 @@ impl ReviewConfig {
         Ok(())
     }
 
+    fn model(&self) -> &str {
+        self.model.as_deref().unwrap_or(DEFAULT_MODEL)
+    }
+
     /// Reads the settings of the review, and nothing else, from a whole file.
     fn read(text: &str) -> Result<Self> {
         #[derive(Default, Deserialize)]
@@ -108,6 +113,8 @@ pub struct Options {
 struct Base {
     commit: String,
     name: String,
+    /// Whether somebody could have moved the tag since the release.
+    movable: bool,
 }
 
 pub async fn run(options: Options) -> jdx_err::Result<()> {
@@ -122,17 +129,19 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
     let commit = repo.commit(options.commit.as_deref().unwrap_or("HEAD"))?;
     let lookup = |name: &str| std::env::var(name).ok();
     let site = options.site.as_deref();
-    let site = site
-        .map(|address| Site::new(address, lookup))
-        .transpose()?
-        .filter(|_| !options.dry_run);
+    let site = site.map(|address| Site::new(address, lookup)).transpose()?;
+    if options.dry_run {
+        let (settings, material, _) =
+            prepare(&options, &root, &repo, &commit, site.as_ref()).await?;
+        print_plan(settings.model(), &material);
+        return Ok(());
+    }
     if let Some(site) = &site {
         site.running(&commit).await?;
     }
     let result = review_commit(&options, &root, &repo, &commit, site.as_ref()).await;
     let (report, failure) = match result {
-        Ok(Some(result)) => result,
-        Ok(None) => return Ok(()),
+        Ok(result) => result,
         Err(err) => {
             if let Some(site) = &site {
                 let reason = format!("The review stopped: {err}");
@@ -143,17 +152,22 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
             return Err(err.into());
         }
     };
+    // One of them can fail without the other, and the report is paid for.
+    let saved = options.output.as_deref().map(|output| report.save(output));
+    let sent = match &site {
+        Some(site) => Some(site.send(&report).await),
+        None => None,
+    };
     let mut places = Vec::new();
-    // First, so that it isn't lost if the site can't be reached.
     if let Some(output) = &options.output {
-        report.save(output)?;
         places.push(format!("in {}", output.display()));
     }
-    if let Some(site) = &site {
-        site.send(&report).await?;
+    if site.is_some() {
         places.push("on the release site".into());
     }
     let places = places.join(" and ");
+    saved.transpose()?;
+    sent.transpose()?;
     match failure {
         None => {
             eprintln!("The review is done. The report is {places}");
@@ -165,14 +179,14 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
     }
 }
 
-/// The report, with the error if the review stopped. Nothing for a dry run.
-async fn review_commit(
+/// Finds out where to start, and collects what to read.
+async fn prepare(
     options: &Options,
     root: &Path,
     repo: &Repo,
     commit: &str,
     site: Option<&Site>,
-) -> Result<Option<(Report, Option<Error>)>> {
+) -> Result<(ReviewConfig, Material, Option<Base>)> {
     let release = match site {
         Some(site) => Some(site.release(commit).await?),
         None => None,
@@ -182,6 +196,7 @@ async fn review_commit(
             Some(base) => Some(Base {
                 commit: repo.commit(&base.commit)?,
                 name: text::name(&base.name),
+                movable: false,
             }),
             None => None,
         },
@@ -195,24 +210,42 @@ async fn review_commit(
         ),
     }
     let settings = settings(options, repo, base.as_ref())?;
-    let base = base.as_ref().map(|base| &*base.commit);
-    let mut material = repo.material(base, commit)?;
-    let unvetted = release.as_ref().map(|release| &release.packages);
+    let start = base.as_ref().map(|base| &*base.commit);
+    let mut material = repo.material(start, commit)?;
+    // A package that is missing in an incomplete list doesn't have to be vetted.
+    let unvetted = release.as_ref().filter(|release| release.complete);
+    let unvetted = unvetted.map(|release| &release.packages);
     let url = crates::CRATES_IO;
-    crates::add(&mut material, repo, base, commit, unvetted, url).await?;
-    let model = settings.model.as_deref().unwrap_or(DEFAULT_MODEL);
-    if options.dry_run {
-        print_plan(model, &material);
-        return Ok(None);
-    }
+    crates::add(&mut material, repo, start, commit, unvetted, url).await?;
+    Ok((settings, material, base))
+}
+
+/// The report, with the error if the review stopped.
+async fn review_commit(
+    options: &Options,
+    root: &Path,
+    repo: &Repo,
+    commit: &str,
+    site: Option<&Site>,
+) -> Result<(Report, Option<Error>)> {
+    let (settings, material, base) = prepare(options, root, repo, commit, site).await?;
+    let model = settings.model();
     let payment = Payment::new(
         model.into(),
         settings.claude.as_ref(),
         options.base_url.clone(),
     );
     let max_cost = settings.max_cost.unwrap_or(DEFAULT_MAX_COST);
-    let result = review(commit.into(), material, model, &payment, max_cost).await;
-    Ok(Some(result))
+    let (mut report, failure) = review(commit.into(), material, model, &payment, max_cost).await;
+    if let Some(base) = base.filter(|base| base.movable) {
+        report.summary.push_str(&format!(
+            " It started at the tag {}, which is on {}. That release isn't immutable, so \
+             somebody could have moved its tag in order to hide changes.",
+            base.name,
+            &base.commit[..12]
+        ));
+    }
+    Ok((report, failure))
 }
 
 /// A change could weaken its own review with other settings. So they come from
@@ -244,6 +277,7 @@ async fn find_base(
         return Ok(Some(Base {
             commit: repo.commit(name)?,
             name: text::name(name),
+            movable: false,
         }));
     }
     let forge = forge::resolve_repo(
@@ -276,19 +310,27 @@ async fn newest_release(client: &GitHubClient, repo: &Repo, commit: &str) -> Res
         }
         Ok(body)
     };
-    let mut releases: Vec<PublishedRelease> =
-        serde_json::from_value(get("/releases?per_page=50").await?)?;
-    releases.retain(|release| !release.draft && !release.prerelease);
-    releases.sort_by(|a, b| b.published_at.cmp(&a.published_at));
-    for release in releases {
-        let tag = forge::encode_path(&release.tag_name, false);
-        let found = get(&format!("/commits/refs%2Ftags%2F{tag}")).await?;
-        let found = found["sha"].as_str().unwrap_or_default();
-        if found != commit {
-            return Ok(Some(Base {
-                commit: repo.commit(found)?,
-                name: text::name(&release.tag_name),
-            }));
+    // They come with the newest first. Later pages only matter if the first has
+    // nothing but drafts and prereleases.
+    for page in 1.. {
+        let found = get(&format!("/releases?per_page=100&page={page}")).await?;
+        let mut releases: Vec<PublishedRelease> = serde_json::from_value(found)?;
+        if releases.is_empty() {
+            break;
+        }
+        releases.retain(|release| !release.draft && !release.prerelease);
+        releases.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+        for release in releases {
+            let tag = forge::encode_path(&release.tag_name, false);
+            let found = get(&format!("/commits/refs%2Ftags%2F{tag}")).await?;
+            let found = found["sha"].as_str().unwrap_or_default();
+            if found != commit {
+                return Ok(Some(Base {
+                    commit: repo.commit(found)?,
+                    name: text::name(&release.tag_name),
+                    movable: !release.immutable,
+                }));
+            }
         }
     }
     Ok(None)
@@ -300,12 +342,17 @@ struct PublishedRelease {
     draft: bool,
     prerelease: bool,
     published_at: Option<String>,
+    #[serde(default)]
+    immutable: bool,
 }
 
 fn print_plan(model: &str, material: &Material) {
     let parts = parts::parts(&material.items);
     let overview = parts::overview(material);
-    let cost: f64 = parts.iter().map(|part| price(model, part, &overview)).sum();
+    let cost: f64 = parts
+        .iter()
+        .map(|part| price(model, part, &overview).0)
+        .sum();
     println!(
         "Would read {} files in {} parts with {model}, for about ${cost:.2} at API prices",
         material.items.len(),
@@ -316,7 +363,7 @@ fn print_plan(model: &str, material: &Material) {
     }
 }
 
-fn price(model: &str, part: &Part<'_>, overview: &str) -> f64 {
+fn price(model: &str, part: &Part<'_>, overview: &str) -> (f64, f64) {
     payment::estimate(model, part.len() + overview.len() + parts::SYSTEM.len())
 }
 
@@ -334,7 +381,7 @@ enum Skipped {
 struct Budget {
     max: f64,
     spent: f64,
-    /// Estimates for the parts that are running.
+    /// The most that the running parts can cost.
     reserved: f64,
 }
 
@@ -354,22 +401,34 @@ async fn review(
         spent: 0.0,
         reserved: 0.0,
     });
+    let finished = Notify::new();
     let failure = Mutex::new(None);
     let ask = async |part: &Part<'_>| -> std::result::Result<parts::Outcome, Skipped> {
-        if failure.lock().expect("no panics").is_some() {
-            return Err(Skipped::Stopped);
-        }
-        let estimate = price(model, part, &overview);
-        {
-            let mut budget = budget.lock().expect("no panics");
-            if budget.spent + budget.reserved + estimate > budget.max {
-                return Err(Skipped::TooExpensive);
+        let (_, most) = price(model, part, &overview);
+        loop {
+            // Before the check, so that no part finishes unnoticed after it.
+            let mut one_finished = std::pin::pin!(finished.notified());
+            one_finished.as_mut().enable();
+            if failure.lock().expect("no panics").is_some() {
+                return Err(Skipped::Stopped);
             }
-            budget.reserved += estimate;
+            {
+                let mut budget = budget.lock().expect("no panics");
+                if budget.spent + most > budget.max {
+                    return Err(Skipped::TooExpensive);
+                }
+                if budget.spent + budget.reserved + most <= budget.max {
+                    budget.reserved += most;
+                    break;
+                }
+            }
+            // The running parts usually cost less than they could.
+            one_finished.await;
         }
         let answer = ask_part(part, &material, &overview, payment).await;
         let mut budget = budget.lock().expect("no panics");
-        budget.reserved -= estimate;
+        budget.reserved -= most;
+        finished.notify_waiters();
         match answer {
             Ok(answer) => {
                 budget.spent += payment::cost(model, &answer.usage);
@@ -485,7 +544,7 @@ impl Tally {
     /// `missing` says for each item why it wasn't read.
     fn new(material: &Material, missing: &[Option<String>]) -> Self {
         let mut tally = Self {
-            files: material.read.len(),
+            files: 0,
             read: Vec::new(),
             unread: Vec::new(),
             packages: Vec::new(),
@@ -508,7 +567,6 @@ impl Tally {
                 tally.packages.push(reading.package.clone());
             }
         }
-        tally.read.extend(material.read.iter().cloned());
         tally.unread.extend(material.unread.iter().cloned());
         tally
     }

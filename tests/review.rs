@@ -412,8 +412,16 @@ async fn an_answer_of_claude_in_the_wrong_form_is_not_shown() {
 
 #[tokio::test]
 async fn the_cost_limit_names_what_was_left_out() {
-    let setup = Setup::new(answer).await;
-    let (output, report) = setup.review("api", &["--max-cost", "0.1"]).await;
+    // A part can cost up to $0.33 here, and the first one costs $0.20.
+    let setup = Setup::new(|_, _| {
+        ResponseTemplate::new(200).set_body_json(json!({
+            "content": [{ "type": "text", "text": "{\"files\":[\"F1\"],\"findings\":[]}" }],
+            "stop_reason": "end_turn",
+            "usage": { "input_tokens": 1000, "output_tokens": 20_000 },
+        }))
+    })
+    .await;
+    let (output, report) = setup.review("api", &["--max-cost", "0.5"]).await;
     assert!(output.status.success());
     assert_eq!(report["state"], "done");
     assert_eq!(report["read"], json!(["scripts/publish"]));
@@ -423,10 +431,18 @@ async fn the_cost_limit_names_what_was_left_out() {
     );
     let summary = report["summary"].as_str().unwrap();
     assert!(
-        summary.starts_with("It reached its limit of $0.10"),
+        summary.starts_with("It reached its limit of $0.50"),
         "{summary}"
     );
     assert_eq!(setup.requests().await.len(), 1);
+}
+
+#[tokio::test]
+async fn parts_wait_for_each_other_near_the_cost_limit() {
+    let setup = Setup::new(answer).await;
+    // Not enough for the most that both could cost, but for what they do cost.
+    let (_, report) = setup.review("api", &["--max-cost", "0.5"]).await;
+    assert_eq!(report["read"].as_array().unwrap().len(), 2);
 }
 
 #[tokio::test]
@@ -451,7 +467,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         .output()
         .unwrap();
     let base = String::from_utf8(base.stdout).unwrap().trim().to_string();
-    let run = async |base: String| {
+    let run = async |base: String, args: &[&str]| {
         let site = MockServer::start().await;
         Mock::given(path("/token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": "job" })))
@@ -472,6 +488,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
             .args(["review", "--claude", "api", "--site", &site.uri()])
             .args(["--base-url", &setup.api.uri()])
+            .args(args)
             .current_dir(setup.repo())
             .env("ANTHROPIC_API_KEY", "test-key")
             .env(
@@ -492,7 +509,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         (output, reports)
     };
 
-    let (output, reports) = run(base).await;
+    let (output, reports) = run(base.clone(), &[]).await;
     assert!(output.status.success(), "{}", shown(&output));
     assert!(shown(&output).contains("The report is on the release site"));
     assert_eq!(reports.len(), 2);
@@ -504,7 +521,17 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         json!(["scripts/publish", "src/main.rs"])
     );
 
-    let (output, reports) = run("1".repeat(40)).await;
+    // The site gets the report, even if the file can't be written.
+    let (output, reports) = run(base.clone(), &["--output", "missing/report.json"]).await;
+    assert!(!output.status.success());
+    assert_eq!(reports[1]["state"], "done");
+
+    let (output, reports) = run(base, &["--dry-run"]).await;
+    assert!(shown(&output).contains("since 1\n"), "{}", shown(&output));
+    assert!(shown(&output).contains("Would read 2 files"));
+    assert!(reports.is_empty());
+
+    let (output, reports) = run("1".repeat(40), &[]).await;
     assert!(!output.status.success());
     assert_eq!(reports[1]["state"], "failed");
     let summary = reports[1]["summary"].as_str().unwrap();

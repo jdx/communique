@@ -26,7 +26,9 @@ many files, and it can report harmless code. A person has to decide.
   the model
 
 The review starts at the newest published release on GitHub. A tag without a release doesn't
-count, because anyone who can push could make one. Pass `--base` to start somewhere else, or
+count, because anyone who can push could make one. If that release isn't
+[immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases),
+its tag could have been moved to hide changes, and the summary says so. Pass `--base` to start somewhere else, or
 if the project isn't on GitHub. Without any release, it reads the whole repository.
 
 You need a clone with the full history and all tags.
@@ -42,7 +44,14 @@ built, run or written to your disk. Two things are reported without the model:
 
 A dependency only counts as read if all of its files were read. So a crate with an image or a
 compiled library is always in "Not read", with the names of those files. Its other files are
-still read. The `Cargo.lock` inside of a crate is left out, because it has no effect there.
+still read.
+
+Two things in a crate are left out, because Cargo doesn't use them in a dependency:
+
+- its `Cargo.lock`
+- its folders `tests`, `benches` and `examples`, unless the code of the crate names one of them.
+  Test data has hidden malware before, so the review reads all of it as soon as the crate could
+  use it
 
 ## The report
 
@@ -126,7 +135,8 @@ its branches to those that your release workflow runs from. It is valid for a ye
 action then also installs a fixed version of Anthropic's `claude` program.
 
 **With the site, the review reads less.** It starts at the last release that you confirmed,
-and skips dependencies that are on the list of vetted versions.
+and skips dependencies that are on the list of vetted versions. If the site couldn't read all
+lock files, the review reads every new dependency.
 
 **Without a site,** the output `path` is a file with the report. A later step of the same job
 can send it somewhere private. Don't print it, and don't upload it in a public repository.
@@ -145,7 +155,8 @@ See what it would read and about what it would cost, without calling a model:
 communique review v1.3.0 --dry-run
 ```
 
-A review stops asking before it costs more than $10. Change that with `--max-cost`. With a
+A review costs at most about $10. Change that with `--max-cost`. It has to fit the longest
+answer that the model could give, so with less than about $1 larger parts aren't read. With a
 subscription you pay nothing extra, but the limit counts in the same way, at the prices of
 the API.
 

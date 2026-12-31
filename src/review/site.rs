@@ -34,6 +34,10 @@ pub struct Release {
     pub base: Option<ReleaseBase>,
     /// Dependencies that nobody has vetted yet.
     pub packages: BTreeSet<Package>,
+    /// Whether the site could read all lock files. Only then a package that is
+    /// missing in the list is vetted.
+    #[serde(default)]
+    pub complete: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -295,6 +299,7 @@ mod tests {
         let site = site(&server.uri(), &server.uri()).unwrap();
         let release = site.release("abc").await.unwrap();
         assert!(release.base.is_none());
+        assert!(!release.complete, "older sites don't say it");
         assert_eq!(release.packages.first().unwrap().name, "a");
         site.running("abc").await.unwrap();
         let refused = site.send(&report()).await.unwrap_err().to_string();
