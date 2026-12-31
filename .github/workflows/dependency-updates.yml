@@ -7,6 +7,7 @@ name: dependency-updates
 # main, never the pull request's code.
 # arbitre ignore=dangerous-triggers
 on:
+  # `schedule` in mise.toml says what a daily run does.
   schedule:
     - cron: "27 10 * * *"
   workflow_dispatch:
@@ -47,8 +48,7 @@ jobs:
           # Pull requests opened with the workflow's own token start no CI.
           # Updating actions also needs this token to have workflow access.
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          # The crates jdx releases. Every group runs on Thursday.
-          daily_groups: cargo-jdx
-          weekly_day: thursday
-          # 2026.12.22 can read the shared rules that mise.toml extends.
-          min_version: 2026.12.22
+          # Started by hand, it runs every group, whatever day it is.
+          groups: ${{ github.event_name == 'workflow_dispatch' && '*' || '' }}
+          # The same as in mise.toml.
+          min_version: 2026.12.23
