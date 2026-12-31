@@ -340,6 +340,7 @@ compiled in a job without any secrets:
 
 ```yaml
   crates:
+    needs: plan
     runs-on: ubuntu-latest
     permissions:
       contents: read
