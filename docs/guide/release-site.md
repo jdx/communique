@@ -268,11 +268,16 @@ versions:
   "name": "1.2.3",
   "commit": "1111111111111111111111111111111111111111",
   "base": { "name": "1.2.2", "commit": "2222222222222222222222222222222222222222" },
+  "complete": true,
   "packages": [
     { "name": "left-padding", "version": "0.1.0", "checksum": "<SHA-256 from Cargo.lock>" }
   ]
 }
 ```
+
+If `complete` isn't `true`, the site couldn't read every `Cargo.lock` of this commit, because
+one has an unexpected form or there are more than 30. Then a dependency that is missing in
+`packages` isn't necessarily vetted, and a review has to read all of them.
 
 Dependencies without a checksum, such as those from Git, can't be on the list of vetted
 versions, and they aren't in this answer either. A review has to look for them in

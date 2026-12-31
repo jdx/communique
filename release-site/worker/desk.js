@@ -326,6 +326,8 @@ export class ReleaseDesk extends DurableObject {
     const { unknown } = await this.sort(found.packages.all);
     return {
       name: about.name, commit, base: found.base && { name: found.base.name, commit: found.base.commit },
+      // What was saved by an older version of this site doesn't say it.
+      complete: found.packages.complete === true,
       packages: unknown.filter(({ checksum }) => checksum).map(({ name, version, checksum }) => ({ name, version, checksum })),
     };
   }
