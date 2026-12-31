@@ -74,9 +74,11 @@ fi
 
 sums="abc  a.crate
 def  b.crate"
+sums_with_cargo="# cargo 1.90.0
+$sums"
 mkdir "$dir/notes"
 echo "A title" >"$dir/notes/title.txt"
-run publish RUNNER_TEMP="$dir" INPUT_BRANCH=release/1.3.0 INPUT_COMMIT=abc INPUT_CRATES="$sums" \
+run publish RUNNER_TEMP="$dir" INPUT_BRANCH=release/1.3.0 INPUT_COMMIT=abc INPUT_CRATES="$sums_with_cargo" \
   INPUT_FILES=none INPUT_SIGNER=x INPUT_DRY_RUN=true NOTES_DIR="$dir/notes"
 expect "$dir/args" '[release][publish][--json][--dry-run][--crates]['
 expect "$dir/args" "[--no-files][--commit][abc][--signer][x][--title][A title][--notes-file][$dir/notes/notes.md][--][release/1.3.0]"
@@ -480,7 +482,10 @@ done
 # crates.sh
 cat >"$dir/bin/cargo" <<'STUB'
 #!/usr/bin/env bash
-[[ $1 == package ]] || exit 0
+if [[ $1 == --version ]]; then
+  echo "cargo ${STUB_CARGO:-1.90.0} (840b83a10 2025-07-30)"
+  exit
+fi
 printf '[%s]' "$@" >"$ARGS_FILE"
 while [[ $1 != --target-dir ]]; do shift; done
 mkdir -p "$2/package"
@@ -505,4 +510,32 @@ fi
 [[ $(grep -c '  \(one\|two\)-1.0.0.crate$' "$dir/output") == 2 ]]
 crates INPUT_PACKAGES=$'one  two\nthree' "$scripts/crates.sh" pack
 expect "$dir/args" '[--package=one][--package=two][--package=three]'
+
+# The same Rust publishes the crates.
+expect "$dir/output" "# cargo 1.90.0"
+crates STUB_CARGO=1.91.0-nightly "$scripts/crates.sh" pack
+if grep -q "# cargo" "$dir/output"; then
+  echo "rustup can't install a nightly by this version"
+  exit 1
+fi
+cat >"$dir/bin/rustup" <<'STUB'
+#!/usr/bin/env bash
+printf '[%s]' "$@" >"$ARGS_FILE"
+STUB
+chmod +x "$dir/bin/rustup"
+toolchain() {
+  : >"$dir/env"
+  : >"$dir/args"
+  crates GITHUB_ENV="$dir/env" "$@" "$scripts/crates.sh" toolchain
+}
+toolchain INPUT_CRATES="$sums_with_cargo" STUB_CARGO=1.91.0
+expect "$dir/args" "[toolchain][install][1.90.0]"
+expect "$dir/env" "RUSTUP_TOOLCHAIN=1.90.0"
+for same in "$sums_with_cargo" "$sums" "# cargo 1.90.0; x"; do
+  toolchain INPUT_CRATES="$same"
+  if [[ -s $dir/args || -s $dir/env ]]; then
+    echo "nothing should be installed for: $same"
+    exit 1
+  fi
+done
 echo "ok"

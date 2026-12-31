@@ -17,7 +17,7 @@ inputs:
     description: Full hash of the tested commit. If the branch is at another one, nothing is published
     required: true
   crates:
-    description: Output of `sha256sum -- *.crate` from the job that compiled the crates, or none
+    description: Output of `sha256sum -- *.crate` from the job that compiled the crates, or none. The one of release-crates also names its Rust version, which is then installed here
     required: true
   files:
     description: Files that the draft must have, in the format of `sha256sum`, or none
@@ -75,6 +75,11 @@ runs:
       with:
         name: ${{ inputs.notes }}
         path: ${{ runner.temp }}/communique-notes
+    - if: inputs.crates != 'none'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/crates.sh" toolchain'
+      env:
+        INPUT_CRATES: ${{ inputs.crates }}
     # Everything is checked before this job gets a token for crates.io.
     - id: check
       shell: bash

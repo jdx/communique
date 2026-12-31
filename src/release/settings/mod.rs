@@ -429,10 +429,10 @@ fn read_release(section: &Section) -> Result<ReleaseRule> {
         }
         None => return Err(section.wrong_type("format", "a number", format)),
     }
-    for key in ["version", "version_command", "base"] {
+    for key in ["version", "after_version", "version_command", "base"] {
         section.str(key)?;
     }
-    for key in ["labels", "checks"] {
+    for key in ["version_files", "labels", "checks"] {
         section.strs(key)?;
     }
     let tag = section.str("tag")?;
@@ -446,6 +446,9 @@ fn read_release(section: &Section) -> Result<ReleaseRule> {
                  Write for example `tag = \"v{{ version }}\"`.",
             ));
         }
+    }
+    for tag in section.strs("moving_tags")?.iter().flatten() {
+        check_text(section, tag, &["major"])?;
     }
     if let Some(title) = section.str("title")? {
         let known: Vec<_> = VERSION.iter().copied().filter(|v| *v != "commit").collect();

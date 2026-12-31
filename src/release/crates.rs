@@ -59,6 +59,23 @@ pub struct Package {
     pub name: String,
     pub version: String,
     pub manifest_path: PathBuf,
+    /// Where it may be published, or anywhere.
+    publish: Option<Vec<String>>,
+    readme: Option<PathBuf>,
+    license_file: Option<PathBuf>,
+}
+
+impl Package {
+    pub fn is_public(&self) -> bool {
+        self.publish.as_ref().is_none_or(|to| !to.is_empty())
+    }
+
+    /// Files that the manifest names, which can be outside of the package's folder.
+    pub fn named_files(&self) -> impl Iterator<Item = &Path> {
+        [&self.readme, &self.license_file]
+            .into_iter()
+            .filter_map(|file| file.as_deref())
+    }
 }
 
 pub fn join(crates: &[Crate]) -> String {
@@ -144,8 +161,8 @@ impl Cargo {
         Ok(serde_json::from_slice::<Metadata>(&output.stdout)?.packages)
     }
 
-    /// The files that the package contains.
-    pub fn files(&self) -> Result<Vec<String>> {
+    /// The files that a package contains, from its own folder.
+    pub fn files(&self, package: &Package) -> Result<Vec<String>> {
         // Not every repository ignores `target`.
         let target = tempfile::tempdir()?;
         let output = self
@@ -153,6 +170,7 @@ impl Cargo {
             // Cargo may write another Cargo.lock first, and then call that dirty.
             .args(["package", "--list", "--allow-dirty", "--target-dir"])
             .arg(target.path())
+            .args(["--package", &package.name])
             .stderr(Stdio::inherit())
             .output()
             .map_err(cannot_run)?;

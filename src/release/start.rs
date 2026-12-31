@@ -57,8 +57,8 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
         .or_else(|| given(&ctx.config.version_command))
         .ok_or_else(|| {
             Error::Config(
-                "nothing says how to set the version. Set `version = \"cargo\"` or \
-                 `version_command` under [release] in communique.toml, or pass --version-command"
+                "nothing says how to set the version. Set `version = \"cargo\"`, \
+                 `version = \"tag\"` or `version_command` under [release] in communique.toml, or pass --version-command"
                     .into(),
             )
         })?;
@@ -185,7 +185,10 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
             match how {
                 How::Command(_) => "Nothing to release: the version command changed no files",
                 How::Rule(VersionRule::Cargo) => {
-                    "Nothing to release: no commit since the last release changed the crate"
+                    "Nothing to release: no commit since the last release changed a crate"
+                }
+                How::Rule(VersionRule::Tag) => {
+                    "Nothing to release: no commit since the last release is a feature or a fix"
                 }
             },
         ));
@@ -381,18 +384,28 @@ async fn add_labels(ctx: &Context, opts: &StartOptions, number: u64) -> Result<(
     ctx.api.add_labels(number, &ctx.config.labels).await
 }
 
-/// Commit of the last release in the base branch. The history decides, not the
-/// version: a prerelease can sort after its release.
+/// Commit of the last release in the base branch.
 fn last_release(ctx: &Context) -> Result<Option<String>> {
+    Ok(last_tag(ctx)?.map(|(_, commit)| commit))
+}
+
+/// Tag and commit of the last release in the base branch. The history decides, not
+/// the version: a prerelease can sort after its release.
+pub(super) fn last_tag(ctx: &Context) -> Result<Option<(String, String)>> {
     let is_release = |tag: &str| ctx.config.version_of_tag(tag).is_some();
-    let mut last = None;
+    let mut last: Option<(String, String)> = None;
     let mut tags = ctx.repo.merged_tags(&ctx.base)?;
-    while let Some((_, commit)) = tags
-        .into_iter()
-        .find(|(tag, commit)| is_release(tag) && last.as_ref() != Some(commit))
-    {
-        tags = ctx.repo.merged_tags_since(&ctx.base, &commit)?;
-        last = Some(commit);
+    while let Some(found) = tags.into_iter().find(|(tag, commit)| {
+        is_release(tag) && last.as_ref().is_none_or(|(_, last)| last != commit)
+    }) {
+        tags = ctx.repo.merged_tags_since(&ctx.base, &found.1)?;
+        // A release can be on the commit of its last prerelease.
+        let is_final = |tag: &str| {
+            let version = ctx.config.version_of_tag(tag);
+            version.is_some_and(|version| !version.contains('-'))
+        };
+        let same = tags.iter().find(|(tag, c)| *c == found.1 && is_final(tag));
+        last = Some(same.cloned().unwrap_or(found));
     }
     Ok(last)
 }
@@ -503,10 +516,17 @@ fn prepare(ctx: &Context, source: &str, how: &How) -> Result<Option<Prepared>> {
     let worktree = ctx.repo.worktree(source)?;
     let (version, notes) = match how {
         How::Command(command) => run_version_command(&worktree, source, command)?,
-        How::Rule(VersionRule::Cargo) => match version::set(ctx, &worktree)? {
-            Some(next) => next,
-            None => return Ok(None),
-        },
+        How::Rule(rule) => {
+            let Some((version, notes)) = version::set(ctx, &worktree, *rule)? else {
+                return Ok(None);
+            };
+            if let Some(command) = &ctx.config.after_version {
+                let mut command = shell(command);
+                command.env("COMMUNIQUE_VERSION", &version);
+                run_in(&worktree, source, command, "release.after_version")?;
+            }
+            (version, notes)
+        }
     };
     let files = worktree.stage()?;
     if files.is_empty() {
@@ -542,27 +562,34 @@ fn run_version_command(
     let version_file = answers.path().join("version");
     let notes_file = answers.path().join("notes.md");
 
-    let status = shell(command)
+    let mut command = shell(command);
+    command
+        .env("COMMUNIQUE_VERSION_FILE", &version_file)
+        .env("COMMUNIQUE_NOTES_FILE", &notes_file);
+    run_in(worktree, source, command, "the version command")?;
+    let version = read_optional(&version_file)?.trim().to_string();
+    Ok((version, read_optional(&notes_file)?))
+}
+
+/// Run a command of the repository in the checkout. `name` is for errors.
+fn run_in(worktree: &Worktree<'_>, source: &str, mut command: Command, name: &str) -> Result<()> {
+    let status = command
         .current_dir(worktree.path())
         .env("COMMUNIQUE_RELEASE_SOURCE", source)
-        .env("COMMUNIQUE_VERSION_FILE", &version_file)
-        .env("COMMUNIQUE_NOTES_FILE", &notes_file)
         .stdin(Stdio::null())
         // Keep stdout for --json.
         .stdout(std::io::stderr())
         .status()?;
     if !status.success() {
-        return Err(Error::Git(format!("the version command failed: {status}")));
+        return Err(Error::Git(format!("{name} failed: {status}")));
     }
     if worktree.head()? != source {
-        return Err(Error::Git(
-            "the version command made a commit. It should only change files; \
-             communique makes the release commit"
-                .into(),
-        ));
+        return Err(Error::Git(format!(
+            "{name} made a commit. It should only change files; communique makes the release \
+             commit"
+        )));
     }
-    let version = read_optional(&version_file)?.trim().to_string();
-    Ok((version, read_optional(&notes_file)?))
+    Ok(())
 }
 
 fn read_optional(path: &Path) -> Result<String> {

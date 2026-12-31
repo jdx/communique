@@ -47,11 +47,17 @@ pub(super) async fn publish_with(
     let files = list(&opts.files)?.unwrap_or_default();
     let text = ReleaseText::read(opts.title.as_deref(), opts.notes_file.as_deref())?;
 
+    let mut moving = moving_tags(access, &target)?;
+
     let state = draft::state(api, &target).await?;
     match &state {
         // A later push to the branch, for example to resolve a conflict,
         // doesn't change what is public.
         State::Public(release) => {
+            // Somebody can also say so on GitHub, whatever the version is.
+            if release.prerelease {
+                moving.clear();
+            }
             draft::check_files(release, &files)?;
             check_packslips(api, &state, &files, &target, opts, packslip).await?;
         }
@@ -122,6 +128,10 @@ pub(super) async fn publish_with(
         }
         outcome.status = Status::AlreadyPublished;
         outcome.message = format!("{} is already published", target.tag);
+        // An earlier run may have stopped right before this.
+        if !opts.dry_run {
+            outcome.message += &move_tags(access, &target, &moving).await?;
+        }
         return Ok(outcome);
     }
     if opts.dry_run {
@@ -209,7 +219,95 @@ pub(super) async fn publish_with(
         },
         outcome.release_url.as_deref().unwrap_or_default()
     );
+    outcome.message += &move_tags(access, &target, &moving).await?;
     Ok(outcome)
+}
+
+/// The `moving_tags` of this release, each with its template.
+fn moving_tags<'a>(access: &'a Access, target: &Target) -> Result<Vec<(&'a str, String)>> {
+    let templates = &access.config.moving_tags;
+    if templates.is_empty() || target.is_prerelease() {
+        return Ok(Vec::new());
+    }
+    if semver::Version::parse(&target.version).is_err() {
+        return Err(Error::Config(format!(
+            "release.moving_tags needs a version such as 1.2.3, not {}",
+            target.version
+        )));
+    }
+    templates
+        .iter()
+        .map(|t| Ok((t.as_str(), access.config.moving_tag(t, &target.version)?)))
+        .collect()
+}
+
+/// Put the moving tags at the newest public release, which can be another one. Returns
+/// what to add to the message.
+async fn move_tags(access: &Access, target: &Target, moving: &[(&str, String)]) -> Result<String> {
+    if moving.is_empty() {
+        return Ok(String::new());
+    }
+    let api = &access.api;
+    let failed = |err: Error| {
+        Error::Publish(format!(
+            "{err}\n{} is public, but the tags in release.moving_tags may not follow it yet. Once \
+             the cause is fixed, repeat the command",
+            target.tag
+        ))
+    };
+    let mut message = String::new();
+    for (template, name) in moving {
+        let mut placed = None;
+        // Another release can come out while this one moves the tag. Then look again.
+        let newest = loop {
+            let newest = newest_with(access, target, template, name)
+                .await
+                .map_err(failed)?;
+            if placed.as_ref() == Some(&newest) {
+                break newest;
+            }
+            let commit = if newest == target.tag {
+                target.commit.clone()
+            } else {
+                api.tag_commit(&newest).await.map_err(failed)?
+            };
+            if api.tag_head(name).await.map_err(failed)?.as_deref() == Some(&commit) {
+                break newest;
+            }
+            api.move_tag(name, &commit).await.map_err(failed)?;
+            placed = Some(newest);
+        };
+        message += &if newest == target.tag {
+            format!("\nThe tag {name} is at {newest}")
+        } else {
+            format!("\nThe tag {name} is at a newer release, {newest}")
+        };
+    }
+    Ok(message)
+}
+
+/// The highest public release that a moving tag stands for, at least this one.
+async fn newest_with(
+    access: &Access,
+    target: &Target,
+    template: &str,
+    name: &str,
+) -> Result<String> {
+    let parse = |version: &str| {
+        let version = semver::Version::parse(version).ok();
+        version.filter(|v| v.pre.is_empty())
+    };
+    let mut newest = (parse(&target.version), target.tag.clone());
+    for tag in access.api.public_tags().await? {
+        let Some(version) = access.config.version_of_tag(&tag) else {
+            continue;
+        };
+        let theirs = access.config.moving_tag(template, version);
+        if theirs.is_ok_and(|theirs| theirs == name) && parse(version) > newest.0 {
+            newest = (parse(version), tag);
+        }
+    }
+    Ok(newest.1)
 }
 
 /// Once the tag exists, a ref that stays behind doesn't matter to anything.

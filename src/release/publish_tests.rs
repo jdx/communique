@@ -54,6 +54,8 @@ pub(super) struct State {
     tag_meanwhile: bool,
     /// Somebody publishes the draft by hand once a crate is out.
     publish_meanwhile: bool,
+    /// Version 1.2.0 comes out right before a tag moves.
+    newer_release_meanwhile: bool,
     /// Publishes the release, but the answer breaks off.
     cut_the_answer: bool,
     /// Refuses to publish the release and to show it afterwards.
@@ -68,6 +70,16 @@ pub(super) struct State {
     pub(super) lose_the_new_draft: bool,
     /// Something else makes a draft with the same tag right after ours.
     pub(super) add_a_draft_meanwhile: bool,
+}
+
+impl State {
+    fn add_release(&mut self, tag: &str, commit: &str, draft: bool) {
+        self.tags.insert(tag.into(), commit.into());
+        let prerelease = tag.contains('-');
+        let id = 200 + self.releases.len();
+        self.releases
+            .push(json!({"id": id, "tag_name": tag, "draft": draft, "prerelease": prerelease}));
+    }
 }
 
 #[derive(Clone, Default)]
@@ -106,6 +118,26 @@ impl Respond for Responder {
             return upload(&mut state, id.parse().unwrap(), request);
         }
         let path = path.strip_prefix("/repos/o/r").unwrap();
+        if let Some(name) = path.strip_prefix("/git/refs/tags/") {
+            assert_eq!(method, "PATCH");
+            let body: Value = request.body_json().unwrap();
+            let sha = body["sha"].as_str().unwrap().to_string();
+            state.writes.push(format!("{method} {path}"));
+            if std::mem::take(&mut state.newer_release_meanwhile) {
+                state.add_release("v1.2.0", &"d".repeat(40), false);
+            }
+            *state.tags.get_mut(name).unwrap() = sha;
+            return answer(200, body);
+        }
+        let body = request.body_json::<Value>().unwrap_or_default();
+        if path == "/git/refs"
+            && let Some(name) = body["ref"].as_str().unwrap().strip_prefix("refs/tags/")
+        {
+            state.writes.push(format!("{method} {name}"));
+            let sha = body["sha"].as_str().unwrap().to_string();
+            state.tags.insert(name.into(), sha);
+            return answer(201, body);
+        }
         if path == "/git/refs" || path.ends_with("/communique/publishing/1.1.0") {
             return marker(&mut state, request, method);
         }
@@ -310,6 +342,7 @@ pub(super) struct Fixture {
     state: Server,
     pub(super) commit: String,
     pub(super) options: PublishOptions,
+    moving_tags: Vec<String>,
 }
 
 impl Fixture {
@@ -422,6 +455,7 @@ done
             state,
             commit,
             options,
+            moving_tags: Vec::new(),
         }
     }
 
@@ -478,7 +512,10 @@ done
     pub(super) fn access(&self) -> Access {
         Access {
             forge: forge::Repo::github("o/r"),
-            config: ReleaseConfig::default(),
+            config: ReleaseConfig {
+                moving_tags: self.moving_tags.clone(),
+                ..Default::default()
+            },
             api: GitHubClient::with_base_url("t".into(), "o/r", self.server.uri()).unwrap(),
             root: self.dir.path().join("work"),
             token: "t".into(),
@@ -544,6 +581,119 @@ async fn publishes_the_crates_and_then_the_draft() {
     assert_eq!(release["prerelease"], false);
     assert_eq!(release["make_latest"], "legacy");
     assert_eq!(release["body"], "Notes");
+}
+
+#[tokio::test]
+async fn moving_tags_follow_the_newest_release() {
+    let mut f = Fixture::ready().await;
+    f.moving_tags = vec!["v{major}".into(), "x{major}".into(), "latest".into()];
+    let old = "b".repeat(40);
+    for tag in ["v1", "latest"] {
+        f.state().tags.insert(tag.into(), old.clone());
+    }
+    for tag in ["v1.0.9", "v2.0.0", "v1.2.0-rc.1", "other-v1.9.0"] {
+        f.state().add_release(tag, &old, false);
+    }
+    // Nobody may get these from a tag that moves: they aren't public.
+    f.state().tags.insert("v1.8.0".into(), old.clone());
+    f.state().add_release("v1.9.0", &old, true);
+    let outcome = f.publish().await.unwrap();
+    assert!(
+        outcome.message.contains("The tag v1 is at v1.1.0"),
+        "{}",
+        outcome.message
+    );
+    assert!(
+        outcome.message.contains("latest is at a newer"),
+        "{}",
+        outcome.message
+    );
+    assert_eq!(
+        f.state().writes,
+        ["PATCH /releases/7", "PATCH /git/refs/tags/v1", "POST x1"]
+    );
+    assert_eq!(f.state().tags["v1"], f.commit);
+    assert_eq!(f.state().tags["x1"], f.commit);
+    assert_eq!(f.state().tags["latest"], old);
+
+    // A repeated run finishes what is missing, and changes nothing else.
+    f.state().writes.clear();
+    f.state().tags.insert("v1".into(), old.clone());
+    f.publish().await.unwrap();
+    assert_eq!(f.state().writes, ["PATCH /git/refs/tags/v1"]);
+
+    // A newer release that comes out at the same time gets the tag in the end.
+    f.state().writes.clear();
+    f.state().tags.insert("v1".into(), old.clone());
+    f.state().newer_release_meanwhile = true;
+    f.publish().await.unwrap();
+    let [v1, x1] = ["PATCH /git/refs/tags/v1", "PATCH /git/refs/tags/x1"];
+    assert_eq!(f.state().writes, [v1, v1, x1]);
+    assert_eq!(f.state().tags["v1"], "d".repeat(40));
+
+    // Repeating the older one changes nothing, and repairs what a failed run left.
+    f.state().writes.clear();
+    f.publish().await.unwrap();
+    assert_eq!(f.state().writes, Vec::<String>::new());
+    f.state().tags.insert("v1".into(), old);
+    f.publish().await.unwrap();
+    assert_eq!(f.state().tags["v1"], "d".repeat(40));
+}
+
+#[tokio::test]
+async fn a_release_that_became_a_prerelease_moves_no_tags() {
+    let mut f = Fixture::ready().await;
+    f.publish().await.unwrap();
+    f.moving_tags = vec!["v{major}".into()];
+    f.state().tags.insert("v1".into(), "b".repeat(40));
+    f.state().writes.clear();
+    for release in &mut f.state().releases {
+        release["prerelease"] = json!(true);
+    }
+    f.publish().await.unwrap();
+    assert_eq!(f.state().writes, Vec::<String>::new());
+}
+
+#[test]
+fn every_name_of_a_moving_tag_is_checked() {
+    let config = ReleaseConfig {
+        format: Some(0),
+        tag: Some("v{version}".into()),
+        ..Default::default()
+    };
+    let template = "{% if major == '1' %}latest{% else %}v2.0.0{% endif %}";
+    assert_eq!(config.moving_tag(template, "1.2.3").unwrap(), "latest");
+    let err = config.moving_tag(template, "2.1.0").unwrap_err();
+    assert!(
+        err.to_string().contains("For 2.1.0 it is 'v2.0.0'"),
+        "{err}"
+    );
+}
+
+#[test]
+fn moving_tags_are_checked() {
+    let check = |tags: &[&str]| {
+        let config = ReleaseConfig {
+            moving_tags: tags.iter().map(|t| t.to_string()).collect(),
+            ..Default::default()
+        };
+        config.validate()
+    };
+    check(&["v{major}", "latest"]).unwrap();
+    for wrong in [
+        "",
+        "v{version}",
+        "v{major}.2",
+        "v{major}.{minor}",
+        "a b",
+        "v{major}.lock",
+        "v..{major}",
+        "-v{major}",
+        "x//{major}",
+        "v{major}.",
+    ] {
+        assert!(check(&[wrong]).is_err(), "{wrong}");
+    }
 }
 
 #[tokio::test]

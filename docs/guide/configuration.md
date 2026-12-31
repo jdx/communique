@@ -83,10 +83,13 @@ labels = ["release"]
 
 | Key | Description | Default |
 |-----|-------------|---------|
-| `version` | `"cargo"` lets communiqué [set the version of a crate](./release-branches.md#the-version-of-a-crate) | None |
+| `version` | `"cargo"` lets communiqué [set the version of a crate or a workspace](./release-branches.md#the-version-of-a-crate), `"tag"` [counts from the last tag](./release-branches.md#a-version-without-a-crate) | None |
+| `version_files` | [More files](./release-branches.md#more-files-with-the-version) in which `version` replaces the version, such as `["package.json"]` | None |
+| `after_version` | Shell command that runs after `version` has changed the files, with the new version in `COMMUNIQUE_VERSION` | None |
 | `version_command` | Shell command that updates the version, changelog and generated files | `release start` needs this, `version` or `--version-command` |
 | `base` | Branch that releases start from and are merged back into | The repository's default branch |
 | `tag` | Name of the release tag | `v{version}` |
+| `moving_tags` | [Tags that follow the newest release](./release-branches.md#tags-that-move), such as `["v{major}"]` | None |
 | `title` | Title of the release commit and pull request | `chore: release {version}` |
 | `labels` | Labels for the release pull request | None |
 | `checks` | Names of the checks that a commit must have passed. An empty list takes the newest commit | The checks that `base` requires |
@@ -95,7 +98,8 @@ labels = ["release"]
 
 With `format = 0`, the file can also say what a release builds and publishes. See
 [Planning a release](./release-plan.md). `tag` and `title` are then written with
-`{{ version }}` instead of `{version}`. That part isn't stable yet.
+`{{ version }}` instead of `{version}`, and `moving_tags` with `{{ major }}` instead of
+`{major}`. That part isn't stable yet.
 
 ## Resolution Order
 

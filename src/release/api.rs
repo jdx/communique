@@ -64,6 +64,8 @@ pub struct ReleaseInfo {
     pub id: u64,
     pub tag_name: String,
     pub draft: bool,
+    #[serde(default)]
+    pub prerelease: bool,
     pub target_commitish: String,
     pub html_url: String,
     #[serde(default)]
@@ -453,6 +455,37 @@ impl GitHubClient {
             _ if status.is_success() => Ok(Some(body)),
             _ => Err(failure(&format!("could not read {name}"), status, &body)),
         }
+    }
+
+    /// The tags of all public releases. A tag alone says nothing about its release.
+    pub async fn public_tags(&self) -> Result<Vec<String>> {
+        let releases = self.get_all("/releases", None).await?;
+        let public = releases
+            .iter()
+            .filter(|r| r["draft"] == false && r["prerelease"] == false);
+        let names = public.filter_map(|r| r["tag_name"].as_str());
+        Ok(names.map(String::from).collect())
+    }
+
+    /// Make a tag, or move the one there is.
+    pub async fn move_tag(&self, tag: &str, commit: &str) -> Result<()> {
+        let (method, path, payload) = if self.git_ref(&format!("tags/{tag}")).await?.is_some() {
+            let path = format!("/git/refs/tags/{}", encode_path(tag, true));
+            (Method::PATCH, path, json!({"sha": commit, "force": true}))
+        } else {
+            let payload = json!({"ref": format!("refs/tags/{tag}"), "sha": commit});
+            (Method::POST, "/git/refs".into(), payload)
+        };
+        let (status, body) = self.request(method, &path, Some(&payload)).await?;
+        // The first attempt may have worked although its answer got lost.
+        if status.is_success() || self.tag_head(tag).await?.as_deref() == Some(commit) {
+            return Ok(());
+        }
+        Err(failure(
+            &format!("could not move the tag {tag}"),
+            status,
+            &body,
+        ))
     }
 
     /// The commit whose crates are going out as this version, if there is one.

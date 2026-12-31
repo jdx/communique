@@ -22,6 +22,7 @@ mod stage;
 mod start;
 mod version;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -61,12 +62,20 @@ pub struct ReleaseConfig {
     pub condition: Option<String>,
     /// Lets communique choose and set the version, instead of `version_command`.
     pub version: Option<VersionRule>,
+    /// Files besides `Cargo.toml` in which `version` replaces the version.
+    #[serde(default)]
+    pub version_files: Vec<String>,
+    /// Shell command that runs after `version` has changed the files.
+    pub after_version: Option<String>,
     /// Shell command that updates the version, changelog and generated files.
     pub version_command: Option<String>,
     /// Branch that releases start from and are merged back into.
     pub base: Option<String>,
     /// Release tag, with `{version}` as the placeholder.
     pub tag: Option<String>,
+    /// Tags such as `v{major}` that follow the newest release.
+    #[serde(default)]
+    pub moving_tags: Vec<String>,
     /// Commit and pull request title, with `{version}` as the placeholder.
     pub title: Option<String>,
     /// Labels for the release pull request.
@@ -84,8 +93,10 @@ pub struct ReleaseConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VersionRule {
-    /// From the commits that change the crate, for `Cargo.toml` and `Cargo.lock`.
+    /// From the commits that change the crates, for `Cargo.toml` and `Cargo.lock`.
     Cargo,
+    /// From the last tag and the types of the commits since then.
+    Tag,
 }
 
 impl ReleaseConfig {
@@ -97,6 +108,18 @@ impl ReleaseConfig {
                     .into(),
             ));
         }
+        if self.version.is_none() {
+            for (key, is_set) in [
+                ("version_files", !self.version_files.is_empty()),
+                ("after_version", self.after_version.is_some()),
+            ] {
+                if is_set {
+                    return Err(Error::Config(format!(
+                        "release.{key} only works with release.version"
+                    )));
+                }
+            }
+        }
         // The changelog reads the version from the tag.
         if self.version.is_some()
             && crate::changelog::version_of_tag(&self.tag_for("1.2.3")) != Some("1.2.3")
@@ -107,6 +130,9 @@ impl ReleaseConfig {
                  release. release.tag is '{}'",
                 self.tag_template()
             )));
+        }
+        for template in &self.moving_tags {
+            self.moving_tag(template, "1.2.3")?;
         }
         if self.format.is_none() && self.condition.is_some() {
             return Err(Error::Config(
@@ -142,6 +168,40 @@ impl ReleaseConfig {
 
     fn tag_for(&self, version: &str) -> String {
         self.tag_template().replace("{version}", version)
+    }
+
+    /// The name of one of the `moving_tags` for a version.
+    fn moving_tag(&self, template: &str, version: &str) -> Result<String> {
+        let values = settings::text::Values::version(version, "", "");
+        let name = if self.format.is_some() {
+            settings::text::render(template, &values)
+                .map_err(|(message, _)| Error::Config(format!("release.moving_tags: {message}")))?
+        } else {
+            template.replace("{major}", values.get("major"))
+        };
+        // A template can have conditions, so one version says nothing about the others.
+        if !is_tag_name(&name) || self.version_of_tag(&name).is_some() {
+            return Err(Error::Config(format!(
+                "release.moving_tags: '{template}' has to be a tag such as `{}`, and not one of \
+                 a release. For {version} it is '{name}'",
+                if self.format.is_some() {
+                    "v{{ major }}"
+                } else {
+                    "v{major}"
+                }
+            )));
+        }
+        Ok(name)
+    }
+
+    /// The names that the `moving_tags` have for the releases among these tags.
+    pub fn moving_tag_names(&self, tags: &[&str]) -> HashSet<String> {
+        let versions = tags.iter().filter_map(|tag| self.version_of_tag(tag));
+        let names = versions.flat_map(|version| {
+            let templates = self.moving_tags.iter();
+            templates.filter_map(move |template| self.moving_tag(template, version).ok())
+        });
+        names.collect()
     }
 
     fn title_for(&self, version: &str) -> Result<String> {
@@ -180,6 +240,19 @@ impl ReleaseConfig {
         let version = tag.strip_prefix(prefix)?.strip_suffix(suffix)?;
         is_version(version).then_some(version)
     }
+}
+
+/// Whether git allows a tag of this name, and no command takes it for an option. Braces
+/// are left over from something that isn't known.
+fn is_tag_name(name: &str) -> bool {
+    let is_part =
+        |part: &str| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock");
+    name.split('/').all(is_part)
+        && !name.starts_with('-')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name != "@"
+        && !name.contains(|c: char| c.is_control() || " ~^:?*[\\{}".contains(c))
 }
 
 /// Accepts versions such as `1.2.3`, `2026.12.22` and `2.0.0-beta.1`. The
