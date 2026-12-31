@@ -11,7 +11,7 @@ export const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index"
 export function packages(text) {
   const all = [];
   let current = null;
-  let list = false;
+  let list = false, version = false;
   for (const line of text.split(/\r?\n/)) {
     if (list) {
       if (line === "]") list = false;
@@ -21,8 +21,8 @@ export function packages(text) {
     if (line === "" || line.startsWith("#")) continue;
     if (line === "[[package]]") {
       all.push(current = {});
-    } else if (/^\[\[?[\w.]+\]?\]$/.test(line)) {
-      // `[metadata]` and `[[patch.unused]]` contain nothing that is built.
+    } else if (line === "[metadata]" || line === "[[patch.unused]]") {
+      // They contain nothing that is built.
       current = {};
     } else if (/^[\w-]+ = \[$/.test(line)) {
       list = true;
@@ -32,10 +32,13 @@ export function packages(text) {
       if (current) {
         must(!Object.hasOwn(current, key), "Cargo.lock has an unexpected form");
         current[key] = value.replace(/^"|"$/g, "");
+      } else {
+        version = true;
       }
     }
   }
   must(!list, "Cargo.lock ends too early");
+  must(version || all.length, "Cargo.lock is empty");
   return all.map(({ name, version, source = null, checksum = null }) => {
     must(name && version, "Cargo.lock has a package without a name or a version");
     must(checksum === null || /^[0-9a-f]{64}$/.test(checksum), "Cargo.lock has an unexpected checksum");
