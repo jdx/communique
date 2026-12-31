@@ -117,12 +117,15 @@ fn a_dependency_only_counts_when_all_of_it_was_read() {
 #[test]
 fn a_dry_run_gives_no_reasons() {
     let material = Material {
-        unread: vec!["crate left 1.0.0 (wrong checksum)".into()],
+        unread: vec![
+            "image (1).png (not text)".into(),
+            "crate left 1.0.0 (wrong checksum)".into(),
+        ],
         ..Default::default()
     };
     let shown = plan("claude-opus-5-6", &material);
     assert!(
-        shown.ends_with("\nWould not read crate left 1.0.0"),
+        shown.ends_with("\nWould not read image (1).png\nWould not read crate left 1.0.0"),
         "{shown}"
     );
 }

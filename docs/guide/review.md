@@ -53,8 +53,8 @@ report says so:
 - its folders `tests`, `benches` and `examples`
 
 Such files have hidden malware before, so the review reads them as soon as the crate could use
-them: if it has a build script, is a procedural macro, or includes files in another way than
-with a plain name.
+them: if it has a build script, is a procedural macro, or its code has anything that could
+include another file, apart from plain names such as `include_str!("../README.md")`.
 
 ## The report
 
