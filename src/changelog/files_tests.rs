@@ -875,3 +875,49 @@ fn a_number_has_only_one_name() {
     let done = edit(repo.path(), "3").unwrap();
     assert_eq!((done.path.as_str(), done.existed), ("changes/3.md", false));
 }
+
+#[test]
+fn a_reverted_correction_is_not_in_the_preview() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)\n\n## Changelog\n\n- Added: One.\n");
+    repo.write_file("changes/1.md", "None\n");
+    commit_files(&repo, "docs: b (#2)");
+    assert_eq!(body(&next(&repo)), "_No changes that users notice._\n");
+    // The revert can leave the file, or delete it and be the release itself.
+    commit(&repo, "Revert \"docs: b\" (#3)\n\nReverts #2");
+    let left = next(&repo);
+    assert_eq!(body(&left), "### Added\n\n- One. (#1)\n");
+    assert_eq!(left.problems.len(), 1, "{:?}", left.problems);
+    assert!(left.problems[0].contains("the change that added it was reverted"));
+
+    git(repo.path(), &["reset", "-q", "--hard", "HEAD~1"], None).unwrap();
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit_files(&repo, "Revert \"docs: b\" (#3)\n\nReverts #2");
+    repo.tag("v1.1.0");
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    assert_eq!(body(&release), "### Added\n\n- One. (#1)\n");
+    assert!(release.problems.is_empty(), "{:?}", release.problems);
+}
+
+#[test]
+fn a_file_that_is_not_committed_is_new() {
+    let repo = repo();
+    repo.write_file("changes/old.md", "- Added: Old.\n");
+    commit(&repo, "feat: a (#1)");
+    repo.tag("v1.1.0");
+    commit(&repo, "feat: b (#2)");
+    repo.write_file("changes/2.md", "- Added: First try.\n");
+    repo.write_file("changes/topic.md", "- Added: Topic.\n");
+    commit_files(&repo, "docs: c (#3)");
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit_files(&repo, "Revert \"docs: c\" (#4)\n\nReverts #3");
+    repo.write_file("changes/2.md", "- Added: Second try.\n");
+    repo.write_file("changes/old.md", "- Added: Name of a release.\n");
+    repo.write_file("changes/topic.md", "- Added: Name of a reverted one.\n");
+    let preview = next(&repo);
+    assert_eq!(
+        body(&preview),
+        "### Added\n\n- Name of a release.\n- Name of a reverted one.\n- Second try. (#2)\n"
+    );
+    assert!(preview.problems.is_empty(), "{:?}", preview.problems);
+}

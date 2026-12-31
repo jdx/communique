@@ -504,6 +504,9 @@ impl Preview {
             Some(base) => files::names(root, base)?,
             None => Vec::new(),
         };
+        // One that isn't committed yet is new, even if its name was used before.
+        let committed: HashSet<String> = files::names(root, head)?.into_iter().collect();
+        let is_new = |file: &File| !file.is_deleted && !committed.contains(&file.path);
         let by_number = by_number(changes);
         for file in files {
             let path = &file.path;
@@ -525,8 +528,9 @@ impl Preview {
             // A name can be used again after a release.
             let added = touched
                 .iter()
+                .filter(|_| !is_new(&file))
                 .find(|(_, files)| files.iter().any(|(status, p)| *status == 'A' && p == path));
-            if added.is_none() && old.contains(path) {
+            if added.is_none() && !is_new(&file) && old.contains(path) {
                 if file.is_deleted {
                     continue;
                 }
@@ -545,7 +549,40 @@ impl Preview {
                 found.added.entry(owner).or_default().push(file);
             }
         }
+        self.drop_reverted(root, head, &mut found.corrections, is_new)?;
         Ok(found)
+    }
+
+    /// Leave out corrections whose own commit was reverted. The original entries count then.
+    fn drop_reverted(
+        &mut self,
+        root: &Path,
+        head: &str,
+        corrections: &mut HashMap<usize, File>,
+        is_new: impl Fn(&File) -> bool,
+    ) -> Result<()> {
+        if corrections.values().all(&is_new) {
+            return Ok(());
+        }
+        let added = files::added(root, &format!("{head}\n"))?;
+        let added_in = |file: &File| {
+            let added = added.iter().filter(|_| !is_new(file));
+            let mut added = added.filter(|added| added.path == file.path);
+            added.next().map(|added| added.commit.as_str())
+        };
+        let shas: Vec<&str> = corrections.values().filter_map(added_in).collect();
+        let undone = undone(root, head, &shas)?;
+        corrections.retain(|_, file| {
+            let is_undone = added_in(file).is_some_and(|sha| undone.contains(sha));
+            if is_undone && !file.is_deleted {
+                self.problems.push(format!(
+                    "`{}` can be deleted, because the change that added it was reverted.",
+                    file.path
+                ));
+            }
+            !is_undone
+        });
+        Ok(())
     }
 
     /// `changes` starts with the newest one.
