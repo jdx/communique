@@ -659,7 +659,7 @@ export class ReleaseDesk extends DurableObject {
         must(this.rows("SELECT 1 FROM details WHERE id = ?", target.details).length, "this page is too old. Load it again");
       }
       if (action === "confirm") {
-        must(target.reviewed && this.isNewest(target), "a release has no finished review, or a newer one. Load the page again");
+        must(target.reviewed && this.isNewest(target, true), "a release has no finished review, or a newer one. Load the page again");
       } else if (action !== "reject") {
         this.sameReview(target);
       }
@@ -669,22 +669,23 @@ export class ReleaseDesk extends DurableObject {
   }
 
   /**
-   * Whether the finished reviews that the page showed are still all there are. One of a run
-   * that began to wait since then counts too.
+   * Whether the finished reviews that the page showed are still all there are. Runs that began
+   * to wait since then count too, because a confirmation lets them go on. With `every`, each
+   * of all these runs has to have one.
    */
-  isNewest({ repository, about, waits, reviews }) {
+  isNewest({ repository, about, waits, reviews }, every = false) {
     // An older version of this site has saved the page.
     must(Array.isArray(reviews), "this page is too old. Load it again");
     const runs = new Set([...waits, ...this.waitsOf(repository, about)].map(({ run }) => run));
     const now = [...runs].flatMap((run) => this.rows("SELECT run, at FROM run_reports WHERE repository = ? AND run = ? " +
       "AND sha = ? AND kind = 'review' AND state = 'done'", repository, run, about.commit));
-    return now.length === reviews.length &&
+    return now.length === reviews.length && (!every || now.length === runs.size) &&
       reviews.every((shown) => now.some(({ run, at }) => run === shown.run && at === shown.at));
   }
 
   /** Refuse if a review has arrived, or changed, since the page was shown. */
-  sameReview(target) {
-    must(this.isNewest(target), "the review has changed. Load the page again");
+  sameReview(target, every) {
+    must(this.isNewest(target, every), "the review has changed, or another run waits without one. Load the page again");
   }
 
   async startBaseline(id) {
@@ -743,7 +744,9 @@ export class ReleaseDesk extends DurableObject {
       throw new Problem(`${error.message}. Nothing was changed`);
     }
     // The owner could have read something else by now.
-    if (["confirm", "confirm-unreviewed"].includes(question.action)) question.targets.forEach((target) => this.sameReview(target));
+    if (["confirm", "confirm-unreviewed"].includes(question.action)) {
+      question.targets.forEach((target) => this.sameReview(target, question.action === "confirm"));
+    }
     const key = this.credential();
     const [last] = this.rows("SELECT value FROM counters WHERE credential = ?", key);
     // A synced passkey always says 0. One that counts has to go on counting.

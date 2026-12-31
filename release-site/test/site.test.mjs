@@ -538,6 +538,34 @@ test("a review of a run that began to wait after the page was shown stops the co
   assert.deepEqual(await answers(), []);
 });
 
+test("a run without a review that began to wait after the page was shown stops a confirmation with one", async () => {
+  const second = { run_id: "8", check_run_id: "80" };
+  const arrive = async () => {
+    await add(run(8));
+    await state(second);
+    await site.webhook(site.asks(8));
+  };
+  await state();
+  await site.job("/api/v1/reports", review());
+  // During the passkey prompt.
+  const shown = await site.look();
+  const question = await (await site.start(shown, "confirm")).json();
+  await arrive();
+  const finished = await site.post("/confirm/finish", { id: question.id, credential: credential(question.options) });
+  assert.match((await finished.json()).error, /another run waits without one/);
+  // Before it, and also if its review has only begun or failed.
+  for (const said of [null, "running", "failed"]) {
+    if (said) await site.job("/api/v1/reports", { kind: "review", commit: R, state: said }, second);
+    assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
+  }
+  assert.deepEqual(await answers(), []);
+  assert.deepEqual(await site.test("sql", ["SELECT * FROM vetted"]), []);
+  // Without a review, both can still go on.
+  assert.equal((await site.decide("confirm-unreviewed", { shown })).status, 200);
+  assert.deepEqual((await answers()).sort(), ["7 approved", "8 approved"]);
+  assert.deepEqual(await site.test("sql", ["SELECT * FROM vetted"]), []);
+});
+
 test("reports that an older version of the site has saved are still there", async () => {
   await state();
   const { kind, commit, state: said, ...body } = review({ summary: "From before" });
