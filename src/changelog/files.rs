@@ -22,8 +22,8 @@ pub struct File {
     pub number: Option<u64>,
     /// The error says what is wrong, and names the file.
     pub section: std::result::Result<Section, String>,
-    /// The commit of the release deleted it, so nobody has to do anything about it.
-    pub is_deleted: bool,
+    /// The commit of the release that used and deleted it. Nobody has to do anything about it.
+    pub deleted_by: Option<String>,
 }
 
 impl File {
@@ -43,8 +43,18 @@ impl File {
             path: path.into(),
             number,
             section: section.map_err(|problem| format!("`{path}` can't be read: {problem}")),
-            is_deleted: false,
+            deleted_by: None,
         }
+    }
+
+    pub fn is_deleted(&self) -> bool {
+        self.deleted_by.is_some()
+    }
+
+    /// Whether a commit can have added it. If the release deleted it, its name can be used
+    /// again before the tag. `early` is what `before_cleanup` returns.
+    pub fn can_be_from(&self, commit: &str, early: &HashSet<String>) -> bool {
+        !self.is_deleted() || early.contains(commit)
     }
 }
 
@@ -178,18 +188,30 @@ pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
     };
     for state in states.unwrap_or(before) {
         for path in names(root, &state)? {
-            if kept.contains(&path) || files.iter().any(|f| f.is_deleted && f.path == path) {
+            if kept.contains(&path) || files.iter().any(|f| f.is_deleted() && f.path == path) {
                 continue;
             }
             // One that has the name again before the tag came too late for the release.
             files.retain(|file| file.path != path);
             files.push(File {
-                is_deleted: true,
+                deleted_by: Some(commit.clone()),
                 ..read(root, &state, &path)?
             });
         }
     }
     Ok(files)
+}
+
+/// The commits that changed files before the release deleted them, if it did.
+pub fn before_cleanup<'a>(
+    root: &Path,
+    mut files: impl Iterator<Item = &'a File>,
+) -> Result<HashSet<String>> {
+    let Some(cleanup) = files.find_map(|file| file.deleted_by.as_deref()) else {
+        return Ok(HashSet::new());
+    };
+    let commits = history::touched(root, &format!("{cleanup}\n"), DIR, None)?;
+    Ok(commits.into_iter().map(|(commit, _)| commit).collect())
 }
 
 /// The commit that added a file.
@@ -237,10 +259,14 @@ pub fn about_removals(root: &Path, revisions: &str) -> Result<HashSet<String>> {
 /// them before or after that isn't part of the release.
 pub fn published(root: &Path, release: &str) -> Result<Vec<(File, String)>> {
     let added = added(root, &format!("{release}\n"))?;
-    let files = in_release(root, release)?.into_iter();
+    let files = in_release(root, release)?;
+    let early = before_cleanup(root, files.iter())?;
     Ok(files
+        .into_iter()
         .filter_map(|file| {
-            let commit = added.iter().find(|a| a.path == file.path)?.commit.clone();
+            let mut added = added.iter().filter(|a| a.path == file.path);
+            let added = added.find(|a| file.can_be_from(&a.commit, &early))?;
+            let commit = added.commit.clone();
             Some((file, commit))
         })
         .collect())

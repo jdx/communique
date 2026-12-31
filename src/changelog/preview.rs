@@ -447,10 +447,12 @@ fn drop_withdrawn(
         return Ok(());
     }
     let added = files::added(root, &format!("{head}\n"))?;
+    let early = files::before_cleanup(root, corrections.values())?;
     let committed = corrections.values().filter(|file| !is_new(file));
     let committed: Vec<(&str, &str)> = committed
         .filter_map(|file| {
-            let added = added.iter().find(|added| added.path == file.path)?;
+            let mut added = added.iter().filter(|added| added.path == file.path);
+            let added = added.find(|added| file.can_be_from(&added.commit, &early))?;
             Some((added.path.as_str(), added.commit.as_str()))
         })
         .collect();
@@ -593,14 +595,15 @@ impl Preview {
         };
         // One that isn't committed yet is new, even if its name was used before.
         let committed: HashSet<String> = files::names(root, head)?.into_iter().collect();
-        let is_new = |file: &File| !file.is_deleted && !committed.contains(&file.path);
+        let is_new = |file: &File| !file.is_deleted() && !committed.contains(&file.path);
+        let early = files::before_cleanup(root, files.iter())?;
         let by_number = by_number(changes);
         for file in files {
             let path = &file.path;
             if let Some(number) = file.number {
                 if let Some(i) = by_number.get(&number) {
                     found.corrections.insert(*i, file);
-                } else if file.is_deleted {
+                } else if file.is_deleted() {
                     // It was left from an earlier release.
                 } else if let Some(reason) = files::already_released(root, number)? {
                     self.problems
@@ -613,17 +616,12 @@ impl Preview {
                 }
                 continue;
             }
-            // A name can be used again after a release. A deleted file was added before that.
-            let has = |files: &[(char, String)], kind: char| {
-                files.iter().any(|(status, p)| *status == kind && p == path)
-            };
-            let deleted = touched.iter().position(|(_, files)| has(files, 'D'));
-            let deleted = deleted.filter(|_| file.is_deleted).unwrap_or_default();
-            let added = touched[deleted..]
+            // A name can be used again after a release.
+            let added = touched
                 .iter()
-                .filter(|_| !is_new(&file))
-                .find(|(_, files)| has(files, 'A'));
-            if added.is_none() && file.is_deleted {
+                .filter(|(commit, _)| !is_new(&file) && file.can_be_from(commit, &early))
+                .find(|(_, files)| files.iter().any(|(status, p)| *status == 'A' && p == path));
+            if added.is_none() && file.is_deleted() {
                 // It was left from an earlier release.
             } else if added.is_none() && !is_new(&file) && old.contains(path) {
                 self.problems.push(format!(
@@ -663,7 +661,7 @@ impl Preview {
             let added = files.added.remove(&Some(i)).unwrap_or_default();
             if let Some(revert) = reverts.undone.get(&i) {
                 let name = changes[*revert].name();
-                for file in correction.iter().chain(&added).filter(|f| !f.is_deleted) {
+                for file in correction.iter().chain(&added).filter(|f| !f.is_deleted()) {
                     self.problems.push(format!(
                         "`{}` can be deleted, because {name} reverted {} before a release.",
                         file.path,

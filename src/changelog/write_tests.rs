@@ -550,3 +550,52 @@ fn a_name_can_be_used_again_before_the_tag() {
     );
     assert_eq!(body(&release.markdown(None)), body(&written.section));
 }
+
+/// The next release only knows who announced a removal from the files.
+#[test]
+fn an_announcement_belongs_to_who_added_the_file_first() {
+    use super::super::{Change, Status, check};
+
+    let can_be_removed = |repo: &TempRepo, number: u64| {
+        let change = Change {
+            number: Some(99),
+            title: Some("feat: x".into()),
+            description: format!("## Changelog\n\n- Removed #{number}: Gone.\n"),
+            range: Some(("HEAD".into(), "HEAD".into())),
+        };
+        check(repo.path(), &change).unwrap().status == Status::Ok
+    };
+    let old = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.1.0\n";
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/topic.md", old);
+    commit(&repo, "feat: b (#2)");
+    write(repo.path(), "1.1.0", None, None).unwrap();
+    repo.commit("chore: release v1.1.0 (#3)");
+    // Another file of that name, which is also gone before the tag.
+    for is_left in [true, false] {
+        if is_left {
+            repo.write_file("changes/topic.md", "- Fixed: Too late.\n");
+            commit(&repo, "fix: c (#4)");
+        } else {
+            run(&repo, &["tag", "-d", "v1.1.0"]);
+            std::fs::remove_file(repo.path().join("changes/topic.md")).unwrap();
+            repo.commit("docs: no entry (#5)");
+        }
+        repo.tag("v1.1.0");
+        let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+        let release = release.markdown(None);
+        assert!(
+            release.contains("Removal planned for 1.1.0. (#2)"),
+            "{release}"
+        );
+        assert!(!release.contains("Too late"), "{release}");
+        commit(&repo, "ci: later");
+        let next = preview(repo.path(), None, None).unwrap();
+        let due: Vec<u64> = next.removals_due.iter().map(|r| r.change).collect();
+        assert_eq!(due, [2]);
+        assert!(can_be_removed(&repo, 2));
+        assert!(!can_be_removed(&repo, 4));
+        run(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
+    }
+}
