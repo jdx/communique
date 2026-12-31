@@ -179,8 +179,9 @@ would appear in a changelog. It changes no file:
   all others with an `Upgrade:` line except deprecations.
 - **A change without an entry is listed with its title,** as #14 is here. So the preview
   works before anybody has written an entry. The types `feat`, `fix`, `perf` and
-  `security` are listed, and so are titles without a type. Other types and dependency
-  updates are left out.
+  `security` are listed, and so are titles without a type. A title with `!` is listed as
+  breaking, whatever its type. Other types and dependency updates are left out, unless
+  the update names a security advisory.
 - **`Part of #12` adds a number** to the entry of #12.
 - **A revert removes both changes** if no release had the first one. Otherwise it needs
   an entry of its own.

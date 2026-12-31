@@ -1,5 +1,6 @@
 //! What git knows about releases.
 
+use std::cmp::Reverse;
 use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
@@ -161,7 +162,9 @@ pub fn commit_date(root: &Path, commit: &str) -> Result<String> {
 }
 
 pub fn is_tag(root: &Path, name: &str) -> bool {
-    crate::git::verify_ref(root, &format!("refs/tags/{name}")).is_ok()
+    // `rev-parse` would also accept `v1.0.0~1`.
+    let tag = format!("refs/tags/{name}");
+    git(root, &["show-ref", "--verify", "--quiet", "--", &tag], None).is_ok()
 }
 
 /// The version at the end of a release's tag, without a `v`.
@@ -182,6 +185,22 @@ fn split_tag(tag: &str) -> Option<(&str, &str)> {
     Some((name.strip_suffix('v').unwrap_or(name), &tag[start..]))
 }
 
+/// The parts of a version, to compare it with another one.
+pub fn numbers(version: &str) -> Vec<u64> {
+    let version = version.trim_start_matches('v');
+    // A finished release comes after its prereleases.
+    let version = version.split(['-', '+']).next().unwrap_or_default();
+    let mut numbers: Vec<u64> = version
+        .split(|c: char| !c.is_ascii_digit())
+        .map_while(|part| part.parse().ok())
+        .collect();
+    // 3.0 and 3.0.0 are the same version.
+    while numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    numbers
+}
+
 /// The last release that `head` contains. It belongs to the same program as `tag`.
 /// Without a tag, it's the one whose tags have no name in front, if there is one.
 pub fn release_before(root: &Path, head: &str, tag: Option<&str>) -> Result<Option<String>> {
@@ -191,12 +210,10 @@ pub fn release_before(root: &Path, head: &str, tag: Option<&str>) -> Result<Opti
         // A release of `head` itself leaves nothing for the next one.
         args.truncate(3);
     }
-    args.push("--sort=-v:refname");
     let tags = git(root, &args, None)?;
-    let releases: Vec<(&str, &str)> = tags
-        .lines()
-        .filter_map(|tag| Some((split_tag(tag)?.0, tag)))
-        .collect();
+    let mut releases = releases(&tags);
+    // `git tag --sort` compares the whole tag, so `v1.0.0` would come after `1.1.0`.
+    releases.sort_by_cached_key(|(_, tag)| Reverse(version(tag).map(numbers)));
     let find = |name: &str| releases.iter().find(|(n, _)| *n == name);
     if let Some((name, _)) = tag.and_then(split_tag) {
         return Ok(find(name).map(|(_, tag)| tag.to_string()));
@@ -215,6 +232,22 @@ pub fn release_before(root: &Path, head: &str, tag: Option<&str>) -> Result<Opti
         ));
     }
     Ok(Some(tag.to_string()))
+}
+
+/// The release whose tag is on this commit, if that is clear.
+pub fn release_at(root: &Path, commit: &str) -> Result<Option<String>> {
+    let tags = git(root, &["tag", "--points-at", commit], None)?;
+    let releases = releases(&tags);
+    let unnamed = releases.iter().find(|(name, _)| name.is_empty());
+    let only = releases.first().filter(|_| releases.len() == 1);
+    Ok(unnamed.or(only).map(|(_, tag)| tag.to_string()))
+}
+
+/// The tags that are releases, each with the name in front of its version.
+fn releases(tags: &str) -> Vec<(&str, &str)> {
+    tags.lines()
+        .filter_map(|tag| Some((split_tag(tag)?.0, tag)))
+        .collect()
 }
 
 fn version_tags(tags: &str) -> String {

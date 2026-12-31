@@ -165,6 +165,15 @@ fn dependency_updates_are_left_out() {
         "### Security\n\n- Update b for RUSTSEC-2026-0001 (#2)\n\n\
          ### Fixed\n\n- Say why an update is missing (#3)\n"
     );
+
+    update("fix(deps)!: update c for CVE-2026-0001 (#4)");
+    let text = body(&next(&repo));
+    assert!(
+        text.starts_with(
+            "### Before you upgrade\n\n- **Breaking:** Update c for CVE-2026-0001 (#4)\n"
+        ),
+        "{text}"
+    );
 }
 
 #[test]
@@ -187,6 +196,21 @@ fn a_part_adds_its_number_to_the_entry() {
     assert_eq!(preview.problems.len(), 1, "{:?}", preview.problems);
     assert!(preview.problems[0].contains("part of #99"));
     assert_eq!(preview.left_out.len(), 3, "{:?}", preview.left_out);
+}
+
+#[test]
+fn parts_can_be_merged_in_any_order() {
+    let part =
+        |number: u64, of: u64| format!("fix: x (#{number})\n\n## Changelog\n\nPart of #{of}\n");
+    let entry = "feat: x (#3)\n\n## Changelog\n\n- Added: One.\n".to_string();
+    let repo = repo();
+    for message in [part(1, 2), part(2, 3), entry, part(5, 6), part(6, 5)] {
+        commit(&repo, &message);
+    }
+    let preview = next(&repo);
+    assert_eq!(body(&preview), "### Added\n\n- One. (#3, #1, #2)\n");
+    // These two only name each other.
+    assert_eq!(preview.left_out.len(), 2, "{:?}", preview.left_out);
 }
 
 #[test]
@@ -283,6 +307,48 @@ fn a_merge_speaks_for_its_commits_only_with_a_section() {
 }
 
 #[test]
+fn a_described_revert_still_undoes_its_change() {
+    let repo = repo();
+    git(&repo, &["branch", "-M", "main"]);
+    let sha = commit(&repo, "feat: a (#1)");
+    git(&repo, &["switch", "-c", "topic"]);
+    commit(
+        &repo,
+        &format!("Revert \"feat: a\"\n\nThis reverts commit {sha}."),
+    );
+    commit(&repo, "feat: b");
+    git(&repo, &["switch", "main"]);
+    let message = "Merge pull request #2 from x/topic\n\n## Changelog\n\n- Added: B.\n";
+    git(&repo, &["merge", "--no-ff", "-m", message, "topic"]);
+    let preview = next(&repo);
+    assert_eq!(body(&preview), "### Added\n\n- B. (#2)\n");
+    assert!(preview.problems.is_empty(), "{:?}", preview.problems);
+}
+
+#[test]
+fn reverting_a_merge_of_released_commits_is_listed() {
+    let repo = repo();
+    git(&repo, &["branch", "-M", "main"]);
+    git(&repo, &["switch", "-c", "release"]);
+    commit(&repo, "feat: a");
+    repo.tag("v1.1.0");
+    git(&repo, &["switch", "main"]);
+    commit(&repo, "feat: b (#1)");
+    git(
+        &repo,
+        &["merge", "--no-ff", "-m", "Merge release", "release"],
+    );
+    let sha = crate::git::verify_ref(repo.path(), "HEAD").unwrap();
+    let message = format!("Revert \"Merge release\" (#2)\n\nThis reverts commit {sha}.");
+    commit(&repo, &message);
+    let preview = next(&repo);
+    assert_eq!(preview.from.as_deref(), Some("v1.1.0"));
+    let text = body(&preview);
+    assert!(text.contains("- Revert \"Merge release\" (#2)"), "{text}");
+    assert_eq!(preview.problems.len(), 1, "{:?}", preview.problems);
+}
+
+#[test]
 fn a_reverted_merge_keeps_the_parent_that_git_names() {
     for (kept, expected) in [("HEAD^1", "Main"), ("HEAD^2", "Branch")] {
         let repo = repo();
@@ -364,6 +430,25 @@ fn removals_are_due_when_a_release_reached_them() {
         body(&next(&repo)),
         "### Before you upgrade\n\n- **Removed:** Gone. (#8)\n"
     );
+
+    // A release changes nothing about what was undone before it, or later.
+    commit(
+        &repo,
+        "feat: x (#15)\n\n## Changelog\n\n- Removed #6: Gone.\n",
+    );
+    commit(&repo, "Revert \"feat: x\" (#16)\n\nReverts #15");
+    assert_eq!(due(&repo), [1, 4, 6, 9]);
+    repo.tag("v2.1.0");
+    assert_eq!(due(&repo), [1, 3, 4, 6, 9, 10]);
+    commit(&repo, "Revert \"feat: x\" (#17)\n\nReverts #8");
+    commit(&repo, "Revert \"feat: x\" (#18)\n\nReverts #4");
+    assert_eq!(due(&repo), [1, 2, 3, 6, 9, 10]);
+
+    // Another name of the same commit leads to the same reminders.
+    git(&repo, &["branch", "local", "v2.1.0"]);
+    let named = preview(repo.path(), None, Some("local")).unwrap();
+    assert_eq!(named.from.as_deref(), Some("v2.1.0"));
+    assert_eq!(named.removals_due.len(), 6);
 }
 
 #[test]
@@ -407,6 +492,12 @@ fn an_old_release_is_compared_with_the_one_before() {
         format!("## [Unreleased]({compare}/v1.10.0...HEAD)")
     );
     assert_eq!((changes, date), (vec![5], None));
+    // This isn't a tag, only a commit near one.
+    assert!(
+        show(Some("v1.10.0~1"), None)
+            .0
+            .starts_with("## [Unreleased]")
+    );
     // The first release has nothing to compare with.
     assert_eq!(show(Some("v1.0.0"), None).0.matches("compare").count(), 0);
 
@@ -420,6 +511,9 @@ fn an_old_release_is_compared_with_the_one_before() {
     );
     assert_eq!(changes, [2]);
     let (heading, ..) = show(None, Some("local"));
+    assert!(heading.contains("/v1.9.0...HEAD"), "{heading}");
+    let commit = crate::git::verify_ref(repo.path(), "v1.10.0~1").unwrap();
+    let (heading, ..) = show(None, Some("v1.10.0~1"));
     assert!(heading.contains(&format!("/{commit}...HEAD")), "{heading}");
 }
 
@@ -435,6 +529,19 @@ fn the_last_release_has_to_be_clear() {
     repo.tag("web/v1.0.0");
     let error = preview(repo.path(), None, None).unwrap_err().to_string();
     assert!(error.contains("--from"), "{error}");
+}
+
+#[test]
+fn the_highest_version_is_the_last_release() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.tag("1.9.0");
+    commit(&repo, "feat: b (#2)");
+    repo.tag("1.10.0");
+    commit(&repo, "feat: c (#3)");
+    assert_eq!(next(&repo).from.as_deref(), Some("1.10.0"));
+    let old = preview(repo.path(), Some("1.10.0"), None).unwrap();
+    assert_eq!(old.from.as_deref(), Some("1.9.0"));
 }
 
 #[test]

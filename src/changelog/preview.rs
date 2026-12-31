@@ -64,9 +64,6 @@ pub struct Preview {
     pub left_out: Vec<LeftOut>,
     pub removals_due: Vec<DueRemoval>,
     pub problems: Vec<String>,
-    /// Commits that were undone before a release.
-    #[serde(skip)]
-    reverted: HashSet<String>,
 }
 
 /// What a commit says about itself.
@@ -153,13 +150,11 @@ impl<'a> Change<'a> {
 
     /// The title as an entry, or why it isn't one.
     fn title_entry(&self, root: &Path) -> Result<std::result::Result<Item, String>> {
-        if self.is_dependency_update(root)? {
+        if !self.breaking && self.is_dependency_update(root)? {
             if ADVISORY.is_match(self.title) {
                 return Ok(Ok(self.titled(Kind::Security)));
             }
-            if !self.breaking {
-                return Ok(Err(ONLY_DEPENDENCIES.into()));
-            }
+            return Ok(Err(ONLY_DEPENDENCIES.into()));
         }
         let kind = match self.kind.map(str::to_ascii_lowercase).as_deref() {
             _ if self.breaking => Kind::Breaking,
@@ -202,16 +197,40 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
         Some(tag) => crate::git::verify_ref(root, &format!("refs/tags/{tag}"))?,
         None => crate::git::verify_ref(root, to)?,
     };
-    let from = match from.map(|from| from.strip_prefix("refs/tags/").unwrap_or(from)) {
-        Some(from) if history::is_tag(root, from) => Some(from.to_string()),
-        // The forge doesn't know a local name such as `origin/main`.
-        Some(from) => Some(crate::git::verify_ref(root, from)?),
-        None => history::release_before(root, &head, tag)?,
+    let (from, base) = match from {
+        Some(from) => {
+            let name = from.strip_prefix("refs/tags/").unwrap_or(from);
+            let is_tag = history::is_tag(root, name);
+            let base = crate::git::verify_ref(
+                root,
+                &if is_tag {
+                    format!("refs/tags/{name}")
+                } else {
+                    from.into()
+                },
+            )?;
+            // The forge doesn't know a local name such as `origin/main`, and only a
+            // release's tag has a version.
+            let from = if is_tag && history::version(name).is_some() {
+                name.into()
+            } else if let Some(release) = history::release_at(root, &base)? {
+                release
+            } else if is_tag {
+                name.into()
+            } else {
+                base.clone()
+            };
+            (Some(from), Some(base))
+        }
+        None => {
+            let from = history::release_before(root, &head, tag)?;
+            let base = from
+                .as_deref()
+                .map(|from| crate::git::verify_ref(root, &format!("refs/tags/{from}")))
+                .transpose()?;
+            (from, base)
+        }
     };
-    let base = from
-        .as_deref()
-        .map(|from| crate::git::verify_ref(root, from))
-        .transpose()?;
     let commits = history::commits(root, base.as_deref(), &head)?;
     let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
 
@@ -224,7 +243,6 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
         left_out: Vec::new(),
         removals_due: Vec::new(),
         problems: Vec::new(),
-        reverted: HashSet::new(),
     };
     let date = history::commit_date(root, &head)?;
     preview.collect(root, &changes)?;
@@ -235,28 +253,127 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
     Ok(preview)
 }
 
+/// What the reverts among some changes did to the others.
+#[derive(Default)]
+struct Reverts {
+    /// Changes that are undone, and the change that did it.
+    undone: HashMap<usize, usize>,
+    /// Reverts of nothing but these changes.
+    complete: HashSet<usize>,
+}
+
+impl Reverts {
+    /// `changes` starts with the newest one, so a revert that is itself undone is known
+    /// before its turn.
+    fn find(root: &Path, changes: &[Change<'_>]) -> Result<Self> {
+        let by_number = by_number(changes);
+        let by_sha: HashMap<&str, usize> = changes
+            .iter()
+            .enumerate()
+            .map(|(i, change)| (change.commit.sha.as_str(), i))
+            .collect();
+        let find_commit = |sha: &str| {
+            by_sha.get(sha).copied().or_else(|| {
+                changes
+                    .iter()
+                    .position(|change| change.commit.sha.starts_with(sha))
+            })
+        };
+        let mut reverts = Self::default();
+        for (i, change) in changes.iter().enumerate() {
+            if !change.is_revert() || reverts.undone.contains_key(&i) {
+                continue;
+            }
+            let message = &change.commit.message;
+            // The commit says more than the number, so it comes first.
+            let commits = REVERTED_COMMIT
+                .captures_iter(message)
+                .map(|c| (find_commit(&c[1]), c.get(2).map(|parent| parent.as_str())));
+            let numbers = REVERTED_NUMBER
+                .captures_iter(message)
+                .map(|c| (by_number.get(&c[1].parse().unwrap_or(0)).copied(), None));
+            let targets: Vec<(Option<usize>, Option<&str>)> = commits.chain(numbers).collect();
+            let mut complete = !targets.is_empty();
+            let mut seen = HashSet::new();
+            for (target, parent) in targets {
+                let Some(target) = target.filter(|target| *target > i) else {
+                    complete = false;
+                    continue;
+                };
+                if !seen.insert(target) {
+                    continue;
+                }
+                reverts.undone.insert(target, i);
+                // What a merge brought in is gone with it.
+                let commit = changes[target].commit;
+                if commit.is_merge {
+                    for sha in history::merged_commits(root, &commit.sha, parent)? {
+                        match by_sha.get(sha.as_str()) {
+                            Some(merged) => {
+                                reverts.undone.insert(*merged, i);
+                            }
+                            None => complete = false,
+                        }
+                    }
+                }
+            }
+            if complete {
+                reverts.complete.insert(i);
+            }
+        }
+        Ok(reverts)
+    }
+}
+
+fn by_number(changes: &[Change<'_>]) -> HashMap<u64, usize> {
+    changes
+        .iter()
+        .enumerate()
+        .filter_map(|(i, change)| Some((change.number?, i)))
+        .collect()
+}
+
+/// The entries that a change belongs to: its own, or else those of the changes that it
+/// is a part of, in whatever order they were merged.
+fn entries_of(
+    change: usize,
+    items: &HashMap<usize, Vec<usize>>,
+    parts: &HashMap<usize, Vec<usize>>,
+    seen: &mut HashSet<usize>,
+) -> Vec<usize> {
+    if !seen.insert(change) {
+        return Vec::new();
+    }
+    if let Some(own) = items.get(&change) {
+        return own.clone();
+    }
+    let wholes = parts.get(&change).into_iter().flatten();
+    wholes
+        .flat_map(|whole| entries_of(*whole, items, parts, seen))
+        .collect()
+}
+
 impl Preview {
     /// `changes` starts with the newest one.
     fn collect(&mut self, root: &Path, changes: &[Change<'_>]) -> Result<()> {
-        let by_number: HashMap<u64, usize> = changes
-            .iter()
-            .enumerate()
-            .filter_map(|(i, change)| Some((change.number?, i)))
-            .collect();
-        let find_commit = |sha: &str| {
-            changes
-                .iter()
-                .position(|change| change.commit.sha.starts_with(sha))
-        };
-        // Commits whose change is described or undone somewhere else, and why.
-        let mut gone: HashMap<usize, String> = HashMap::new();
-        // Which items came from a commit, and which commits belong to another one.
+        let reverts = Reverts::find(root, changes)?;
+        // Commits without a section that a merge describes, and the merge.
+        let mut described: HashMap<usize, usize> = HashMap::new();
+        // Which entries came from a change, and which changes it names in `Part of`.
         let mut items: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut parts: Vec<(usize, u64)> = Vec::new();
 
         for (i, change) in changes.iter().enumerate() {
-            if let Some(reason) = gone.get(&i) {
-                self.left_out.push(change.left_out(reason));
+            if let Some(revert) = reverts.undone.get(&i) {
+                let name = changes[*revert].name();
+                self.left_out
+                    .push(change.left_out(format!("{name} reverted it before a release")));
+                continue;
+            }
+            if let Some(merge) = described.get(&i) {
+                let name = changes[*merge].name();
+                self.left_out
+                    .push(change.left_out(format!("{name} describes it")));
                 continue;
             }
             let section = match entry::parse(&change.commit.message, Source::Commit) {
@@ -272,7 +389,6 @@ impl Preview {
                     None
                 }
             };
-            let written = section.as_ref().is_some_and(|s| !s.entries.is_empty());
 
             if change.commit.is_merge {
                 if section.is_none() {
@@ -284,59 +400,23 @@ impl Preview {
                 // have one of their own.
                 let merged = history::merged_commits(root, &change.commit.sha, None)?;
                 for (j, other) in changes.iter().enumerate().skip(i + 1) {
-                    let silent = || {
-                        matches!(
+                    if merged.contains(&other.commit.sha)
+                        && matches!(
                             entry::parse(&other.commit.message, Source::Commit),
                             Ok(None)
                         )
-                    };
-                    if merged.contains(&other.commit.sha) && silent() {
-                        gone.entry(j)
-                            .or_insert_with(|| format!("{} describes it", change.name()));
+                    {
+                        described.entry(j).or_insert(i);
                     }
                 }
             }
 
-            if change.is_revert() {
-                let message = &change.commit.message;
-                // The commit says more than the number, so it comes first.
-                let commits = REVERTED_COMMIT
-                    .captures_iter(message)
-                    .map(|c| (find_commit(&c[1]), c.get(2).map(|parent| parent.as_str())));
-                let numbers = REVERTED_NUMBER
-                    .captures_iter(message)
-                    .map(|c| (by_number.get(&c[1].parse().unwrap_or(0)).copied(), None));
-                let targets: Vec<(Option<usize>, Option<&str>)> = commits.chain(numbers).collect();
-                let reason = format!("{} reverted it before a release", change.name());
-                let mut seen = HashSet::new();
-                for (target, parent) in &targets {
-                    let Some(target) = target.filter(|target| *target > i && seen.insert(*target))
-                    else {
-                        continue;
-                    };
-                    let mut undone = HashSet::from([target]);
-                    // What a merge brought in is gone with it.
-                    if changes[target].commit.is_merge {
-                        let sha = &changes[target].commit.sha;
-                        let merged = history::merged_commits(root, sha, *parent)?;
-                        let commits = changes.iter().enumerate().skip(target + 1);
-                        undone.extend(
-                            commits
-                                .filter(|(_, other)| merged.contains(&other.commit.sha))
-                                .map(|(j, _)| j),
-                        );
-                    }
-                    for j in undone {
-                        gone.insert(j, reason.clone());
-                        self.reverted.insert(changes[j].commit.sha.clone());
-                    }
-                }
-                // A release contains nothing of either.
-                if !written && !targets.is_empty() && targets.iter().all(|(t, _)| t.is_some()) {
-                    self.left_out
-                        .push(change.left_out("it reverts a change that was never released"));
-                    continue;
-                }
+            // A release contains nothing of either.
+            let written = section.as_ref().is_some_and(|s| !s.entries.is_empty());
+            if !written && reverts.complete.contains(&i) {
+                self.left_out
+                    .push(change.left_out("it reverts a change that was never released"));
+                continue;
             }
 
             let Some(section) = section else {
@@ -369,80 +449,64 @@ impl Preview {
             parts.extend(section.part_of.into_iter().map(|number| (i, number)));
         }
 
-        // The oldest comes first, because another one can be a part of it in turn.
-        for (i, number) in parts.into_iter().rev() {
-            self.join(changes, i, number, &by_number, &gone, &mut items);
+        let by_number = by_number(changes);
+        let mut wholes: HashMap<usize, Vec<usize>> = HashMap::new();
+        for (part, number) in &parts {
+            if let Some(whole) = by_number.get(number)
+                && !reverts.undone.contains_key(whole)
+            {
+                wholes.entry(*part).or_default().push(*whole);
+            }
+        }
+        // The numbers of an entry start with the oldest.
+        for (part, number) in parts.into_iter().rev() {
+            let change = &changes[part];
+            let Some(whole) = by_number.get(&number) else {
+                self.problems.push(format!(
+                    "{} says that it's part of #{number}, but #{number} isn't one of these changes.",
+                    change.name()
+                ));
+                self.left_out
+                    .push(change.left_out(format!("part of #{number}")));
+                continue;
+            };
+            if let Some(revert) = reverts.undone.get(whole) {
+                let name = changes[*revert].name();
+                self.left_out.push(change.left_out(format!(
+                    "part of #{number}, which {name} reverted before a release"
+                )));
+                continue;
+            }
+            let found = entries_of(*whole, &items, &wholes, &mut HashSet::from([part]));
+            if found.is_empty() {
+                self.left_out
+                    .push(change.left_out(format!("part of #{number}, which has no entry")));
+            }
+            for item in found {
+                let item = &mut self.entries[item];
+                if let Some(number) = change.number
+                    && !item.changes.contains(&number)
+                {
+                    item.changes.push(number);
+                }
+                if !item.commits.contains(&change.commit.sha) {
+                    item.commits.push(change.commit.sha.clone());
+                }
+            }
         }
         Ok(())
-    }
-
-    /// Add a change to the entries of the one that it belongs to.
-    fn join(
-        &mut self,
-        changes: &[Change<'_>],
-        part: usize,
-        number: u64,
-        by_number: &HashMap<u64, usize>,
-        gone: &HashMap<usize, String>,
-        items: &mut HashMap<usize, Vec<usize>>,
-    ) {
-        let change = &changes[part];
-        let Some(target) = by_number.get(&number) else {
-            self.problems.push(format!(
-                "{} says that it's part of #{number}, but #{number} isn't one of these changes.",
-                change.name()
-            ));
-            self.left_out
-                .push(change.left_out(format!("part of #{number}")));
-            return;
-        };
-        if let Some(reason) = gone.get(target) {
-            self.left_out
-                .push(change.left_out(format!("part of #{number}, and {reason}")));
-            return;
-        }
-        let Some(targets) = items.get(target).cloned() else {
-            self.left_out
-                .push(change.left_out(format!("part of #{number}, which has no entry")));
-            return;
-        };
-        items.entry(part).or_default().extend(&targets);
-        for item in targets {
-            let item = &mut self.entries[item];
-            if let Some(number) = change.number
-                && !item.changes.contains(&number)
-            {
-                item.changes.push(number);
-            }
-            if !item.commits.contains(&change.commit.sha) {
-                item.commits.push(change.commit.sha.clone());
-            }
-        }
     }
 
     /// Look for announced removals whose time has come, so that nobody forgets them.
     fn find_due_removals(&mut self, root: &Path, head: &str, date: &str) -> Result<()> {
         let last = self.version.as_deref();
         let last = last.or_else(|| self.from.as_deref().and_then(history::version));
-        let mut removed = HashSet::new();
-        for commit in history::commits_with_line(root, head, "^[[:space:]]*[-*+] Removed.*#[0-9]")?
-        {
-            // A removal that was undone doesn't count.
-            if !self.reverted.contains(&commit.sha)
-                && let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit)
-            {
-                removed.extend(section.entries.iter().filter_map(|e| e.announced_in));
-            }
-        }
+        let mut due = Vec::new();
         for commit in history::commits_with_line(root, head, "^[[:space:]]*Removal:")? {
-            let change = Change::new(&commit);
             // `Removed #123` needs the number, so a reminder without one would stay forever.
-            let Some(number) = change.number else {
+            let Some(change) = Change::new(&commit).number else {
                 continue;
             };
-            if removed.contains(&number) || self.reverted.contains(&commit.sha) {
-                continue;
-            }
             let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit) else {
                 continue;
             };
@@ -450,20 +514,51 @@ impl Preview {
                 let Some(removal) = entry.removal else {
                     continue;
                 };
-                let due = if entry::DATE.is_match(&removal) {
+                let reached = if entry::DATE.is_match(&removal) {
                     removal.as_str() <= date
                 } else {
-                    last.is_some_and(|last| numbers(&removal) <= numbers(last))
+                    last.is_some_and(|last| history::numbers(&removal) <= history::numbers(last))
                 };
-                if due {
-                    self.removals_due.push(DueRemoval {
-                        change: number,
-                        text: entry.text,
-                        removal,
-                    });
+                if reached {
+                    let text = entry.text;
+                    due.push((
+                        commit.sha.clone(),
+                        DueRemoval {
+                            change,
+                            text,
+                            removal,
+                        },
+                    ));
                 }
             }
         }
+        if due.is_empty() {
+            return Ok(());
+        }
+
+        // Announcements and removals can be undone at any time, also after a release.
+        let commits = history::commits(root, None, head)?;
+        let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
+        let reverts = Reverts::find(root, &changes)?;
+        let undone: HashSet<&str> = reverts
+            .undone
+            .keys()
+            .map(|i| changes[*i].commit.sha.as_str())
+            .collect();
+        let mut removed = HashSet::new();
+        for commit in history::commits_with_line(root, head, "^[[:space:]]*[-*+] Removed.*#[0-9]")?
+        {
+            if !undone.contains(commit.sha.as_str())
+                && let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit)
+            {
+                removed.extend(section.entries.iter().filter_map(|e| e.announced_in));
+            }
+        }
+        self.removals_due = due
+            .into_iter()
+            .filter(|(sha, due)| !undone.contains(sha.as_str()) && !removed.contains(&due.change))
+            .map(|(_, due)| due)
+            .collect();
         Ok(())
     }
 
@@ -691,22 +786,6 @@ impl Item {
 
 fn short(sha: &str) -> &str {
     sha.get(..7).unwrap_or(sha)
-}
-
-/// The parts of a version, to compare it with another one.
-fn numbers(version: &str) -> Vec<u64> {
-    let version = version.trim_start_matches('v');
-    // A finished release comes after its prereleases.
-    let version = version.split(['-', '+']).next().unwrap_or_default();
-    let mut numbers: Vec<u64> = version
-        .split(|c: char| !c.is_ascii_digit())
-        .map_while(|part| part.parse().ok())
-        .collect();
-    // 3.0 and 3.0.0 are the same version.
-    while numbers.last() == Some(&0) {
-        numbers.pop();
-    }
-    numbers
 }
 
 /// Make a title look like the text of an entry. It isn't Markdown, but people write
