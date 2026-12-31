@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.18.2](https://github.com/jdx/communique/compare/v1.18.1...v1.18.2) - 2026-12-31
+
+### Fixed
+
+- The action `release-notes` keeps the notes for 35 days instead of 14, so that a release which waited longer for its confirmation can still be published. ([#612](https://github.com/jdx/communique/pull/612))
+
 ## [1.18.1](https://github.com/jdx/communique/compare/v1.18.0...v1.18.1) - 2026-12-31
 
 ### Fixed
