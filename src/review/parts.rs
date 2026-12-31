@@ -182,7 +182,7 @@ struct GivenFinding {
 /// What the answer to one question says.
 #[derive(Debug, Default)]
 pub struct Outcome {
-    /// Places in the material of the pieces that were read.
+    /// Places in the material of the items whose pieces were all read.
     pub read: Vec<usize>,
     pub findings: Vec<Finding>,
 }
@@ -242,10 +242,14 @@ impl Part<'_> {
             self.pieces.get(number.checked_sub(1)?)
         };
         let labels: BTreeSet<&str> = given.files.iter().map(|label| label.trim()).collect();
-        let read = labels
-            .iter()
-            .filter_map(|label| Some(piece(label)?.item))
+        // The end of a file can be in the same question as the piece before it.
+        let left: BTreeSet<usize> = (1..)
+            .zip(&self.pieces)
+            .filter(|(number, _)| !labels.contains(format!("F{number}").as_str()))
+            .map(|(_, piece)| piece.item)
             .collect();
+        let read: BTreeSet<usize> = self.items().filter(|item| !left.contains(item)).collect();
+        let read = read.into_iter().collect();
         let findings = given
             .findings
             .into_iter()
@@ -330,6 +334,25 @@ mod tests {
             [(Some("b.rs"), Some(2)), (Some("b.rs"), None), (None, None)]
         );
         assert!(parts[0].outcome(&items, json!({ "files": "all" })).is_err());
+    }
+
+    #[test]
+    fn a_file_is_only_read_with_all_of_its_pieces() {
+        let items = [item("a.rs", Group::Code, &"0123456789\n".repeat(20))];
+        let piece = |number| Piece {
+            item: 0,
+            text: "x\n",
+            number: (number, 2),
+        };
+        let part = Part {
+            pieces: vec![piece(1), piece(2)],
+        };
+        let read = |labels: &[&str]| {
+            let answer = json!({ "files": labels, "findings": [] });
+            part.outcome(&items, answer).unwrap().read
+        };
+        assert!(read(&["F1"]).is_empty());
+        assert_eq!(read(&["F1", " F2"]), [0]);
     }
 
     #[test]
