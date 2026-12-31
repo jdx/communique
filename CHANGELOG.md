@@ -11,6 +11,25 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.16.0](https://github.com/jdx/communique/compare/v1.15.0...v1.16.0) - 2026-12-31
+
+### Added
+
+- *(release)* sign and notarize macOS programs in finished archives ([#570](https://github.com/jdx/communique/pull/570))
+- *(release)* write notes, start publishing and wait for checks in the actions ([#566](https://github.com/jdx/communique/pull/566))
+- *(changelog)* preview the changelog of the next release ([#576](https://github.com/jdx/communique/pull/576))
+- *(release)* plan a release from communique.toml and compare it with an earlier one ([#574](https://github.com/jdx/communique/pull/574))
+- *(changelog)* check changelog entries in pull request descriptions ([#564](https://github.com/jdx/communique/pull/564))
+
+### Fixed
+
+- *(release)* find an unmerged release whose tag is on a later commit ([#572](https://github.com/jdx/communique/pull/572))
+
+### Other
+
+- mail when a docs deploy fails ([#575](https://github.com/jdx/communique/pull/575))
+- *(agents)* make .claude/skills a link to .agents/skills ([#563](https://github.com/jdx/communique/pull/563))
+
 ## [1.15.0](https://github.com/jdx/communique/compare/v1.14.3...v1.15.0) - 2026-12-31
 
 ### Added
