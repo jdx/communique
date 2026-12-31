@@ -77,6 +77,7 @@ export class ReleaseDesk extends DurableObject {
     this.looks = new Map();
     this.reading = new Map();
     this.refreshed = -Infinity;
+    this.incomplete = false;
   }
 
   now() {
@@ -232,7 +233,10 @@ export class ReleaseDesk extends DurableObject {
         failed.push({ name, why: error instanceof Problem ? error.message : `run ${wait.run} can't be read` });
       }
     }));
-    if (!only) this.refreshed = this.now();
+    if (!only) {
+      this.refreshed = this.now();
+      this.incomplete = failed.length > 0;
+    }
     return failed;
   }
 
@@ -555,10 +559,9 @@ export class ReleaseDesk extends DurableObject {
 
   /** For another page. It has no reports. */
   async waiting() {
-    if (this.now() - this.refreshed > MINUTE) {
-      const failed = await this.refresh();
-      must(!failed.length, "GitHub can't be read completely now", 503);
-    }
+    if (this.now() - this.refreshed > MINUTE) await this.refresh();
+    // Also if the last look is still new: it was as incomplete then.
+    must(!this.incomplete, "GitHub can't be read completely now", 503);
     const repositories = await this.github.repositories();
     return [...this.groups(repositories)].map(([key, { repository, about, waits }]) => ({
       repository: repository.name, name: about.name, commit: about.commit,
