@@ -102,6 +102,32 @@ jobs:
       APPLE_API_KEY_ID: ${{ secrets.APPLE_API_KEY_ID }}
       APPLE_API_ISSUER_ID: ${{ secrets.APPLE_API_ISSUER_ID }}
 
+  # Compiles the crate as crates.io will get it. Build scripts of dependencies
+  # run here, so this job has no token to publish or sign with.
+  crate:
+    name: Crate
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true'
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      sha256: ${{ steps.pack.outputs.sha256 }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - id: pack
+        env:
+          TAG: ${{ needs.plan.outputs.tag }}
+        run: |
+          cargo --version
+          cargo package --locked
+          sum=$(sha256sum "target/package/communique-${TAG#v}.crate")
+          echo "sha256=${sum%% *}" | tee -a "$GITHUB_OUTPUT"
+
   # Its own job, so that repeating a failed publish doesn't pay for new notes.
   notes:
     name: Release notes
@@ -154,7 +180,7 @@ jobs:
 
   publish:
     name: Publish
-    needs: [plan, test, assets, notes]
+    needs: [plan, test, assets, crate, notes]
     # Shared with start-release, so that this release isn't replaced meanwhile.
     concurrency:
       group: release-branch
@@ -218,6 +244,7 @@ jobs:
         run: scripts/publish-crate
         env:
           CARGO_REGISTRY_TOKEN: ${{ steps.crates-io.outputs.token }}
+          CRATE_SHA256: ${{ needs.crate.outputs.sha256 }}
       # This makes the tag, which the built-in token may not do here. It would
       # also start no workflow, and comment-release-fixes waits for the release.
       - name: Publish the release
