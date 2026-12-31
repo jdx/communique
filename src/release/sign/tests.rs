@@ -16,8 +16,6 @@ const PASSWORD: &str = r#"a b"c\d$e'f#é"#;
 const NOTARY_SECRET: &str = "-----BEGIN PRIVATE KEY-----\nnotary-secret\n-----END PRIVATE KEY-----";
 const MACHO: &[u8] = b"\xcf\xfa\xed\xfeprogram";
 
-const STAND_IN: &str = concat!(env!("CARGO_MANIFEST_DIR"), "/src/release/sign/stand-in.sh");
-
 /// Writes its arguments to a log. A signature is a line at the end of the file.
 const CODESIGN: &str = r#"
 printf 'codesign %s\n' "$*" >>"$LOG"
@@ -108,18 +106,12 @@ impl Fixture {
         std::fs::read_to_string(self.path(name)).unwrap_or_default()
     }
 
-    /// The script isn't started itself, for the reason in `stand-in.sh`.
     fn tool(&self, name: &str, script: &str) {
         let dir = self.dir.path().display();
-        std::fs::write(
-            self.tools.dir.join(format!("{name}.script")),
-            format!("DIR='{dir}'\nLOG='{dir}/log'\nexport LC_ALL=C\n{script}"),
-        )
-        .unwrap();
-        let link = self.tools.dir.join(name);
-        if !link.exists() {
-            std::os::unix::fs::symlink(STAND_IN, link).unwrap();
-        }
+        crate::stand_in::write(
+            &self.tools.dir.join(name),
+            &format!("#!/bin/sh\nDIR='{dir}'\nLOG='{dir}/log'\nexport LC_ALL=C\n{script}"),
+        );
     }
 
     fn fake_notarytool(&self, status: &str, exit: i32) {

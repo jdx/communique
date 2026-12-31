@@ -2,7 +2,6 @@
 //! what was done to them. cargo is real, except for the upload.
 
 use std::collections::BTreeMap;
-use std::os::unix::fs::PermissionsExt;
 use std::path::PathBuf;
 use std::process::Command;
 use std::sync::{Arc, Mutex};
@@ -17,6 +16,7 @@ use super::draft::Packslip;
 use super::files::sha256;
 use super::publish::publish_with;
 use super::*;
+use crate::stand_in;
 
 pub(super) const SIGNER: &str = ".github/workflows/release.yml@refs/heads/main";
 
@@ -292,11 +292,6 @@ pub(super) fn marker(state: &mut State, request: &Request, method: &str) -> Resp
     }
 }
 
-fn script(path: &Path, text: &str) {
-    std::fs::write(path, text).unwrap();
-    std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
-}
-
 fn git(dir: &Path, args: &[&str]) -> String {
     let output = Command::new("git")
         .args(["-c", "user.name=T", "-c", "user.email=t@example.com"])
@@ -394,9 +389,9 @@ done
 "#,
             root = root.display()
         );
-        script(&root.join("cargo"), &stub);
+        stand_in::write(&root.join("cargo"), &stub);
         // Accepts a packslip if it is asked for the right signer.
-        script(
+        stand_in::write(
             &root.join("packslip"),
             &format!(
                 "#!/bin/bash\n[[ \" $* \" == *' --identity https://github.com/o/r/{SIGNER} '* ]] \

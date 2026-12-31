@@ -21,6 +21,8 @@ mod tools;
 mod usage;
 mod workflow;
 
+#[cfg(all(test, unix))]
+mod stand_in;
 #[cfg(test)]
 mod test_helpers;
 
