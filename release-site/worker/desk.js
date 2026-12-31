@@ -649,7 +649,7 @@ export class ReleaseDesk extends DurableObject {
     }
   }
 
-  /** With `run`, it is what this run waits for now, or the release of the key if it doesn't. */
+  /** With `run`, it is what this run waits for now, or what was decided about it last. */
   async release(key, run = null) {
     const [id, commit, name, program, only] = JSON.parse(key);
     let about = { commit, name, program, only };
@@ -662,14 +662,17 @@ export class ReleaseDesk extends DurableObject {
     if (run) failed = await this.refresh(new Set([id]));
     else await Promise.all(this.waits().filter((wait) => wait.repository === id).map((wait) => this.look(wait).catch(() => {})));
     const groups = this.groups(repositories);
-    let waits = groups.get(key)?.waits ?? [];
-    const now = run && [...groups.values()].find((one) => one.repository.id === id && one.waits.some((wait) => wait.run === run));
-    if (now) ({ about, waits } = now);
+    if (run) {
+      const isIts = ({ waits }) => waits.some((wait) => wait.run === run);
+      const now = [...groups.values()].find((one) => one.repository.id === id && isIts(one))?.about ?? this.decisions(id).find(isIts);
+      if (now) about = { commit: now.commit, name: now.name, program: now.program, only: now.only };
+    }
+    const waits = groups.get(keyOf(id, about))?.waits ?? [];
     // What is missing could be a later attempt, or another run. If this one is over and nothing is
     // left to confirm, the page only says that something may be missing.
     must(!failed.length || (!waits.length && await this.isOver(repository, run)),
       "GitHub can't be read completely now. Load the page again, or open the first page", 503);
-    must(waits.length || this.decisions(id).some((one) => keyOf(id, one) === key), "This release doesn't wait anymore", 404);
+    must(waits.length || this.decisions(id).some((one) => keyOf(id, one) === keyOf(id, about)), "This release doesn't wait anymore", 404);
     const release = await this.view(repository, about, waits);
     return { page: this.save([release]), release, failed };
   }

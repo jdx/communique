@@ -1129,6 +1129,7 @@ test("the link still leads to the right page after the run is repeated", async (
   assert.match(later.html, /example\/widget 1\.2\.3/);
   await site.decide("confirm-unreviewed", { shown: later });
   assert.deepEqual(await answers(), ["7 rejected", "7 approved"]);
+  assert.match((await site.look(linked(report))).html, /example\/widget 1\.2\.3.*You have confirmed this/s);
 });
 
 test("the link of a finished run works if another run can't be read, or it was deleted", async () => {
