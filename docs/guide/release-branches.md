@@ -351,8 +351,8 @@ the versions, so a fix for an old version doesn't become the latest release.
 ### Tags that move
 
 `moving_tags = ["v{major}"]` lets `v5` follow the releases 5.x. `release publish` moves these tags
-once the release is public. They only go forward: publishing 5.1.3 after 5.2.0, or repeating an old
-run, leaves `v5` where it is. Prereleases don't move them. A template without `{major}`, such as
+once the release is public, always to the newest one: after publishing 5.1.3 later than 5.2.0, or
+repeating an old run, `v5` is at 5.2.0. Prereleases don't move them. A template without `{major}`, such as
 `"latest"`, follows the highest version of all. Only public releases on GitHub count, not a tag
 alone.
 

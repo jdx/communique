@@ -604,7 +604,7 @@ async fn moving_tags_follow_the_newest_release() {
         outcome.message
     );
     assert!(
-        outcome.message.contains("latest stays at a newer"),
+        outcome.message.contains("latest is at a newer"),
         "{}",
         outcome.message
     );
@@ -627,14 +627,17 @@ async fn moving_tags_follow_the_newest_release() {
     f.state().tags.insert("v1".into(), old.clone());
     f.state().newer_release_meanwhile = true;
     f.publish().await.unwrap();
-    assert_eq!(f.state().writes, ["PATCH /git/refs/tags/v1"; 2]);
+    let [v1, x1] = ["PATCH /git/refs/tags/v1", "PATCH /git/refs/tags/x1"];
+    assert_eq!(f.state().writes, [v1, v1, x1]);
     assert_eq!(f.state().tags["v1"], "d".repeat(40));
 
-    // After a newer release, repeating this one doesn't take the tags back.
+    // Repeating the older one changes nothing, and repairs what a failed run left.
     f.state().writes.clear();
-    f.state().tags.insert("v1".into(), old.clone());
     f.publish().await.unwrap();
     assert_eq!(f.state().writes, Vec::<String>::new());
+    f.state().tags.insert("v1".into(), old);
+    f.publish().await.unwrap();
+    assert_eq!(f.state().tags["v1"], "d".repeat(40));
 }
 
 #[test]

@@ -237,8 +237,8 @@ fn moving_tags<'a>(access: &'a Access, target: &Target) -> Result<Vec<(&'a str, 
         .collect()
 }
 
-/// Let the moving tags follow this release, unless a newer one has them. Returns what
-/// to add to the message.
+/// Put the moving tags at the newest public release, which can be another one. Returns
+/// what to add to the message.
 async fn move_tags(access: &Access, target: &Target, moving: &[(&str, String)]) -> Result<String> {
     if moving.is_empty() {
         return Ok(String::new());
@@ -253,14 +253,13 @@ async fn move_tags(access: &Access, target: &Target, moving: &[(&str, String)]) 
     };
     let mut message = String::new();
     for (template, name) in moving {
-        let mut moved = false;
+        let mut placed = None;
         // Another release can come out while this one moves the tag. Then look again.
         let newest = loop {
             let newest = newest_with(access, target, template, name)
                 .await
                 .map_err(failed)?;
-            // A newer release has moved it already, unless this one took it back.
-            if newest != target.tag && !moved {
+            if placed.as_ref() == Some(&newest) {
                 break newest;
             }
             let commit = if newest == target.tag {
@@ -272,12 +271,12 @@ async fn move_tags(access: &Access, target: &Target, moving: &[(&str, String)]) 
                 break newest;
             }
             api.move_tag(name, &commit).await.map_err(failed)?;
-            moved = true;
+            placed = Some(newest);
         };
         message += &if newest == target.tag {
             format!("\nThe tag {name} is at {newest}")
         } else {
-            format!("\nThe tag {name} stays at a newer release, {newest}")
+            format!("\nThe tag {name} is at a newer release, {newest}")
         };
     }
     Ok(message)
