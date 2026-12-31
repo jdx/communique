@@ -11,11 +11,16 @@ use crate::error::{Error, Result};
 
 static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]+(?:\.[0-9]+)+").unwrap());
 
+/// A version after a `v` that reaches the end of the tag.
+static V_VERSION: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r"(?:^|[^0-9A-Za-z])v[0-9]+(?:\.[0-9]+)+$").unwrap());
+
 /// Whether a tag is a finished version, such as `v1.2.3` or `cli/v1.2.3`. A moving
 /// tag such as `v1` is none, and neither is a prerelease such as `v2.0.0-1.2`,
-/// because people who wait for the release never saw it.
+/// because people who wait for the release never saw it. The name in front can have
+/// a dotted number of its own, as in `python3.12-v1.2.3`.
 fn is_version_tag(tag: &str) -> bool {
-    VERSION.find(tag).is_some_and(|v| v.end() == tag.len())
+    V_VERSION.is_match(tag) || VERSION.find(tag).is_some_and(|v| v.end() == tag.len())
 }
 
 /// The commit message of a pull request, if a release contains it.
@@ -136,6 +141,7 @@ mod tests {
             "cli/v1.2.3",
             "aube-codes-v2.13.0",
             "vfox-2026.12.1",
+            "python3.12-v1.2.3",
         ] {
             assert!(is_version_tag(tag), "{tag}");
         }
@@ -146,6 +152,7 @@ mod tests {
             "v2.0.0-1.2",
             "v2.0.0-rc1",
             "cli/v2.0.0-1.2.3",
+            "v2.0.0-beta.1.2",
         ] {
             assert!(!is_version_tag(tag), "{tag}");
         }
