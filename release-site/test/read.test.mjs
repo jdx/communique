@@ -55,6 +55,11 @@ test("new packages are told apart from updated ones", () => {
   assert.equal(updated[0].moved, false);
   const git = (revision) => packages(lock(entry("gone", "1.0.0", `source = "git+https://example.org/gone?rev=${revision}#${revision}"`)));
   assert.equal(changed(git("1234"), git("5678")).updated[0].moved, true);
+  // The name was already known at the new place, and the old place is gone.
+  const place = (version, source) => ({ name: "alpha", version, source, checksum: null });
+  const both = [place("1.0.0", "registry+a"), place("2.0.0", "registry+b")];
+  assert.equal(changed(both, [both[1], place("2.1.0", "registry+b")]).updated[0].moved, true);
+  assert.equal(changed(both, [...both, place("2.1.0", "registry+b")]).updated[0].moved, false);
 });
 
 test("a release stands out if something in it needs a look", () => {
@@ -87,6 +92,17 @@ test("an incomplete answer isn't taken for an empty one", async () => {
   await assert.rejects(lockedAt(github("broken"), one, commit), /unexpected form/);
   assert.equal(closely(await details(github(good, { associatedPullRequests: { nodes: [] } }), one, about, from)), false);
   await assert.rejects(details(github(good, null), one, about, from), /doesn't tell the pull requests/);
+});
+
+test("the tools of a workflow from another commit are compared too", async () => {
+  const program = "3".repeat(40), old = "4".repeat(40);
+  const names = ["mise.toml", ".cargo/config.toml", "Cargo.lock", "src/main.rs"];
+  const github = { read: async (_, path) => ({ truncated: false, tree: path.startsWith(`git/trees/${program}`) || path.startsWith(`git/trees/${old}`)
+    ? names.filter((name) => name !== "Cargo.lock" || path.includes(program)).map((name) => ({ type: "blob", mode: "100644", path: name, sha: path.slice(10, 50) })) : [],
+  status: "identical", total_commits: 0, commits: [], files: [] }) };
+  const found = await details(github, { name: "example/widget", id: 1 }, { commit, program, name: "1.0.0" }, { commit: "1".repeat(40), program: old, kind: "confirmed" });
+  assert.deepEqual(found.setup.files.map(({ path }) => path), [".cargo/config.toml", "mise.toml"]);
+  assert.equal(closely(found), true);
 });
 
 test("the last release is found behind many others", async () => {

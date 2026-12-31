@@ -179,7 +179,7 @@ function changes({ found, about, repository }) {
   const other = files.other.length + files.more;
   return html`${files.workflows.length > 0 && html`<section><h2>Workflows</h2>${fileList(files.workflows)}</section>`}
     ${setup && html`<section><h2>The workflow itself</h2><p>It runs from commit ${commitLink(repository, about.program)}, not from the release. ${setup.files.length
-      ? html`Since ${setup.from ? commitLink(repository, setup.from) : "the beginning"}, these files changed there:` : "No workflow or release file changed there since the last time."}</p>${fileList(setup.files)}
+      ? html`Since ${setup.from ? commitLink(repository, setup.from) : "the beginning"}, these files changed there:` : "No workflow, release or tool file changed there since the last time."}</p>${fileList(setup.files)}
       ${setup.from && setup.files.length > 0 && html`<p><a href="${github}${repository.name}/compare/${setup.from}...${about.program}">Changes on GitHub</a></p>`}</section>`}
     ${files.release.length > 0 && html`<section><h2>Files for releases</h2>${fileList(files.release)}</section>`}
     <section><h2>Dependencies</h2>${packages.added.length > 0 && html`<h3>New</h3>${packageList(packages.added)}`}
