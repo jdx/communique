@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::api::ReleaseText;
+use super::api::{ReleaseInfo, ReleaseText};
 use super::crates::{Cargo, join};
 use super::draft::{self, Packslip, State, is_packslip};
 use super::files::FileList;
@@ -67,13 +67,7 @@ pub(super) async fn publish_with(
         }
         State::Draft(release) => {
             draft::check_branch(api, &target).await?;
-            if release.target_commitish != target.commit {
-                return Err(Error::GitHub(format!(
-                    "the draft of {} is for {}, not for {}",
-                    target.tag, release.target_commitish, target.commit
-                )));
-            }
-            draft::check_files(release, &files)?;
+            check_draft(release, &files, &target)?;
             check_packslips(api, &state, &files, &target, opts, packslip).await?;
         }
         State::Nothing if files.len() > 0 => {
@@ -143,6 +137,10 @@ pub(super) async fn publish_with(
     };
     cargo.publish(&missing).await?;
     if let Some(draft) = draft {
+        // The crates took a while. The packslip needs no second look, because
+        // the checksums cover it.
+        let draft = api.release(draft.id).await?;
+        check_draft(&draft, &files, &target)?;
         let release = api
             .publish_draft_release(&draft, &target.commit, target.is_prerelease(), &text)
             .await
@@ -179,6 +177,16 @@ pub(super) async fn publish_with(
         outcome.release_url.as_deref().unwrap_or_default()
     );
     Ok(outcome)
+}
+
+fn check_draft(release: &ReleaseInfo, files: &FileList, target: &Target) -> Result<()> {
+    if release.target_commitish != target.commit {
+        return Err(Error::GitHub(format!(
+            "the draft of {} is for {}, not for {}",
+            target.tag, release.target_commitish, target.commit
+        )));
+    }
+    draft::check_files(release, files)
 }
 
 /// cargo packs what is checked out, not what the commit option says.
