@@ -7,6 +7,7 @@ import { Challenge, initSync } from "../build/communique_release_site.js";
 import { publishedBy } from "./crates.js";
 import { DAY, FIXED, MOST, answerFor, keyOf, releaseName, subject } from "./gate.js";
 import { GitHub } from "./github.js";
+import { visible } from "./html.js";
 import { CRATES_IO } from "./lockfile.js";
 import { sameRun } from "./oidc.js";
 import { Problem, must } from "./problem.js";
@@ -660,7 +661,7 @@ export class ReleaseDesk extends DurableObject {
     must(versions.length, "the newest release has no dependencies in a Cargo.lock");
     return {
       ...this.ask({ action: "baseline", versions, origin: `${repository.name} ${newest.name}` }),
-      covers: `${versions.length} versions from ${repository.name} ${newest.name}`,
+      covers: visible(`${versions.length} versions from ${repository.name} ${newest.name}`),
     };
   }
 
@@ -789,6 +790,6 @@ export class ReleaseDesk extends DurableObject {
         return { run, environment, state: "failed", why: error instanceof Problem ? error.message : "the site failed" };
       }
     }));
-    return { key, repository: name, name: about.name, commit: about.commit, jobs };
+    return { key, repository: name, name: visible(about.name), commit: about.commit, jobs };
   }
 }

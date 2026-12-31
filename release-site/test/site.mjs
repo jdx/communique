@@ -68,7 +68,10 @@ export async function serve(hub, { settings = {}, passkey } = {}) {
   config.access = { dev: { aud: "test", identity: { email: "owner@example.org" } } };
   writeFileSync(join(dir, "wrangler.jsonc"), JSON.stringify(config));
   const app = generateKeyPairSync("rsa", { modulusLength: 2048 });
+  // Another site could already use this port, such as the demo.
+  const ready = randomBytes(16).toString("hex");
   const vars = {
+    READY: ready,
     ORIGIN: origin, OWNER: "owner@example.org", ACCOUNTS: "example", APP_ID: "8",
     APP_KEY: app.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"),
     WEBHOOK_SECRET: secret, STATUS_KEY: statusKey, PASSKEY: passkey ?? (await enroll()).passkey,
@@ -77,17 +80,22 @@ export async function serve(hub, { settings = {}, passkey } = {}) {
   writeFileSync(join(dir, ".dev.vars"), Object.entries(vars).map(([name, value]) => `${name}='${value}'`).join("\n"));
   const child = spawn("wrangler", ["dev", "--local", "--port", String(port), "--inspector-port", String(port + 1000)],
     { cwd: dir, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
+  const closed = once(child, "close");
   let log = "";
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (log += chunk));
   const site = { ...client(), log: () => log, stop: async () => {
-    const closed = once(child, "close");
     child.kill();
     await closed;
     rmSync(dir, { recursive: true, force: true });
   } };
-  for (let i = 0; i < 100; i++) {
-    if (await fetch(origin + "/page.css").then(() => true, () => false)) break;
-    if (child.exitCode !== null) throw new Error("wrangler stopped: " + log);
+  for (let i = 0, others = 0; ; i++) {
+    const said = await fetch(origin + "/test/ready").then((response) => response.text(), () => null);
+    if (said === ready) break;
+    if (said !== null) others++;
+    if (others > 10 || child.exitCode !== null || i === 250) {
+      await site.stop();
+      throw new Error(others ? `something else already uses ${origin}` : "wrangler didn't start: " + log);
+    }
     await delay(300);
   }
   await site.test("hub", { jwks, ...hub });

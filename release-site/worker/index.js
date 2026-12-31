@@ -9,6 +9,7 @@ import css from "./page.css" with { type: "text" };
 import script from "./page-script.js" with { type: "text" };
 import enrollScript from "./enroll-script.js" with { type: "text" };
 import { isCommit } from "./gate.js";
+import { visible } from "./html.js";
 import { reporter, verifyToken } from "./oidc.js";
 import { enrollPage, frame, listPage, problemPage, releasePage, setupPage, vettedPage } from "./pages.js";
 import { Problem, must } from "./problem.js";
@@ -205,7 +206,7 @@ export default {
       if (url.pathname.startsWith("/api/")) return await api(request, env, url);
       return await owner(request, env, ctx, url);
     } catch (error) {
-      if (error instanceof Problem) return json({ error: error.message }, error.status);
+      if (error instanceof Problem) return json({ error: visible(error.message) }, error.status);
       console.error("failed:", error?.name);
       return json({ error: "the site failed" }, 500);
     }
