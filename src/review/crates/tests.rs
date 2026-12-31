@@ -270,6 +270,27 @@ fn files_that_take_much_memory_are_not_read() {
 }
 
 #[test]
+fn long_paths_are_cut() {
+    let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut builder = tar::Builder::new(gzip);
+    let mut header = tar::Header::new_gnu();
+    header.set_size(1);
+    header.set_entry_type(Regular);
+    let path = format!("a-1.0.0/{}lib.rs", "folder/".repeat(MAX_PATH));
+    builder
+        .append_data(&mut header, path, b"x".as_slice())
+        .unwrap();
+    let content = builder.into_inner().unwrap().finish().unwrap();
+    let Ok(files) = unpack(&content, &package("a", "1.0.0", &content)) else {
+        panic!("can't be unpacked");
+    };
+    assert!(files.files.is_empty());
+    let (path, reason) = &files.odd[0];
+    assert!(path.len() < MAX_PATH + 10);
+    assert_eq!(*reason, "the path is too long");
+}
+
+#[test]
 fn two_names_for_the_same_file_are_noticed() {
     let names = ["a-1.0.0/src/lib.rs", "a-1.0.0/src/.//lib.rs"];
     for (first, second) in [(names[0], names[1]), (names[1], names[0])] {

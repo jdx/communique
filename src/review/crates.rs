@@ -24,6 +24,8 @@ const MAX_DOWNLOAD: usize = 20_000_000;
 const MAX_UNPACKED: u64 = 100_000_000;
 /// What to read of one crate, at most.
 const MAX_TEXT: usize = 2_000_000;
+/// Longer paths are cut and their files not read. Findings keep them in memory.
+const MAX_PATH: usize = 1000;
 /// How many findings the check for hidden characters lists for one crate.
 const MAX_FINDINGS: usize = 100;
 /// The same as `MAX_TEXT` for all crates together, which are kept in memory.
@@ -500,7 +502,12 @@ fn unpack(archive: &[u8], package: &Package) -> std::result::Result<Files, Probl
         }
         // Different names can mean the same file when cargo unpacks them.
         let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
-        let path = parts.collect::<Vec<_>>().join("/");
+        let mut path = parts.collect::<Vec<_>>().join("/");
+        if path.len() > MAX_PATH {
+            path.truncate(path.floor_char_boundary(MAX_PATH));
+            odd.push((path + "…", "the path is too long"));
+            continue;
+        }
         if path.split(['/', '\\']).any(|part| part == "..") || path.contains('\\') {
             odd.push((path, "an unusual path"));
             continue;
