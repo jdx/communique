@@ -2,7 +2,9 @@
 //! communique's MCP server the way the real one does.
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
+#[path = "../src/stand_in.rs"]
+mod stand_in;
+
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
 use std::time::Duration;
@@ -102,9 +104,7 @@ impl Setup {
         let (repo, bin) = (dir.path().join("repo"), dir.path().join("bin"));
         std::fs::create_dir(&repo).unwrap();
         std::fs::create_dir(&bin).unwrap();
-        let claude = bin.join("claude");
-        std::fs::write(&claude, FAKE_CLAUDE).unwrap();
-        std::fs::set_permissions(&claude, std::fs::Permissions::from_mode(0o755)).unwrap();
+        stand_in::write(&bin.join("claude"), FAKE_CLAUDE);
         std::fs::write(bin.join("scenario"), scenario).unwrap();
 
         let git = |args: &[&str]| {

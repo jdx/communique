@@ -2,7 +2,9 @@
 //! `claude` program.
 #![cfg(unix)]
 
-use std::os::unix::fs::PermissionsExt;
+#[path = "../src/stand_in.rs"]
+mod stand_in;
+
 use std::path::PathBuf;
 use std::process::Output;
 use std::sync::atomic::{AtomicUsize, Ordering};
@@ -87,10 +89,8 @@ impl Setup {
 
     fn scenario(&self, name: &str) {
         let bin = self.dir.path().join("bin");
-        let program = bin.join("claude");
         let script = FAKE_CLAUDE.replace("SECRET", SECRET);
-        std::fs::write(&program, script).unwrap();
-        std::fs::set_permissions(&program, std::fs::Permissions::from_mode(0o755)).unwrap();
+        stand_in::write(&bin.join("claude"), &script);
         std::fs::write(bin.join("scenario"), name).unwrap();
     }
 
