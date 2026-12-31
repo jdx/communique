@@ -2,6 +2,7 @@
 # Write the title and the notes of a release into a new folder.
 #   notes.sh check   look at the inputs, before anything is checked out
 #   notes.sh write
+#   notes.sh show    send the notes in NOTES_DIR to the release site
 set -euo pipefail
 
 fail() {
@@ -13,6 +14,13 @@ if [[ $1 == check ]]; then
   [[ -n $INPUT_TAG ]] || fail "tag is required"
   # A branch or a tag could move between the jobs of a release.
   [[ $INPUT_COMMIT =~ ^[0-9a-f]{40}$ ]] || fail "commit must be a full commit hash, got: $INPUT_COMMIT"
+  exit
+fi
+
+if [[ $1 == show ]]; then
+  jq -n --arg commit "$INPUT_COMMIT" --rawfile title "$NOTES_DIR/title.txt" --rawfile text "$NOTES_DIR/notes.md" \
+    '{kind: "notes", commit: $commit, state: "done", title: ($title | rtrimstr("\n")), text: $text}' |
+    "$(dirname "$0")/site.sh" send reports
   exit
 fi
 

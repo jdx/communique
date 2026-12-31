@@ -1,0 +1,37 @@
+name: communique release crates
+description: Compile the crates of a release in a job without secrets, for release-publish
+author: jdx
+
+branding:
+  icon: package
+  color: purple
+
+inputs:
+  commit:
+    description: Full hash of the release commit (default is the commit of the workflow run)
+    default: ${{ github.sha }}
+  packages:
+    description: Packages to compile, separated by spaces or new lines. Name those with a new version if others keep theirs (default is what `cargo package` takes)
+    required: false
+
+outputs:
+  sums:
+    description: Checksums of the crates in the format of `sha256sum`, for the input `crates` of release-publish
+    value: ${{ steps.pack.outputs.sums }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/crates.sh" check'
+      env:
+        INPUT_COMMIT: ${{ inputs.commit }}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ inputs.commit }}
+        persist-credentials: false
+    - id: pack
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/crates.sh" pack'
+      env:
+        INPUT_PACKAGES: ${{ inputs.packages }}

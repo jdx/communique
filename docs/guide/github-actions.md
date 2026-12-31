@@ -183,7 +183,8 @@ workflow and the format.
 its crates and that draft, and
 `communique release finish` merges it back. The guide "Release
 Branches" describes them. There is an action for each, and `release-notes` writes the
-notes in between. Each installs one exact, released communiqué version.
+notes in between. Each installs one exact, released communiqué version. Two more do small
+steps of a publishing workflow without communiqué: `release-commit` and `release-crates`.
 
 ### `release-start`
 
@@ -278,6 +279,49 @@ built-in token for this, so the `token` needs no access to actions. The workflow
   repeated its run. That continues a release whose publishing never started. The
   workflow must not publish anything twice.
 
+### `release-commit`
+
+The first job of a workflow that publishes a release branch. It finds the commit, says
+whether there is anything to publish, and tells your [release site](./release-site.md) about
+it, if you have one:
+
+```yaml
+  plan:
+    if: github.ref == 'refs/heads/main'
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # signs in to the release site
+    outputs:
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.release.outputs.commit }}
+      publish: ${{ steps.release.outputs.publish }}
+    steps:
+      - uses: jdx/communique/release-commit@v1.18.0
+        id: release
+        with:
+          branch: ${{ inputs.branch }}
+          site: https://releases.example.org
+```
+
+Let all other jobs need this one and use its `commit`, because the branch can move. Give the
+jobs that publish `if: needs.plan.outputs.publish == 'true'`. It is `false` once the tag
+exists, for example after somebody resolved a conflict on the branch. Such a run only has to
+test the branch and merge it back.
+
+The step fails if the newest commit of the branch isn't the one that `release start` made, or
+if the site refuses it. So it doesn't fit if your release adds a commit of its own to the
+branch.
+
+| Input | Description |
+|-------|-------------|
+| `branch` | The release branch. Required |
+| `site` | Address of the release site, without a path. Needs `id-token: write` |
+| `tag` | Name of the tag, if `release.tag` isn't the default. Write the version as `{version}` |
+| `token` | Token for reading the branch and the tags. The default is the built-in one |
+
+The outputs are `version`, `tag`, `commit` and `publish`.
+
 ### `release-notes`
 
 Write the notes before the release is published, and save them for the job that
@@ -338,6 +382,7 @@ out `id-token: write`.
 | `tag` | Tag of the release. It doesn't have to exist yet. Required |
 | `commit` | Full hash of the release commit. The default is the commit of the workflow run. If the tag exists on another commit, the step fails |
 | `package` | [Package](./configuration.md#package-releases) to write the notes for |
+| `site` | Address of your [release site](./release-site.md), which then shows the notes. Needs `id-token: write` |
 | `footer` | Markdown file from the release commit to add at the end, such as a note about sponsors. If the model copied it from earlier notes, everything from its first heading on is removed first |
 | `artifact` | Name of the artifact. The default is `notes` |
 | `token` | Token for reading commits, issues and pull requests. The default is the built-in one |
@@ -464,20 +509,10 @@ compiled in a job without any secrets:
     outputs:
       sums: ${{ steps.pack.outputs.sums }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: jdx/communique/release-crates@v1.18.0
+        id: pack
         with:
-          ref: ${{ needs.plan.outputs.commit }}
-          persist-credentials: false
-      - id: pack
-        run: |
-          # Only if every crate gets a new version. Otherwise name the ones
-          # that do: cargo package --locked -p one -p two
-          cargo package --workspace --locked
-          {
-            echo 'sums<<END'
-            (cd target/package && sha256sum -- *.crate)
-            echo END
-          } >> "$GITHUB_OUTPUT"
+          commit: ${{ needs.plan.outputs.commit }}
 
   publish:
     needs: [plan, test, crates, stage]
@@ -501,8 +536,14 @@ compiled in a job without any secrets:
           signer: .github/workflows/release.yml@refs/heads/main
 ```
 
-`plan` and `test` stand for jobs of your own: they give out the full hash of the
-release commit, and test it. `stage` is the job from above. Pass checksums as job
+`release-crates` checks out the commit, runs `cargo package --locked`, and gives out the
+checksums. Without `packages`, cargo takes the package at the top of the repository, or the
+default members of a workspace. If only some crates have a new version, name those:
+`packages: one two`. Keep the job for this alone, because the build scripts of all
+dependencies run in it.
+
+`plan` is the job with [`release-commit`](#release-commit), and `test` stands for a job of
+your own that tests the commit. `stage` is the job from above. Pass checksums as job
 outputs, as here. A file that was replaced later is noticed that way.
 
 **Token and permissions:** the `token` needs write access to contents. It makes the

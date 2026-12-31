@@ -393,4 +393,116 @@ if grep -q "a leak" "$dir/log" "$dir/summary" "$dir/output"; then
   echo "a finding was shown"
   exit 1
 fi
+
+# site.sh, and notes.sh show
+cat >"$dir/bin/curl" <<'STUB'
+#!/usr/bin/env bash
+url=${!#}
+if [[ $url == https://token.example/* ]]; then
+  echo "$url $*" >>"$ARGS_FILE"
+  echo '{"value":"signed-in"}'
+else
+  echo "$url $*" >>"$ARGS_FILE"
+  cat >"$BODY_FILE"
+  printf '{"answer":true}\n%s' "${STUB_STATUS:-201}"
+  exit "${STUB_EXIT:-0}"
+fi
+STUB
+chmod +x "$dir/bin/curl"
+site() {
+  : >"$dir/args"
+  env PATH="$dir/bin:$PATH" ARGS_FILE="$dir/args" BODY_FILE="$dir/body" INPUT_SITE=https://releases.example.org \
+    ACTIONS_ID_TOKEN_REQUEST_URL='https://token.example/?a=b' ACTIONS_ID_TOKEN_REQUEST_TOKEN=runner "$@" >"$dir/log" 2>&1
+}
+site "$scripts/site.sh" check
+[[ ! -s $dir/args ]]
+for bad in INPUT_SITE=http://releases.example.org INPUT_SITE=https://releases.example.org/x INPUT_SITE= \
+  ACTIONS_ID_TOKEN_REQUEST_URL= ACTIONS_ID_TOKEN_REQUEST_TOKEN=; do
+  if site "$bad" "$scripts/site.sh" check; then
+    echo "$bad should be refused"
+    exit 1
+  fi
+  expect "$dir/log" "::error::"
+done
+
+mkdir "$dir/shown"
+echo 'v1.3.0: "Better"' >"$dir/shown/title.txt"
+printf -- '- one\n- two\n' >"$dir/shown/notes.md"
+site INPUT_SITE=https://releases.example.org/ INPUT_COMMIT="$commit" NOTES_DIR="$dir/shown" "$scripts/notes.sh" show
+expect "$dir/args" "https://token.example/?a=b&audience=https://releases.example.org "
+expect "$dir/args" "https://releases.example.org/api/v1/reports "
+expect "$dir/args" "Bearer signed-in"
+expect "$dir/log" "::add-mask::signed-in"
+jq -e --arg commit "$commit" '. == {kind: "notes", commit: $commit, state: "done",
+  title: "v1.3.0: \"Better\"", text: "- one\n- two\n"}' "$dir/body" >/dev/null
+for bad in STUB_EXIT=7 STUB_STATUS=403 STUB_STATUS=302 STUB_STATUS=200; do
+  if site "$bad" "$scripts/site.sh" send releases <<<'{}'; then
+    echo "$bad should fail the step"
+    exit 1
+  fi
+  expect "$dir/log" "::error::"
+done
+
+# commit.sh
+cat >"$dir/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+case $* in
+*/git/ref/heads/release/1.3.0*) echo "$STUB_COMMIT" ;;
+*/git/matching-refs/tags/*) printf '%b' "${STUB_TAGS:-}" ;;
+*"/commits/$STUB_COMMIT"*)
+  jq -n --arg message "${STUB_MESSAGE-$'chore: release\n\nRelease-source: abc\n'}" --arg parents "${STUB_PARENTS-abc}" \
+    '{commit: {message: $message}, parents: ($parents | split(" ") | map({sha: .}))}'
+  ;;
+*) exit 1 ;;
+esac
+STUB
+chmod +x "$dir/bin/gh"
+commit_of() {
+  : >"$dir/output"
+  env PATH="$dir/bin:$PATH" GITHUB_REPOSITORY=o/r GITHUB_OUTPUT="$dir/output" STUB_COMMIT="$commit" \
+    INPUT_BRANCH=release/1.3.0 INPUT_TAG='v{version}' "$@" "$scripts/commit.sh" >"$dir/log" 2>&1
+}
+commit_of STUB_TAGS='refs/tags/v1.3.0-beta.1\n'
+[[ $(cat "$dir/output") == $'version=1.3.0\ntag=v1.3.0\ncommit='"$commit"$'\npublish=true' ]]
+# After the release, only the merge is left. Somebody may have solved a conflict.
+commit_of STUB_TAGS='refs/tags/tool-1.3.0\n' INPUT_TAG='tool-{version}' STUB_MESSAGE='Merge main'
+expect "$dir/output" "tag=tool-1.3.0"
+expect "$dir/output" "publish=false"
+for bad in STUB_PARENTS=def STUB_PARENTS='abc def' INPUT_BRANCH=main INPUT_BRANCH=release/1 INPUT_BRANCH='release/1.3.0;x' INPUT_BRANCH=release/9.9.9 \
+  INPUT_TAG=v1 STUB_MESSAGE='Merge main' STUB_COMMIT=; do
+  if commit_of "$bad"; then
+    echo "$bad should be refused"
+    exit 1
+  fi
+  [[ ! -s $dir/output ]]
+done
+
+# crates.sh
+cat >"$dir/bin/cargo" <<'STUB'
+#!/usr/bin/env bash
+[[ $1 == package ]] || exit 0
+printf '[%s]' "$@" >"$ARGS_FILE"
+while [[ $1 != --target-dir ]]; do shift; done
+mkdir -p "$2/package"
+echo one >"$2/package/one-1.0.0.crate"
+echo two >"$2/package/two-1.0.0.crate"
+STUB
+chmod +x "$dir/bin/cargo"
+crates() {
+  : >"$dir/output"
+  env PATH="$dir/bin:$PATH" ARGS_FILE="$dir/args" GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir" "$@" >"$dir/log" 2>&1
+}
+crates INPUT_COMMIT="$commit" "$scripts/crates.sh" check
+if crates INPUT_COMMIT=main "$scripts/crates.sh" check; then
+  echo "a branch should be refused"
+  exit 1
+fi
+crates "$scripts/crates.sh" pack
+if grep -q -- --package= "$dir/args"; then
+  echo "no package was named"
+  exit 1
+fi
+[[ $(grep -c '  \(one\|two\)-1.0.0.crate$' "$dir/output") == 2 ]]
+crates INPUT_PACKAGES=$'one  two\nthree' "$scripts/crates.sh" pack
+expect "$dir/args" '[--package=one][--package=two][--package=three]'
 echo "ok"

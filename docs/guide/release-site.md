@@ -196,25 +196,13 @@ jobs:
       contents: read
       id-token: write
     outputs:
-      commit: ${{ steps.state.outputs.commit }}
+      commit: ${{ steps.release.outputs.commit }}
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      - uses: jdx/communique/release-commit@v1.18.0
+        id: release
         with:
-          ref: refs/heads/${{ inputs.branch }}
-          persist-credentials: false
-      - id: state
-        shell: bash
-        env:
-          SITE: https://releases.example.org
-          BRANCH: ${{ inputs.branch }}
-        run: |
-          commit=$(git rev-parse HEAD)
-          token=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
-            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$SITE" | jq -r .value)
-          jq -n --arg commit "$commit" --arg ref "refs/heads/$BRANCH" '{commit: $commit, ref: $ref}' |
-            curl --fail-with-body -sS --retry 3 -H "Authorization: Bearer $token" \
-              --data-binary @- "$SITE/api/v1/releases"
-          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+          branch: ${{ inputs.branch }}
+          site: https://releases.example.org
 
   publish:
     needs: plan
@@ -236,6 +224,17 @@ Two things matter here:
 The site only accepts it if the branch or tag is at that commit right now, and only from
 [some workflows](#which-workflows-can-send-something). They need no entry in the settings.
 
+The action takes branches that [`release start`](./release-branches.md) made. For anything
+else, send the statement yourself:
+
+```sh
+token=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+  "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$SITE" | jq -r .value)
+jq -n --arg commit "$COMMIT" --arg ref "refs/heads/$BRANCH" '{commit: $commit, ref: $ref}' |
+  curl --fail-with-body -sS --retry 3 -H "Authorization: Bearer $token" \
+    --data-binary @- "$SITE/api/v1/releases"
+```
+
 A run can't change what it has said, also if you repeat it. If the branch has moved, start
 a new run. Make the statement in the first job, and let all others need it: any job of this
 workflow with `id-token: write` could make it otherwise.
@@ -246,7 +245,9 @@ what it publishes, and the confirmation only counts for that one attempt.
 ## Send notes and a review
 
 For a review by Claude, use the action
-[`release-review`](./review.md#in-a-workflow). It sends everything below by itself.
+[`release-review`](./review.md#in-a-workflow), and for notes
+[`release-notes`](./github-actions.md#release-notes). With the input `site`, both send
+everything below by themselves.
 
 Jobs can send release notes and a review. They are only shown to you. **Nothing that a job
 sends can confirm a release.**
