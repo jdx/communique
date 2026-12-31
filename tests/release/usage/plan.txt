@@ -1,0 +1,47 @@
+usage 8.0.0 from 0123456789, tag v8.0.0
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (8 jobs)
+  usage      x86_64-unknown-linux-gnu    ubuntu-latest   cross    check runs
+  usage      x86_64-unknown-linux-musl   ubuntu-latest   cross    check runs
+  usage      aarch64-unknown-linux-gnu   ubuntu-latest   cross    check can't run here
+  usage      aarch64-unknown-linux-musl  ubuntu-latest   cross    check can't run here
+  usage      x86_64-pc-windows-msvc      windows-latest  cargo    check runs
+  usage      aarch64-pc-windows-msvc     windows-latest  cargo    check can't run here
+  usage-mac  universal-apple-darwin      macos-latest    command  check runs
+
+Crates (10, in one job)
+  usage-argv
+  usage-config
+  usage-derive
+  usage-validation
+  usage-rs
+  usage-lib
+  usage-dynamic
+  clap_usage
+  usage-test
+  usage-cli
+
+Files (13, 13 on GitHub)
+  usage-x86_64-unknown-linux-gnu.tar.gz    usage, usage.1
+  usage-x86_64-unknown-linux-musl.tar.gz   usage, usage.1
+  usage-aarch64-unknown-linux-gnu.tar.gz   usage, usage.1
+  usage-aarch64-unknown-linux-musl.tar.gz  usage, usage.1
+  usage-x86_64-pc-windows-msvc.zip         usage.exe, usage.1
+  usage-aarch64-pc-windows-msvc.zip        usage.exe, usage.1
+  usage-universal-apple-darwin.tar.gz      usage, usage.1; signed by sign.apple
+  usage.usage.kdl                          <out>/usage --usage-spec
+  usage.bash                               <out>/usage --completions bash
+  usage.zsh                                <out>/usage --completions zsh
+  usage.fish                               <out>/usage --completions fish
+  usage.powershell                         <out>/usage --completions powershell
+  packslip.sigstore.json                   for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  sign.apple         1 file signed as "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" and checked by Apple
+  2  notes              notes by the model
+  3  stage              GitHub draft with 13 files, including the packslip
+  4  publish.crates-io  10 crates to crates.io, without the versions it already has; can't be taken back from here on
+  5  publish.github     the GitHub release and its tag v8.0.0
+  6  finish             merge the release branch back

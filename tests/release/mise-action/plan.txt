@@ -1,0 +1,9 @@
+mise-action 5.8.0 from 0123456789, tag v5.8.0
+format 0 isn't stable yet and can change in any version
+
+Order
+  1  notes                  notes by the model
+  2  stage                  GitHub draft with 0 files
+  3  publish.github         the GitHub release and its tag v5.8.0; can't be taken back from here on
+  4  publish.github-action  move the tag v5 to this release, unless it is at a newer one
+  5  finish                 merge the release branch back

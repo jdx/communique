@@ -1,0 +1,7 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+
+[publish]
+github = {}
+github-action = { actions = ["action.yml"], major_tag = true }

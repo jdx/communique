@@ -1,0 +1,14 @@
+# arbitre v3.2.0
+arbitre_3.2.0_checksums.txt
+arbitre_3.2.0_darwin_amd64.tar.gz
+arbitre_3.2.0_darwin_arm64.tar.gz
+arbitre_3.2.0_freebsd_386.tar.gz
+arbitre_3.2.0_freebsd_amd64.tar.gz
+arbitre_3.2.0_linux_386.tar.gz
+arbitre_3.2.0_linux_amd64.tar.gz
+arbitre_3.2.0_linux_arm64.tar.gz
+arbitre_3.2.0_linux_armv6.tar.gz
+arbitre_3.2.0_windows_386.zip
+arbitre_3.2.0_windows_amd64.zip
+arbitre_3.2.0_windows_arm64.zip
+packslip.sigstore.json

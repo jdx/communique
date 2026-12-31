@@ -1,0 +1,159 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release {{ version }}"
+
+# Trained with a recorded profile, by the project's own script.
+[build.mise]
+type = "command"
+command = "scripts/release-build {{ target }} {{ out }}"
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "armv7-unknown-linux-gnueabihf",
+  "armv7-unknown-linux-musleabi",
+  "x86_64-unknown-freebsd",
+]
+on = { freebsd = { runner = "ubuntu-latest" } }
+
+# Windows is separate, because it only gets a zip.
+[build.mise-windows]
+type = "command"
+command = "scripts/release-build {{ target }} {{ out }}"
+bins = ["mise"]
+targets = ["x86_64-pc-windows-msvc", "aarch64-pc-windows-msvc"]
+
+[build.extras]
+type = "command"
+command = "scripts/release-extras {{ version }} {{ out }}"
+targets = ["any"]
+runner = "ubuntu-latest"
+files = ["install.sh", "install.ps1", "mise.skill.tar.gz"]
+
+[archive.mise]
+builds = ["mise"]
+name = "mise-{{ tag }}-{{ platform }}"
+format = "tar.gz"
+dir = "mise"
+files = [
+  { from = "README.md", to = "README.md" },
+  "LICENSE",
+  { from = "man/man1/mise.1", to = "man/man1/mise.1" },
+  "share/fish/vendor_conf.d/mise-activate.fish",
+]
+platforms = {
+  aarch64-apple-darwin = "macos-arm64",
+  x86_64-apple-darwin = "macos-x64",
+  x86_64-unknown-linux-gnu = "linux-x64",
+  x86_64-unknown-linux-musl = "linux-x64-musl",
+  aarch64-unknown-linux-gnu = "linux-arm64",
+  aarch64-unknown-linux-musl = "linux-arm64-musl",
+  armv7-unknown-linux-gnueabihf = "linux-armv7",
+  armv7-unknown-linux-musleabi = "linux-armv7-musl",
+  x86_64-unknown-freebsd = "freebsd-x64",
+}
+
+[archive.xz]
+builds = ["mise"]
+name = "mise-{{ tag }}-{{ platform }}"
+format = "tar.xz"
+dir = "mise"
+files = [
+  { from = "README.md", to = "README.md" },
+  "LICENSE",
+  { from = "man/man1/mise.1", to = "man/man1/mise.1" },
+  "share/fish/vendor_conf.d/mise-activate.fish",
+]
+platforms = {
+  aarch64-apple-darwin = "macos-arm64",
+  x86_64-apple-darwin = "macos-x64",
+  x86_64-unknown-linux-gnu = "linux-x64",
+  x86_64-unknown-linux-musl = "linux-x64-musl",
+  aarch64-unknown-linux-gnu = "linux-arm64",
+  aarch64-unknown-linux-musl = "linux-arm64-musl",
+  armv7-unknown-linux-gnueabihf = "linux-armv7",
+  armv7-unknown-linux-musleabi = "linux-armv7-musl",
+  x86_64-unknown-freebsd = "freebsd-x64",
+}
+
+[archive.zst]
+builds = ["mise"]
+name = "mise-{{ tag }}-{{ platform }}"
+format = "tar.zst"
+dir = "mise"
+files = [
+  { from = "README.md", to = "README.md" },
+  "LICENSE",
+  { from = "man/man1/mise.1", to = "man/man1/mise.1" },
+  "share/fish/vendor_conf.d/mise-activate.fish",
+]
+platforms = {
+  aarch64-apple-darwin = "macos-arm64",
+  x86_64-apple-darwin = "macos-x64",
+  x86_64-unknown-linux-gnu = "linux-x64",
+  x86_64-unknown-linux-musl = "linux-x64-musl",
+  aarch64-unknown-linux-gnu = "linux-arm64",
+  aarch64-unknown-linux-musl = "linux-arm64-musl",
+  armv7-unknown-linux-gnueabihf = "linux-armv7",
+  armv7-unknown-linux-musleabi = "linux-armv7-musl",
+  x86_64-unknown-freebsd = "freebsd-x64",
+}
+
+[archive.zip]
+builds = ["mise-windows"]
+name = "mise-{{ tag }}-{{ platform }}"
+format = "zip"
+dir = "mise"
+files = ["README.md", "LICENSE"]
+platforms = {
+  x86_64-pc-windows-msvc = "windows-x64",
+  aarch64-pc-windows-msvc = "windows-arm64",
+}
+
+[archive.program]
+builds = ["mise", "mise-windows"]
+name = "mise-{{ tag }}-{{ platform }}"
+format = "binary"
+platforms = {
+  aarch64-apple-darwin = "macos-arm64",
+  x86_64-apple-darwin = "macos-x64",
+  x86_64-unknown-linux-gnu = "linux-x64",
+  x86_64-unknown-linux-musl = "linux-x64-musl",
+  aarch64-unknown-linux-gnu = "linux-arm64",
+  aarch64-unknown-linux-musl = "linux-arm64-musl",
+  armv7-unknown-linux-gnueabihf = "linux-armv7",
+  armv7-unknown-linux-musleabi = "linux-armv7-musl",
+  x86_64-unknown-freebsd = "freebsd-x64",
+  x86_64-pc-windows-msvc = "windows-x64",
+  aarch64-pc-windows-msvc = "windows-arm64",
+}
+
+[generate.mise]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "mise.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "mise.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "mise.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "mise.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+  "mise.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell" },
+}
+
+[checksums]
+file = "SHASUMS256.txt"
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+
+[sign.signpath]
+type = "external"
+archives = ["zip", "program"]
+on = ["windows"]
+
+[publish]
+github.files = ["archives", "generated", "checksums", "extras"]
+crates-io.packages = ["mise"]

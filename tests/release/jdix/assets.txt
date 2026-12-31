@@ -1,0 +1,13 @@
+# jdix v1.12.0
+SHA256SUMS
+jdix-aarch64-apple-darwin.tar.gz
+jdix-aarch64-unknown-linux-gnu.tar.gz
+jdix-aarch64-unknown-linux-musl.tar.gz
+jdix-x86_64-unknown-linux-gnu.tar.gz
+jdix-x86_64-unknown-linux-musl.tar.gz
+jdix.bash
+jdix.fish
+jdix.powershell
+jdix.usage.kdl
+jdix.zsh
+packslip.sigstore.json
