@@ -183,8 +183,8 @@ would appear in a changelog. It changes no file:
   breaking, whatever its type. Other types and dependency updates are left out, unless
   the update names a security advisory.
 - **`Part of #12` adds a number** to the entry of #12.
-- **A revert removes both changes** if no release had the first one. Otherwise it needs
-  an entry of its own.
+- **A revert removes both changes** if no release had the first one. If the revert has an
+  entry of its own, that one stays. A revert of something released always needs one.
 - **Removals that are due are named** on standard error. That's when the last release
   has reached the version in a `Removal:` line, or the last commit its date.
 
@@ -199,7 +199,8 @@ communique changelog preview v1.4.0 --from v1.2.0
 
 The command needs the full history. If the tags of your repository have names in front,
 such as `cli/v1.2.3`, the next release is compared with the last tag without a name. If
-there are only tags with different names, use `--from`.
+every tag has a name, and it's the same one, the last of them is used. If the names
+differ, use `--from`.
 
 ## Teach your coding agent
 

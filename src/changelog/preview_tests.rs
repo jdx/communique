@@ -255,6 +255,34 @@ fn a_revert_removes_what_no_release_had() {
 }
 
 #[test]
+fn git_itself_can_revert_a_revert() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)\n\n## Changelog\n\n- Added: One.\n");
+    git(&repo, &["revert", "--no-edit", "HEAD"]);
+    assert_eq!(body(&next(&repo)), "_No changes that users notice._\n");
+    // Newer versions of git call this one `Reapply`.
+    git(&repo, &["revert", "--no-edit", "HEAD"]);
+    assert_eq!(body(&next(&repo)), "### Added\n\n- One. (#1)\n");
+
+    let sha = crate::git::verify_ref(repo.path(), "HEAD").unwrap();
+    commit(
+        &repo,
+        &format!("Revert \"x\" (#2)\n\nThis reverts commit {sha}."),
+    );
+    let sha = crate::git::verify_ref(repo.path(), "HEAD").unwrap();
+    commit(
+        &repo,
+        &format!("Reapply \"feat: a (#1)\" (#3)\n\nThis reverts commit {sha}."),
+    );
+    commit(&repo, "Reapply \"dark\" theme on restart (#4)");
+    assert_eq!(
+        body(&next(&repo)),
+        "### Added\n\n- One. (#1)\n\n\
+         ### Changed\n\n- Reapply \"dark\" theme on restart (#4)\n"
+    );
+}
+
+#[test]
 fn a_merge_speaks_for_its_commits_only_with_a_section() {
     let repo = repo();
     git(&repo, &["branch", "-M", "main"]);

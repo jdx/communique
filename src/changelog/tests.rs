@@ -158,6 +158,8 @@ fn a_revert_needs_an_entry_only_after_a_release() {
         format!("This reverts commit {unreleased}."),
     ] {
         assert_report(&run(&repo, title, &body), Status::Ok, "never released");
+        let reapply = "Reapply \"feat: something\"";
+        assert_report(&run(&repo, reapply, &body), Status::Ok, "never released");
     }
     for body in [
         "Reverts jdx/example#1".to_string(),

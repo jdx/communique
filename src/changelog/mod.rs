@@ -388,7 +388,7 @@ fn need(root: &Path, change: &Change, kind: Option<&str>, only_dependencies: boo
     let Some(title) = change.title.as_deref().map(str::trim) else {
         return Ok(Need::Yes(String::new()));
     };
-    if title.starts_with("Revert \"") || kind.is_some_and(|k| k.eq_ignore_ascii_case("revert")) {
+    if is_revert(title, kind, &change.description) {
         let released = if let Some(found) = REVERTED_NUMBER.captures(&change.description)
             && let Ok(number) = found[1].parse()
         {
@@ -435,6 +435,15 @@ fn need(root: &Path, change: &Change, kind: Option<&str>, only_dependencies: boo
     Ok(Need::Yes(format!(
         "A change of the type `{kind}` needs one."
     )))
+}
+
+/// Whether this undoes another change. Git calls the revert of a revert `Reapply`, but
+/// people also use that word for something new.
+fn is_revert(title: &str, kind: Option<&str>, message: &str) -> bool {
+    title.starts_with("Revert \"")
+        || kind.is_some_and(|k| k.eq_ignore_ascii_case("revert"))
+        || (title.starts_with("Reapply \"")
+            && (REVERTED_COMMIT.is_match(message) || REVERTED_NUMBER.is_match(message)))
 }
 
 /// Compare the pull requests that a section names with the releases in git.

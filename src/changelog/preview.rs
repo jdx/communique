@@ -109,8 +109,7 @@ impl<'a> Change<'a> {
     }
 
     fn is_revert(&self) -> bool {
-        self.title.starts_with("Revert \"")
-            || self.kind.is_some_and(|k| k.eq_ignore_ascii_case("revert"))
+        super::is_revert(self.title, self.kind, &self.commit.message)
     }
 
     /// How a message names this change.
