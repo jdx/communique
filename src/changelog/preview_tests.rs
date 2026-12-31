@@ -266,6 +266,20 @@ fn a_merge_speaks_for_its_commits_only_with_a_section() {
         "{:?}",
         preview.left_out
     );
+
+    // Reverting a merge undoes everything that it brought in.
+    let sha = |name: &str| crate::git::verify_ref(repo.path(), name).unwrap();
+    let (second, first) = (sha("HEAD"), sha("HEAD^1"));
+    commit(
+        &repo,
+        &format!(
+            "Revert \"b\" (#3)\n\nThis reverts commit {second}, reversing\nchanges made to {first}."
+        ),
+    );
+    let text = body(&next(&repo));
+    assert!(!text.contains("Second") && text.contains("One."), "{text}");
+    commit(&repo, "Revert \"a\" (#4)\n\nReverts #1");
+    assert_eq!(body(&next(&repo)), "_No changes that users notice._\n");
 }
 
 #[test]
@@ -276,7 +290,7 @@ fn removals_are_due_when_a_release_reached_them() {
             &repo,
             &format!(
                 "feat: x (#{number})\n\n## Changelog\n\n\
-                 - Deprecated: Old {number}.\nUpgrade: y\nRemoval: {removal}\n"
+                 - Deprecated: Old {number}.\nUpgrade: y\n  Removal: {removal}\n"
             ),
         );
     };
@@ -287,6 +301,8 @@ fn removals_are_due_when_a_release_reached_them() {
         (4, "2000-01-01"),
         (5, "2999-01-01"),
         (6, "1.10.0"),
+        (9, "2.0.0-beta.1"),
+        (10, "2.1.0-1.2"),
     ] {
         deprecated(number, removal);
     }
@@ -299,12 +315,20 @@ fn removals_are_due_when_a_release_reached_them() {
     assert_eq!(due(&repo), [4]);
     commit(&repo, "feat!: x (#7)");
     repo.tag("v2.0.0");
-    assert_eq!(due(&repo), [1, 2, 4, 6]);
+    assert_eq!(due(&repo), [1, 2, 4, 6, 9]);
+    // The bullet can be indented, as the parser allows.
+    commit(
+        &repo,
+        "feat: x (#11)\n\n## Changelog\n\n  - Removed #1: Gone.\n",
+    );
+    assert_eq!(due(&repo), [2, 4, 6, 9]);
+    commit(&repo, "Revert \"feat: x\" (#12)\n\nReverts #11");
+    assert_eq!(due(&repo), [1, 2, 4, 6, 9]);
     commit(
         &repo,
         "feat: x (#8)\n\n## Changelog\n\n- Removed #2: Gone.\n",
     );
-    assert_eq!(due(&repo), [1, 4, 6]);
+    assert_eq!(due(&repo), [1, 4, 6, 9]);
     assert_eq!(
         body(&next(&repo)),
         "### Before you upgrade\n\n- **Removed:** Gone. (#8)\n"

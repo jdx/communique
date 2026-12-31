@@ -150,6 +150,8 @@ fn changelog(
     command: cli::ChangelogCommand,
     config: Option<&std::path::Path>,
 ) -> jdx_err::Result<()> {
+    use jdx_err::IntoDiagnostic;
+
     match command {
         cli::ChangelogCommand::Check(args) => {
             let event = std::env::var_os("GITHUB_EVENT_PATH")
@@ -168,8 +170,8 @@ fn changelog(
         cli::ChangelogCommand::Preview(args) => {
             let root = git::repo_root()?;
             let config = match config {
-                Some(path) => Config::load_from(path)?,
-                None => Config::load(&root)?,
+                Some(path) => Config::load_from(path).into_diagnostic()?,
+                None => Config::load(&root).into_diagnostic()?,
             };
             let defaults = config.and_then(|c| c.defaults).unwrap_or_default();
             let settings = forge::RepoSettings {

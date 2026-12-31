@@ -411,7 +411,7 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
 static PART_OF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^part of #([0-9]+)\.?$").unwrap());
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[@A-Za-z0-9_./-]+$").unwrap());
-static DATE: LazyLock<Regex> =
+pub(super) static DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$").unwrap());
 
 fn is_none(text: &str) -> bool {

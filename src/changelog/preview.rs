@@ -302,11 +302,19 @@ impl Preview {
                     .captures_iter(message)
                     .map(|c| find_commit(&c[1]));
                 let targets: Vec<Option<usize>> = numbers.chain(commits).collect();
+                let reason = format!("{} reverted it before a release", change.name());
                 for target in targets.iter().flatten().filter(|target| **target > i) {
-                    gone.insert(
-                        *target,
-                        format!("{} reverted it before a release", change.name()),
-                    );
+                    gone.insert(*target, reason.clone());
+                    // What a merge brought in is gone with it.
+                    if changes[*target].commit.is_merge {
+                        let sha = &changes[*target].commit.sha;
+                        let merged = history::merged_commits(root, sha)?;
+                        for (j, other) in changes.iter().enumerate().skip(*target + 1) {
+                            if merged.contains(&other.commit.sha) {
+                                gone.insert(j, reason.clone());
+                            }
+                        }
+                    }
                 }
                 // A release contains nothing of either.
                 if !written && !targets.is_empty() && targets.iter().all(Option::is_some) {
@@ -403,13 +411,18 @@ impl Preview {
         let last = last.or_else(|| self.from.as_deref().and_then(history::version));
         let reverted: HashSet<String> = self.left_out.iter().map(|l| l.commit.clone()).collect();
         let mut removed = HashSet::new();
-        for commit in history::commits_with_line(root, head, "^[-*+] Removed.*#[0-9]")? {
-            if let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit) {
+        for commit in history::commits_with_line(root, head, "^[[:space:]]*[-*+] Removed.*#[0-9]")?
+        {
+            // A removal that was undone doesn't count.
+            if !reverted.contains(&commit.sha)
+                && let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit)
+            {
                 removed.extend(section.entries.iter().filter_map(|e| e.announced_in));
             }
         }
-        for commit in history::commits_with_line(root, head, "^Removal:")? {
+        for commit in history::commits_with_line(root, head, "^[[:space:]]*Removal:")? {
             let change = Change::new(&commit);
+            // `Removed #123` needs the number, so a reminder without one would stay forever.
             let Some(number) = change.number else {
                 continue;
             };
@@ -423,7 +436,7 @@ impl Preview {
                 let Some(removal) = entry.removal else {
                     continue;
                 };
-                let due = if removal.contains('-') {
+                let due = if entry::DATE.is_match(&removal) {
                     removal.as_str() <= date
                 } else {
                     last.is_some_and(|last| numbers(&removal) <= numbers(last))
@@ -669,6 +682,8 @@ fn short(sha: &str) -> &str {
 /// The parts of a version, to compare it with another one.
 fn numbers(version: &str) -> Vec<u64> {
     let version = version.trim_start_matches('v');
+    // A finished release comes after its prereleases.
+    let version = version.split(['-', '+']).next().unwrap_or_default();
     let mut numbers: Vec<u64> = version
         .split(|c: char| !c.is_ascii_digit())
         .map_while(|part| part.parse().ok())
