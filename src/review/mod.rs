@@ -113,8 +113,8 @@ pub struct Options {
 struct Base {
     commit: String,
     name: String,
-    /// Whether somebody could have moved the tag since the release.
-    movable: bool,
+    /// Why somebody could have moved the tag since the release.
+    movable: Option<&'static str>,
 }
 
 pub async fn run(options: Options) -> jdx_err::Result<()> {
@@ -196,7 +196,8 @@ async fn prepare(
             Some(base) => Some(Base {
                 commit: repo.commit(&base.commit)?,
                 name: text::name(&base.name),
-                movable: base.kind.as_deref() != Some("confirmed"),
+                movable: (base.kind.as_deref() != Some("confirmed"))
+                    .then_some("The release site doesn't say that this commit was confirmed"),
             }),
             None => None,
         },
@@ -237,13 +238,16 @@ async fn review_commit(
     );
     let max_cost = settings.max_cost.unwrap_or(DEFAULT_MAX_COST);
     let (mut report, failure) = review(commit.into(), material, model, &payment, max_cost).await;
-    if let Some(base) = base.filter(|base| base.movable) {
+    if let Some(Base {
+        commit,
+        name,
+        movable: Some(reason),
+    }) = &base
+    {
         report.summary.push_str(&format!(
-            " It started at the tag {}, which is on {}. Nobody confirmed that commit, and the \
-             release isn't known to be immutable. So somebody could have moved its tag in order \
-             to hide changes.",
-            base.name,
-            &base.commit[..12]
+            " It started at the tag {name}, which is on {}. {reason}, so somebody could have moved \
+             its tag in order to hide changes.",
+            &commit[..12]
         ));
     }
     Ok((report, failure))
@@ -278,7 +282,7 @@ async fn find_base(
         return Ok(Some(Base {
             commit: repo.commit(name)?,
             name: text::name(name),
-            movable: false,
+            movable: None,
         }));
     }
     let forge = forge::resolve_repo(
@@ -329,7 +333,7 @@ async fn newest_release(client: &GitHubClient, repo: &Repo, commit: &str) -> Res
                 return Ok(Some(Base {
                     commit: repo.commit(found)?,
                     name: text::name(&release.tag_name),
-                    movable: !release.immutable,
+                    movable: (!release.immutable).then_some("That release isn't immutable"),
                 }));
             }
         }

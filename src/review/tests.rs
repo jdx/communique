@@ -67,7 +67,7 @@ async fn the_start_is_the_newest_published_release_on_another_commit() {
     let found = newest_release(&client, &repo, &commits[2]).await.unwrap();
     let found = found.unwrap();
     assert_eq!(
-        (found.name, found.commit, found.movable),
+        (found.name, found.commit, found.movable.is_some()),
         ("v2".into(), commits[1].clone(), true)
     );
 }

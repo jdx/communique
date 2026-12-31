@@ -536,7 +536,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         report["summary"]
             .as_str()
             .unwrap()
-            .contains("moved its tag")
+            .contains("doesn't say that this commit was confirmed")
     };
     assert!(!warns(&reports[1]));
 
