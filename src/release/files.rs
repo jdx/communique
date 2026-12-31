@@ -83,13 +83,15 @@ impl std::fmt::Display for FileList {
     }
 }
 
-/// GitHub renames files with other characters when they are uploaded.
+/// GitHub renames files with other characters, or with a period at either end,
+/// when they are uploaded.
 fn check_name(name: &str) -> Result<()> {
     let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-+".contains(&b);
-    if name.is_empty() || name.starts_with('.') || !name.bytes().all(allowed) {
+    if name.is_empty() || name.starts_with('.') || name.ends_with('.') || !name.bytes().all(allowed)
+    {
         return Err(Error::Parse(format!(
             "'{name}' can't be the name of a release file. Use letters, digits, '.', '_', '-' \
-             and '+', without a folder"
+             and '+', without a folder or a '.' at either end"
         )));
     }
     Ok(())
@@ -141,6 +143,8 @@ mod tests {
             format!("{sum}  dist/a"),
             format!("{sum}  .."),
             format!("{sum}  a b"),
+            format!("{sum}  .a"),
+            format!("{sum}  a.tar.gz."),
             format!("{sum} a"),
             "abc  a".into(),
             format!("{sum}  a\n{sum}  a"),
