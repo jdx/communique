@@ -76,6 +76,8 @@ labels = ["release"]
 | `title` | Title of the release commit and pull request | `chore: release {version}` |
 | `labels` | Labels for the release pull request | None |
 | `checks` | Names of the checks that a commit must have passed. An empty list takes the newest commit | The checks that `base` requires |
+| `every` | Shortest time between two scheduled releases, such as `"7d"`, `"12h"` or `"2w"`. Only for [`--if-due`](./release-branches.md#release-on-a-schedule) | None |
+| `types` | A scheduled release needs at least one commit of these types, such as `["feat", "fix"]`. Only for `--if-due` | All types |
 
 ## Resolution Order
 

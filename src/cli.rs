@@ -123,6 +123,10 @@ pub struct ReleaseStart {
     #[usage(long, effect = "destructive")]
     pub replace: bool,
 
+    /// Do nothing unless a release is due, by release.every and release.types in communique.toml
+    #[usage(long)]
+    pub if_due: bool,
+
     /// Run the version command and show the result without pushing anything
     #[usage(long, short = 'n')]
     pub dry_run: bool,
@@ -150,6 +154,14 @@ pub struct ReleaseFinish {
     /// Full hash of the commit whose checks passed; refuse if the release branch is at another one
     #[usage(long)]
     pub tested_commit: Option<String>,
+
+    /// Wait until the checks that the base branch requires have finished on the pull request
+    #[usage(long)]
+    pub wait: bool,
+
+    /// Give up waiting after this many minutes
+    #[usage(long, default = "30")]
+    pub wait_minutes: u64,
 
     /// Check the release and look for conflicts without merging
     #[usage(long, short = 'n')]

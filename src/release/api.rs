@@ -154,6 +154,31 @@ impl GitHubClient {
     /// example from two events, all of them count. A commit status doesn't say
     /// which app made it, so it can't stand in for a check of a certain app.
     pub async fn check_state(&self, sha: &str, check: &Check) -> Result<CheckState> {
+        let states = self.check_states(sha, check).await?;
+        for state in [CheckState::Failed, CheckState::Pending, CheckState::Skipped] {
+            if states.contains(&state) {
+                return Ok(state);
+            }
+        }
+        Ok(if states.is_empty() {
+            CheckState::Missing
+        } else {
+            CheckState::Passed
+        })
+    }
+
+    /// Like `check_state`, but once all runs have finished, the newest one
+    /// decides. An older one may have been cancelled in favor of it.
+    pub async fn newest_check_state(&self, sha: &str, check: &Check) -> Result<CheckState> {
+        let states = self.check_states(sha, check).await?;
+        if states.contains(&CheckState::Pending) {
+            return Ok(CheckState::Pending);
+        }
+        Ok(states.first().copied().unwrap_or(CheckState::Missing))
+    }
+
+    /// States of all runs of a check, newest first, and then of its commit status.
+    async fn check_states(&self, sha: &str, check: &Check) -> Result<Vec<CheckState>> {
         let mut path = format!(
             "/commits/{sha}/check-runs?filter=latest&check_name={}",
             encode_path(&check.name, false)
@@ -161,7 +186,9 @@ impl GitHubClient {
         if let Some(app) = check.app {
             path.push_str(&format!("&app_id={app}"));
         }
-        let runs = self.get_all(&path, Some("check_runs")).await?;
+        let mut runs = self.get_all(&path, Some("check_runs")).await?;
+        // Ids only grow.
+        runs.sort_by_key(|run| std::cmp::Reverse(run["id"].as_u64()));
         let mut states: Vec<_> = runs
             .iter()
             .map(|run| match run["conclusion"].as_str() {
@@ -187,16 +214,7 @@ impl GitHubClient {
                     _ => CheckState::Failed,
                 }),
         );
-        for state in [CheckState::Failed, CheckState::Pending, CheckState::Skipped] {
-            if states.contains(&state) {
-                return Ok(state);
-            }
-        }
-        Ok(if states.is_empty() {
-            CheckState::Missing
-        } else {
-            CheckState::Passed
-        })
+        Ok(states)
     }
 
     /// Pull requests from this repository's own branches, never from a fork.

@@ -2,11 +2,12 @@
 
 use std::time::Duration;
 
-use super::api::Merge;
+use super::api::{Check, CheckState, Merge};
 use super::{Context, Outcome, PublishedRelease, Status, branch_for, is_version, short};
 use crate::error::{Error, Result};
 
 const MERGE_ATTEMPTS: usize = 5;
+const POLL: Duration = Duration::from_millis(if cfg!(test) { 20 } else { 30_000 });
 
 #[derive(Debug, Default)]
 pub struct FinishOptions {
@@ -14,6 +15,8 @@ pub struct FinishOptions {
     pub version: Option<String>,
     /// Merge only this commit, not one that was pushed later.
     pub tested_commit: Option<String>,
+    /// How long to wait for the checks that the pull request needs.
+    pub wait: Option<Duration>,
     pub dry_run: bool,
 }
 
@@ -124,6 +127,10 @@ pub async fn finish(ctx: &Context, opts: &FinishOptions) -> Result<Outcome> {
         return Ok(outcome);
     }
 
+    if let Some(limit) = opts.wait {
+        wait_for_checks(ctx, &release, &head, &pr.html_url, limit).await?;
+    }
+
     let title = format!(
         "chore: merge {} back into {} (#{})",
         release.tag, ctx.base, pr.number
@@ -187,6 +194,80 @@ fn named_release(ctx: &Context, name: &str) -> Result<PublishedRelease> {
         commit,
         source,
     })
+}
+
+/// Wait until the checks that the base branch requires have finished on `head`.
+///
+/// If a newer commit is pushed meanwhile, GitHub refuses to merge this one.
+async fn wait_for_checks(
+    ctx: &Context,
+    release: &PublishedRelease,
+    head: &str,
+    url: &str,
+    limit: Duration,
+) -> Result<()> {
+    let mut checks = ctx.api.required_checks(&ctx.base).await?;
+    if checks.is_empty() {
+        checks = ctx.configured_checks().unwrap_or_default();
+    }
+    if checks.is_empty() {
+        eprintln!(
+            "{} requires no checks, so there is nothing to wait for",
+            ctx.base
+        );
+    }
+    let started = tokio::time::Instant::now();
+    let mut shown = String::new();
+    loop {
+        let (failed, waiting) = unfinished(ctx, head, &checks).await?;
+        if !failed.is_empty() {
+            return Err(Error::GitHub(format!(
+                "{} is published, but these checks failed on its pull request: {}\n\
+                 Nothing was merged. Repeat them, and then run `communique release finish {}` \
+                 again: {url}",
+                release.tag,
+                failed.join(", "),
+                release.version,
+            )));
+        }
+        if waiting.is_empty() {
+            return Ok(());
+        }
+        let waiting = waiting.join(", ");
+        if started.elapsed() + POLL > limit {
+            return Err(Error::GitHub(format!(
+                "{} is published, but its pull request still waits for: {waiting}\n\
+                 Nothing was merged. Run `communique release finish {}` again once they have \
+                 passed: {url}",
+                release.tag, release.version,
+            )));
+        }
+        if waiting != shown {
+            eprintln!("Waiting for {waiting}");
+            shown = waiting;
+        }
+        tokio::time::sleep(POLL).await;
+    }
+}
+
+/// The checks that failed, and those that have no result yet.
+async fn unfinished(
+    ctx: &Context,
+    sha: &str,
+    checks: &[Check],
+) -> Result<(Vec<String>, Vec<String>)> {
+    let (mut failed, mut waiting) = (Vec::new(), Vec::new());
+    for check in checks {
+        match ctx.api.newest_check_state(sha, check).await? {
+            CheckState::Failed => failed.push(check.name.clone()),
+            state @ (CheckState::Pending | CheckState::Missing) => {
+                waiting.push(format!("{} ({state})", check.name));
+            }
+            // GitHub lets a skipped check through.
+            CheckState::Passed | CheckState::Skipped => {}
+        }
+    }
+    Ok((failed, waiting))
 }
 
 async fn merge(

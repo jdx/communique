@@ -77,6 +77,8 @@ const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 #labels = []
 #base = "main"      # default: the repository's default branch
 #checks = ["test"]  # default: the checks that the branch requires
+#every = "7d"             # for `release start --if-due`
+#types = ["feat", "fix"]
 "#;
 
 impl Config {

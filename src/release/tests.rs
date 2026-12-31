@@ -592,6 +592,97 @@ async fn start_ignores_release_branches_of_forks() {
     assert_eq!(outcome.status, Status::Started);
 }
 
+async fn start_if_due(f: &Fixture) -> Result<Outcome> {
+    f.start_with(StartOptions {
+        version_command: Some(BUMP.into()),
+        if_due: true,
+        ..Default::default()
+    })
+    .await
+}
+
+/// Release 1.0.1 on a commit that is this many hours old.
+fn released_hours_ago(f: &Fixture, hours: u64) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let work = f.work();
+    let output = Command::new("git")
+        .args(["commit", "-q", "--allow-empty", "-m", "chore: release"])
+        .env(
+            "GIT_COMMITTER_DATE",
+            format!("{} +0000", now - hours * 3600),
+        )
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    git(&work, &["tag", "v1.0.1"]);
+    git(&work, &["push", "-q", "origin", "main", "v1.0.1"]);
+}
+
+#[tokio::test]
+async fn a_release_is_due_after_the_time_in_every() {
+    for (hours, status) in [(150, Status::NotDue), (160, Status::DryRun)] {
+        let mut f = Fixture::new().await;
+        f.config.every = Some("7d".into());
+        released_hours_ago(&f, hours);
+        let source = f.merge("a.txt", "a");
+        f.check(&source, Some("success")).await;
+        let opts = |if_due| StartOptions {
+            version_command: Some(BUMP.into()),
+            if_due,
+            dry_run: true,
+            ..Default::default()
+        };
+        assert_eq!(f.start_with(opts(true)).await.unwrap().status, status);
+        // By hand, a release starts at any time.
+        assert_eq!(
+            f.start_with(opts(false)).await.unwrap().status,
+            Status::DryRun
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_release_is_only_due_with_a_tested_commit_of_the_right_type() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["fix".into()]);
+    // Not even a failed check matters while there is nothing to release.
+    let feature = f.merge("a.txt", "a");
+    f.check(&feature, Some("failure")).await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::NotDue);
+
+    let newer = f.merge("b.txt", "b");
+    f.check(&newer, Some("success")).await;
+    let work = f.work();
+    git(
+        &work,
+        &["commit", "-q", "--allow-empty", "-m", "fix(b)!: c"],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    let fix = git(&work, &["rev-parse", "HEAD"]);
+    // The fix is there, but the newest commit that passed doesn't have it.
+    let outcome = start_if_due(&f).await.unwrap();
+    assert_eq!(outcome.status, Status::NotDue);
+    assert!(!f.remote_has("refs/heads/release/"));
+
+    f.check(&fix, Some("success")).await;
+    f.accept_new_pr().await;
+    let outcome = start_if_due(&f).await.unwrap();
+    assert_eq!(outcome.status, Status::Started);
+    assert_eq!(outcome.source, Some(fix));
+}
+
+#[tokio::test]
+async fn a_release_is_never_due_without_a_rule() {
+    let f = Fixture::new().await;
+    f.merge("a.txt", "a");
+    let error = start_if_due(&f).await.unwrap_err().to_string();
+    assert!(error.contains("`every` or `types`"), "{error}");
+}
+
 #[tokio::test]
 async fn finish_merges_a_published_release_with_a_merge_commit() {
     let f = Fixture::new().await;
@@ -799,6 +890,81 @@ async fn finish_refuses_a_push_that_arrives_while_it_runs() {
         "{err}"
     );
     assert!(!err.contains("Run it again"), "{err}");
+}
+
+/// Answer the next `times` requests for the check `test` with these runs.
+async fn check_runs(f: &Fixture, sha: &str, times: u64, runs: Value) {
+    Mock::given(path(format!("/repos/o/r/commits/{sha}/check-runs")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"check_runs": runs})))
+        .up_to_n_times(times)
+        .with_priority(2)
+        .mount(&f.server)
+        .await;
+}
+
+async fn finish_waiting(f: &Fixture, limit: u64) -> Result<Outcome> {
+    finish(
+        &f.context().await,
+        &FinishOptions {
+            wait: Some(std::time::Duration::from_millis(limit)),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn accept_merge(f: &Fixture, head: &str, times: u64) {
+    Mock::given(method("PUT"))
+        .and(path("/repos/o/r/pulls/7/merge"))
+        .and(body_partial_json(json!({"sha": head})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sha": "abc"})))
+        .expect(times)
+        .mount(&f.server)
+        .await;
+    f.get(
+        "/repos/o/r/git/commits/abc",
+        json!({"parents": [{"sha": "x"}, {"sha": head}]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn finish_waits_for_the_required_checks() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 1).await;
+    check_runs(&f, &release, 1, json!([])).await;
+    check_runs(
+        &f,
+        &release,
+        2,
+        json!([{"id": 1, "conclusion": "cancelled"}, {"id": 2, "conclusion": null}]),
+    )
+    .await;
+    check_runs(
+        &f,
+        &release,
+        9,
+        json!([{"id": 1, "conclusion": "cancelled"}, {"id": 2, "conclusion": "success"}]),
+    )
+    .await;
+    let outcome = finish_waiting(&f, 60_000).await.unwrap();
+    assert_eq!(outcome.status, Status::Merged);
+}
+
+#[tokio::test]
+async fn finish_merges_nothing_when_a_check_fails_or_takes_too_long() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 0).await;
+    check_runs(&f, &release, 1, json!([{"id": 1, "conclusion": "failure"}])).await;
+    let error = finish_waiting(&f, 60_000).await.unwrap_err().to_string();
+    assert!(error.contains("checks failed"), "{error}");
+    assert!(error.contains("finish 1.1.0"), "{error}");
+
+    // Without a mock, no check has started.
+    let error = finish_waiting(&f, 50).await.unwrap_err().to_string();
+    assert!(error.contains("still waits for: test (missing)"), "{error}");
 }
 
 #[tokio::test]

@@ -13,6 +13,16 @@ flag() {
   esac
 }
 
+# The version input can name an older communique.
+needs() {
+  local help
+  help=$("$COMMUNIQUE" release "$command" --help)
+  if [[ $help != *"$1"* ]]; then
+    echo "::error::this communique is too old $2. Remove the version input, or set it to a version newer than $3"
+    exit 1
+  fi
+}
+
 command=$1
 args=(--json)
 flag dry-run "${INPUT_DRY_RUN:-}"
@@ -21,7 +31,16 @@ start)
   if [[ $GITHUB_TOKEN == "$BUILT_IN_TOKEN" ]]; then
     echo "::warning::GitHub starts no workflows for what the built-in token pushes, so the release gets no checks. Use a token of a GitHub App instead."
   fi
+  # Before the release exists, not after.
+  if [[ -n ${INPUT_PUBLISH_WORKFLOW:-} && ! $INPUT_PUBLISH_WORKFLOW =~ ^[A-Za-z0-9_.][A-Za-z0-9_.-]*\.ya?ml$ ]]; then
+    echo "::error::publish-workflow must be the name of a file in .github/workflows, got: $INPUT_PUBLISH_WORKFLOW"
+    exit 1
+  fi
   flag replace "${INPUT_REPLACE:-}"
+  flag if-due "${INPUT_IF_DUE:-}"
+  if [[ ${INPUT_IF_DUE:-} == true ]]; then
+    needs --if-due "to know when a release is due" 1.15.0
+  fi
   if [[ -n ${INPUT_VERSION_COMMAND:-} ]]; then
     args+=(--version-command "$INPUT_VERSION_COMMAND")
   fi
@@ -42,13 +61,13 @@ finish)
     tested=$GITHUB_SHA
   fi
   if [[ -n $tested ]]; then
-    # The version input can name an older communique.
-    help=$("$COMMUNIQUE" release finish --help)
-    if [[ $help != *--tested-commit* ]]; then
-      echo "::error::this communique is too old to check that only the tested commit is merged. Remove the version input, or set it to a version newer than 1.13.0"
-      exit 1
-    fi
+    needs --tested-commit "to check that only the tested commit is merged" 1.13.0
     args+=(--tested-commit "$tested")
+  fi
+  flag wait "${INPUT_WAIT:-}"
+  if [[ ${INPUT_WAIT:-} == true ]]; then
+    needs --wait-minutes "to wait for checks" 1.15.0
+    args+=(--wait-minutes "${INPUT_WAIT_MINUTES:-30}")
   fi
   if [[ -n ${INPUT_RELEASE:-} ]]; then
     args+=(-- "$INPUT_RELEASE")

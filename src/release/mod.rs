@@ -5,6 +5,7 @@
 //! command calls a model.
 
 mod api;
+mod due;
 mod finish;
 mod repo;
 mod start;
@@ -46,6 +47,10 @@ pub struct ReleaseConfig {
     pub labels: Vec<String>,
     /// Checks a base commit must have passed, instead of the branch's required checks.
     pub checks: Option<Vec<String>>,
+    /// Shortest time between two scheduled releases, such as `7d`.
+    pub every: Option<String>,
+    /// A scheduled release needs at least one commit of these types.
+    pub types: Option<Vec<String>>,
 }
 
 impl ReleaseConfig {
@@ -63,6 +68,14 @@ impl ReleaseConfig {
             && title.contains('\n')
         {
             return Err(Error::Config("release.title must be a single line".into()));
+        }
+        if let Some(every) = &self.every {
+            due::parse_every(every)?;
+        }
+        if self.types.as_ref().is_some_and(Vec::is_empty) {
+            return Err(Error::Config(
+                "release.types must name at least one type of commit".into(),
+            ));
         }
         Ok(())
     }
@@ -116,6 +129,8 @@ pub enum Status {
     Exists,
     /// There is nothing to release or to merge back.
     Nothing,
+    /// A scheduled release isn't due yet.
+    NotDue,
     /// The release was merged back.
     Merged,
     /// The release had been merged back before.
@@ -284,6 +299,16 @@ impl Context {
             repo: ReleaseRepo::new(root, token),
             base,
         })
+    }
+
+    /// The checks named in the configuration.
+    fn configured_checks(&self) -> Option<Vec<api::Check>> {
+        let names = self.config.checks.as_ref()?;
+        let checks = names.iter().map(|name| api::Check {
+            name: name.clone(),
+            app: None,
+        });
+        Some(checks.collect())
     }
 
     /// Published releases that aren't part of the base branch yet.

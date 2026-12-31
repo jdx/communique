@@ -4,6 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::api::{Check, CheckState, PullRequest};
+use super::due::{not_due_yet, nothing_worth_releasing};
 use super::{BRANCH_PREFIX, Context, Outcome, Status, branch_for, is_version, short};
 use crate::error::{Error, Result};
 
@@ -17,6 +18,8 @@ pub struct StartOptions {
     pub version_command: Option<String>,
     /// Replace an unpublished release even though none of its checks failed.
     pub replace: bool,
+    /// Do nothing unless `release.every` and `release.types` allow a release.
+    pub if_due: bool,
     pub dry_run: bool,
 }
 
@@ -56,6 +59,17 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
             release.tag, ctx.base, release.version
         )));
     }
+    let last = last_release(ctx)?;
+    if opts.if_due {
+        let mut reason = not_due_yet(ctx, last.as_deref())?;
+        if reason.is_none() {
+            let newest = ctx.repo.base_ref(&ctx.base);
+            reason = nothing_worth_releasing(ctx, last.as_deref(), &newest)?;
+        }
+        if let Some(reason) = reason {
+            return Ok(Outcome::new(Status::NotDue, reason));
+        }
+    }
     // Git can't store `release` and `release/1.2.3` next to each other.
     let blocker = BRANCH_PREFIX.trim_end_matches('/');
     if ctx
@@ -82,7 +96,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
         }
     }
 
-    let source = match newest_passing_commit(ctx).await? {
+    let source = match newest_passing_commit(ctx, last.as_deref()).await? {
         Some(source) => source,
         None => {
             return Ok(Outcome::new(
@@ -91,6 +105,12 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
             ));
         }
     };
+    // The commit that makes a release due may not have passed its checks yet.
+    if opts.if_due
+        && let Some(reason) = nothing_worth_releasing(ctx, last.as_deref(), &source)?
+    {
+        return Ok(Outcome::new(Status::NotDue, reason));
+    }
     // Checks can fail later on, for example when somebody repeats them. The
     // release must not lose commits because of that.
     let previous_source = match &existing {
@@ -283,22 +303,13 @@ async fn open_release(ctx: &Context) -> Result<Option<OpenRelease>> {
 /// requires, or one from the configuration.
 async fn has_failed(ctx: &Context, sha: &str) -> Result<bool> {
     let mut checks = ctx.api.required_checks(&ctx.base).await?;
-    checks.extend(configured_checks(ctx).unwrap_or_default());
+    checks.extend(ctx.configured_checks().unwrap_or_default());
     for check in checks {
         if ctx.api.check_state(sha, &check).await? == CheckState::Failed {
             return Ok(true);
         }
     }
     Ok(false)
-}
-
-fn configured_checks(ctx: &Context) -> Option<Vec<Check>> {
-    let names = ctx.config.checks.as_ref()?;
-    let checks = names.iter().map(|name| Check {
-        name: name.clone(),
-        app: None,
-    });
-    Some(checks.collect())
 }
 
 /// Label the pull request. An earlier run may have stopped before this, and
@@ -328,8 +339,8 @@ fn last_release(ctx: &Context) -> Result<Option<String>> {
 
 /// The newest base commit whose checks passed. `None` when nothing was merged
 /// since the last release.
-async fn newest_passing_commit(ctx: &Context) -> Result<Option<String>> {
-    let checks = match configured_checks(ctx) {
+async fn newest_passing_commit(ctx: &Context, last: Option<&str>) -> Result<Option<String>> {
+    let checks = match ctx.configured_checks() {
         Some(checks) => checks,
         None => {
             let checks = ctx.api.required_checks(&ctx.base).await?;
@@ -347,10 +358,9 @@ async fn newest_passing_commit(ctx: &Context) -> Result<Option<String>> {
 
     // Older commits don't contain the last release, neither its version nor
     // its changelog.
-    let last = last_release(ctx)?;
     let mut skipped = Vec::new();
     for sha in ctx.repo.base_commits(&ctx.base, MAX_CANDIDATES)? {
-        if let Some(last) = &last
+        if let Some(last) = last
             && (!ctx.repo.is_ancestor(last, &sha)? || ctx.repo.count_commits(last, &sha)? == 0)
         {
             break;
