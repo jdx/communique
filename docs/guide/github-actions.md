@@ -380,6 +380,7 @@ Fill the draft and sign the packslip, while nothing is public yet:
     concurrency:
       group: release-branch
       cancel-in-progress: false
+      queue: max # a waiting job is never pushed out
     runs-on: ubuntu-latest
     permissions:
       contents: write # the draft
