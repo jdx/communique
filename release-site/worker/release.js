@@ -45,6 +45,8 @@ function isUnlocked({ path, change }, after) {
   const name = parts.pop().toLowerCase();
   // A lock file that is gone matters, and so does a manifest that isn't.
   if (!isRead(name) || (change === "removed") !== (name === "cargo.lock")) return false;
+  // One further up doesn't have to cover this folder. It can be a workspace of its own.
+  if (change === "removed") return true;
   for (;; parts.pop()) {
     if (after.has([...parts, "Cargo.lock"].join("/"))) return false;
     if (!parts.length) return true;
