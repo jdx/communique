@@ -424,9 +424,10 @@ fn unsafe_line(text: &str, starts_entry_here: bool) -> Option<String> {
         .split_whitespace()
         .map(|word| (word, word.chars().count()))
         .collect();
-    // The kind or the name of a field can only be alone if the next word is too long.
+    // The kind or the name of a field can only be alone if the next word is long. How
+    // long depends on the indentation, so half a line is already too much.
     let first = if starts_entry_here || field(text).is_some() {
-        let fits = matches!(words[..], [(_, a), (_, b), ..] if a + b + 3 <= WRAP);
+        let fits = matches!(words[..], [(_, a), (_, b), ..] if a + b <= WRAP / 2);
         1 + usize::from(fits)
     } else {
         0

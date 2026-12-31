@@ -365,6 +365,16 @@ fn long_words_decide_where_a_line_ends() {
         "b".repeat(69)
     );
     assert!(problems(&rule).contains("starts with `---`"));
+    // With more indentation, less fits on the line.
+    for body in ["- Fixed: x\n          Upgrade: ", "   -    Fixed: "] {
+        let entry = format!("{body}{}", "-".repeat(56));
+        assert!(
+            problems(&entry).contains("GitHub wraps the text"),
+            "{entry}"
+        );
+    }
+    let link = format!("https://example.com/{}", "a".repeat(60));
+    assert_eq!(section(&format!("- Fixed: {link}")).entries[0].text, link);
     for space in ["\t", "   "] {
         let entry = format!(
             "- Fixed: {} - Added{space}(experimental): y",
