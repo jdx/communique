@@ -721,6 +721,60 @@ async fn the_title_of_a_merge_commit_makes_a_release_due() {
 }
 
 #[tokio::test]
+async fn merging_a_release_back_makes_no_release_due() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["chore".into()]);
+    let work = f.work();
+    git(&work, &["switch", "-q", "-c", "release/1.0.1"]);
+    git(
+        &work,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "chore: release 1.0.1",
+        ],
+    );
+    git(&work, &["tag", "v1.0.1"]);
+    git(&work, &["switch", "-q", "main"]);
+    // Merged while the release was being published.
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "docs: a"]);
+    let back = "chore: merge v1.0.1 back into main (#7)";
+    git(
+        &work,
+        &["merge", "-q", "--no-ff", "-m", back, "release/1.0.1"],
+    );
+    git(&work, &["push", "-q", "origin", "main", "v1.0.1"]);
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    let outcome = start_if_due(&f).await.unwrap();
+    assert_eq!(outcome.status, Status::NotDue);
+    assert!(
+        outcome.message.contains("no tested commit"),
+        "{}",
+        outcome.message
+    );
+
+    // Another merge of that type counts.
+    git(&work, &["switch", "-q", "-c", "topic"]);
+    git(
+        &work,
+        &["commit", "-q", "--allow-empty", "-m", "try something"],
+    );
+    git(&work, &["switch", "-q", "main"]);
+    git(
+        &work,
+        &["merge", "-q", "--no-ff", "-m", "chore: b", "topic"],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    let source = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::Started);
+}
+
+#[tokio::test]
 async fn a_scheduled_release_only_fails_once_no_check_is_running() {
     let mut f = Fixture::new().await;
     f.config.types = Some(vec!["feat".into()]);
