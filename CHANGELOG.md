@@ -11,6 +11,21 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.19.0](https://github.com/jdx/communique/compare/v1.18.2...v1.19.0) - 2026-12-31
+
+### Before you upgrade
+
+- The release site puts a link next to each waiting job on GitHub, in the column "Comment" of "Deployment protection rules". It opens the page where you confirm or reject that release. Deploy the release site again. It needs no new settings or permissions. ([#613](https://github.com/jdx/communique/pull/613))
+
+### Added
+
+- The release site has a page for each repository's starting point, such as `/vetted/start/example/widget`. It says what would be added, and has one button. The page of a waiting release links to it if the repository has no starting point and no confirmed release yet. ([#615](https://github.com/jdx/communique/pull/615))
+
+### Changed
+
+- On the release site, you choose the repository for a starting point in a box that completes any part of its name, instead of a drop-down at the end of the vetted versions. ([#615](https://github.com/jdx/communique/pull/615))
+- The pages of the release site open faster if the GitHub App is installed in many repositories, because they no longer wait for the list of all of them each time. ([#615](https://github.com/jdx/communique/pull/615))
+
 ## [1.18.2](https://github.com/jdx/communique/compare/v1.18.1...v1.18.2) - 2026-12-31
 
 ### Fixed
