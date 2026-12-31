@@ -786,10 +786,7 @@ impl Preview {
             entries.push((belongs, item.entry.clone()));
         }
         let mut messages = Vec::new();
-        for pattern in [
-            "^[[:space:]]*Removal:",
-            "^[[:space:]]*[-*+] Removed.*#[0-9]",
-        ] {
+        for pattern in entry::REMOVAL_LINES {
             for commit in history::commits_with_line(root, head, pattern)? {
                 let number = number(&commit);
                 if !number.is_some_and(|number| replaced.contains(&number))

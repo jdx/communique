@@ -146,8 +146,8 @@ pub fn added(root: &Path, revisions: &str) -> Result<Vec<Added>> {
 
 /// The files that ever announced a removal or had one.
 pub fn about_removals(root: &Path, revisions: &str) -> Result<HashSet<String>> {
-    let pattern = "^[[:space:]]*(Removal:|[-*+] Removed.*#[0-9])";
-    let commits = history::touched(root, revisions, DIR, Some(pattern))?;
+    let pattern = entry::REMOVAL_LINES.join("|");
+    let commits = history::touched(root, revisions, DIR, Some(&pattern))?;
     let files = commits.into_iter().flat_map(|(_, files)| files);
     Ok(files
         .map(|(_, path)| path)

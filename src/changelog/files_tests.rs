@@ -751,3 +751,39 @@ fn a_correction_can_wait_for_its_pull_request() {
     );
     assert_eq!(report.status, Status::Ok, "{report:?}");
 }
+
+#[test]
+fn removals_are_found_with_any_spacing() {
+    for (announced, removed) in [
+        (
+            "-  Deprecated: Old.\n  Upgrade: Use the new one.\n   Removal:  1.1.0",
+            "-  Removed #1: Gone.",
+        ),
+        (
+            "-\tDeprecated: Old.\n\tUpgrade: Use the new one.\n\tremoval:\t1.1.0",
+            "*\tRemoved #1: Gone.",
+        ),
+    ] {
+        for in_files in [false, true] {
+            let repo = repo();
+            let add = |number: u64, text: &str| {
+                if in_files {
+                    commit(&repo, &format!("feat: x (#{number})"));
+                    repo.write_file(&format!("changes/{number}.md"), text);
+                    commit_files(&repo, "docs: y");
+                } else {
+                    commit(
+                        &repo,
+                        &format!("feat: x (#{number})\n\n## Changelog\n\n{text}"),
+                    );
+                }
+            };
+            add(1, announced);
+            repo.tag("v1.1.0");
+            assert_eq!(next(&repo).removals_due.len(), 1, "{announced} {in_files}");
+            add(2, removed);
+            repo.tag("v1.2.0");
+            assert!(next(&repo).removals_due.is_empty(), "{removed} {in_files}");
+        }
+    }
+}

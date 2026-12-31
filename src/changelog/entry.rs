@@ -495,6 +495,13 @@ static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[@A-Za-z0-9_./-
 pub(super) static DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$").unwrap());
 
+/// Lines that can announce a removal or have one, as git searches for them. They have to
+/// find everything that the parser accepts, with any case and spacing.
+pub(super) const REMOVAL_LINES: [&str; 2] = [
+    "^[[:space:]]*Removal:",
+    "^[[:space:]]*[-*+][[:space:]]+Removed.*#[0-9]",
+];
+
 fn is_none(text: &str) -> bool {
     text.trim_end_matches('.').eq_ignore_ascii_case("none")
 }
