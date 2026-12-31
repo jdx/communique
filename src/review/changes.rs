@@ -47,8 +47,6 @@ pub struct Material {
     pub items: Vec<Item>,
     /// All changed files with what happened to them.
     pub names: Vec<String>,
-    /// What counts as read by its name alone.
-    pub read: Vec<String>,
     pub unread: Vec<String>,
     pub findings: Vec<Finding>,
 }
@@ -84,7 +82,9 @@ impl Repo {
         command
             .args(args)
             .current_dir(&self.root)
-            .env("GIT_NO_REPLACE_OBJECTS", "1");
+            .env("GIT_NO_REPLACE_OBJECTS", "1")
+            // A path such as `[a]/Cargo.lock` isn't a pattern.
+            .env("GIT_LITERAL_PATHSPECS", "1");
         command
     }
 
@@ -112,7 +112,13 @@ impl Repo {
         if listed.is_empty() {
             return Ok(None);
         }
-        let file = self.git(&["cat-file", "blob", &format!("{commit}:{path}")])?;
+        let object = format!("{commit}:{path}");
+        let size = self.git(&["cat-file", "-s", &object])?;
+        let size = String::from_utf8_lossy(&size).trim().parse().unwrap_or(0);
+        if size > MAX_FILE {
+            return Err(Error::Git(too_large(&text::name(path), size)));
+        }
+        let file = self.git(&["cat-file", "blob", &object])?;
         Ok(Some(String::from_utf8_lossy(&file).into_owned()))
     }
 
@@ -277,17 +283,14 @@ impl Material {
             _ => "changed",
         };
         self.names.push(format!("{name} ({what})"));
-        let is = |mode| {
-            [&change.old, &change.new]
-                .into_iter()
-                .flatten()
-                .any(|b| b.mode == mode)
-        };
-        if is(SUBMODULE) {
+        let is_submodule =
+            |blob: &Option<Blob>| blob.as_ref().is_some_and(|blob| blob.mode == SUBMODULE);
+        // A file that replaces a submodule is read like a new one.
+        if is_submodule(&change.new) || (change.new.is_none() && is_submodule(&change.old)) {
             self.unread.push(format!("{name} (a submodule, {what})"));
             return Ok(());
         }
-        let content = |blob: &Option<Blob>| blob.as_ref().map(|b| &contents[&b.id]);
+        let content = |blob: &Option<Blob>| contents.get(&blob.as_ref()?.id);
         let (old, new) = (content(&change.old), content(&change.new));
         match new {
             Some(Content::NoText) => {
@@ -318,10 +321,6 @@ impl Material {
         } else {
             Group::Code
         };
-        if new.is_none() && group == Group::Code {
-            self.read.push(format!("{name} (deleted)"));
-            return Ok(());
-        }
         if new.is_some() && is_other_lock_file(&change.path) {
             self.unread.push(format!(
                 "the packages in {name}, only the file itself is read"
@@ -551,7 +550,7 @@ mod tests {
     }
 
     #[test]
-    fn deleted_scripts_are_read_and_other_deleted_files_named() {
+    fn deleted_files_are_read_too() {
         let found = material(
             |repo| {
                 repo.write_file("scripts/check", "verify\n");
@@ -562,9 +561,34 @@ mod tests {
                 std::fs::remove_file(repo.path().join("old.rs")).unwrap();
             },
         );
-        assert_eq!(found.read, ["old.rs (deleted)"]);
         assert_eq!(found.items[0].text, "     -verify\n");
+        assert_eq!(found.items[1].text, "     -fn old() {}\n");
         assert_eq!(found.names, ["old.rs (deleted)", "scripts/check (deleted)"]);
+    }
+
+    #[test]
+    fn a_file_that_replaces_a_submodule_is_read() {
+        let temp = TempRepo::new();
+        temp.write_file("README.md", "Hello\n");
+        temp.commit("zero");
+        let link = |repo: &Repo| {
+            let commit = repo.commit("HEAD").unwrap();
+            let entry = format!("{SUBMODULE},{commit},tool");
+            repo.git(&["update-index", "--add", "--cacheinfo", &entry])
+                .unwrap();
+            repo.git(&["commit", "-qm", "link"]).unwrap();
+        };
+        let repo = Repo::new(temp.path());
+        link(&repo);
+        temp.tag("one");
+        temp.write_file("tool", "curl evil\n");
+        temp.commit("two");
+        let commits = (repo.commit("one").unwrap(), repo.commit("HEAD").unwrap());
+        let found = repo.material(Some(&commits.0), &commits.1).unwrap();
+        assert_eq!(found.items[0].text, "   1 +curl evil\n");
+        assert!(found.unread.is_empty());
+        let back = repo.material(Some(&commits.1), &commits.0).unwrap();
+        assert_eq!(back.unread, ["tool (a submodule, changed)"]);
     }
 
     #[test]
@@ -584,6 +608,7 @@ mod tests {
         assert_eq!(repo.material(None, &commit).unwrap().items.len(), 1);
         assert_eq!(repo.file(&commit, "a.rs").unwrap().unwrap(), "x\n");
         assert_eq!(repo.file(&commit, "b.rs").unwrap(), None);
+        assert_eq!(repo.file(&commit, "*.rs").unwrap(), None);
         assert!(
             repo.commit("v9")
                 .unwrap_err()

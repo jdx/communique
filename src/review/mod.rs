@@ -19,6 +19,7 @@ use std::sync::Mutex;
 
 use futures_util::{StreamExt, stream};
 use serde::Deserialize;
+use tokio::sync::Notify;
 
 use crate::claude::BillingOrder;
 use crate::error::{Error, Result};
@@ -103,6 +104,8 @@ pub struct Options {
 struct Base {
     commit: String,
     name: String,
+    /// Whether somebody could have moved the tag since the release.
+    movable: bool,
 }
 
 pub async fn run(options: Options) -> jdx_err::Result<()> {
@@ -135,7 +138,15 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
         options.base_url.clone(),
     );
     let max_cost = settings.max_cost.unwrap_or(DEFAULT_MAX_COST);
-    let (report, failure) = review(commit, material, model, &payment, max_cost).await;
+    let (mut report, failure) = review(commit, material, model, &payment, max_cost).await;
+    if let Some(base) = base.filter(|base| base.movable) {
+        report.summary.push_str(&format!(
+            " It started at the tag {}, which is on {}. That release isn't immutable, so \
+             somebody could have moved its tag in order to hide changes.",
+            base.name,
+            &base.commit[..12]
+        ));
+    }
     let output = options.output.as_deref().expect("checked above");
     report.save(output)?;
     match failure {
@@ -179,6 +190,7 @@ async fn find_base(
         return Ok(Some(Base {
             commit: repo.commit(name)?,
             name: text::name(name),
+            movable: false,
         }));
     }
     let forge = forge::resolve_repo(
@@ -211,19 +223,27 @@ async fn newest_release(client: &GitHubClient, repo: &Repo, commit: &str) -> Res
         }
         Ok(body)
     };
-    let mut releases: Vec<PublishedRelease> =
-        serde_json::from_value(get("/releases?per_page=50").await?)?;
-    releases.retain(|release| !release.draft && !release.prerelease);
-    releases.sort_by(|a, b| b.published_at.cmp(&a.published_at));
-    for release in releases {
-        let tag = forge::encode_path(&release.tag_name, false);
-        let found = get(&format!("/commits/refs%2Ftags%2F{tag}")).await?;
-        let found = found["sha"].as_str().unwrap_or_default();
-        if found != commit {
-            return Ok(Some(Base {
-                commit: repo.commit(found)?,
-                name: text::name(&release.tag_name),
-            }));
+    // They come with the newest first. Later pages only matter if the first has
+    // nothing but drafts and prereleases.
+    for page in 1.. {
+        let found = get(&format!("/releases?per_page=100&page={page}")).await?;
+        let mut releases: Vec<PublishedRelease> = serde_json::from_value(found)?;
+        if releases.is_empty() {
+            break;
+        }
+        releases.retain(|release| !release.draft && !release.prerelease);
+        releases.sort_by(|a, b| b.published_at.cmp(&a.published_at));
+        for release in releases {
+            let tag = forge::encode_path(&release.tag_name, false);
+            let found = get(&format!("/commits/refs%2Ftags%2F{tag}")).await?;
+            let found = found["sha"].as_str().unwrap_or_default();
+            if found != commit {
+                return Ok(Some(Base {
+                    commit: repo.commit(found)?,
+                    name: text::name(&release.tag_name),
+                    movable: !release.immutable,
+                }));
+            }
         }
     }
     Ok(None)
@@ -235,12 +255,17 @@ struct PublishedRelease {
     draft: bool,
     prerelease: bool,
     published_at: Option<String>,
+    #[serde(default)]
+    immutable: bool,
 }
 
 fn print_plan(model: &str, material: &Material) {
     let parts = parts::parts(&material.items);
     let overview = parts::overview(material);
-    let cost: f64 = parts.iter().map(|part| price(model, part, &overview)).sum();
+    let cost: f64 = parts
+        .iter()
+        .map(|part| price(model, part, &overview).0)
+        .sum();
     println!(
         "Would read {} files in {} parts with {model}, for about ${cost:.2} at API prices",
         material.items.len(),
@@ -251,7 +276,7 @@ fn print_plan(model: &str, material: &Material) {
     }
 }
 
-fn price(model: &str, part: &Part<'_>, overview: &str) -> f64 {
+fn price(model: &str, part: &Part<'_>, overview: &str) -> (f64, f64) {
     payment::estimate(model, part.len() + overview.len() + parts::SYSTEM.len())
 }
 
@@ -269,7 +294,7 @@ enum Skipped {
 struct Budget {
     max: f64,
     spent: f64,
-    /// Estimates for the parts that are running.
+    /// The most that the running parts can cost.
     reserved: f64,
 }
 
@@ -289,22 +314,34 @@ async fn review(
         spent: 0.0,
         reserved: 0.0,
     });
+    let finished = Notify::new();
     let failure = Mutex::new(None);
     let ask = async |part: &Part<'_>| -> std::result::Result<parts::Outcome, Skipped> {
-        if failure.lock().expect("no panics").is_some() {
-            return Err(Skipped::Stopped);
-        }
-        let estimate = price(model, part, &overview);
-        {
-            let mut budget = budget.lock().expect("no panics");
-            if budget.spent + budget.reserved + estimate > budget.max {
-                return Err(Skipped::TooExpensive);
+        let (_, most) = price(model, part, &overview);
+        loop {
+            // Before the check, so that no part finishes unnoticed after it.
+            let mut one_finished = std::pin::pin!(finished.notified());
+            one_finished.as_mut().enable();
+            if failure.lock().expect("no panics").is_some() {
+                return Err(Skipped::Stopped);
             }
-            budget.reserved += estimate;
+            {
+                let mut budget = budget.lock().expect("no panics");
+                if budget.spent + most > budget.max {
+                    return Err(Skipped::TooExpensive);
+                }
+                if budget.spent + budget.reserved + most <= budget.max {
+                    budget.reserved += most;
+                    break;
+                }
+            }
+            // The running parts usually cost less than they could.
+            one_finished.await;
         }
         let answer = ask_part(part, &material, &overview, payment).await;
         let mut budget = budget.lock().expect("no panics");
-        budget.reserved -= estimate;
+        budget.reserved -= most;
+        finished.notify_waiters();
         match answer {
             Ok(answer) => {
                 budget.spent += payment::cost(model, &answer.usage);
@@ -355,7 +392,6 @@ async fn review(
             Some(reason) => unread.push(format!("{} ({reason})", item.name)),
         }
     }
-    read.extend(material.read.iter().cloned());
     unread.extend(material.unread.iter().cloned());
 
     let failure = failure.into_inner().expect("no panics");
