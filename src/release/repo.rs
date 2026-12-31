@@ -3,7 +3,6 @@
 //! Everything read from the remote goes to `refs/communique/`, so stale local
 //! branches and tags can't influence a release, and none of them are changed.
 
-use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -251,30 +250,14 @@ impl ReleaseRepo {
     }
 
     /// First lines of the commits in `to` that aren't in `from`. A repository can
-    /// have its conventional titles on the merge commits. Only the merge that brings
-    /// `from`, the last release, back into the branch is left out.
+    /// have its conventional titles on the merge commits.
     pub fn subjects(&self, from: Option<&str>, to: &str) -> Result<Vec<String>> {
-        let Some(from) = from else {
-            let out = self.read(&["log", "--format=%s", to])?;
-            return Ok(out.lines().map(String::from).collect());
+        let range = match from {
+            Some(from) => format!("{from}..{to}"),
+            None => to.to_string(),
         };
-        let range = format!("{from}..{to}");
-        let from = self.read(&["rev-parse", "--verify", &format!("{from}^{{commit}}")])?;
-        // The commits that contain the release.
-        let after = self.read(&["rev-list", "--ancestry-path", &range])?;
-        let after: HashSet<&str> = after.lines().chain([from.trim()]).collect();
-        let out = self.read(&["log", "--format=%H %P%x1f%s", &range])?;
-        Ok(out
-            .lines()
-            .filter_map(|line| {
-                let (commits, subject) = line.split_once('\x1f')?;
-                let mut commits = commits.split_whitespace();
-                let commit = commits.next()?;
-                let brings_release =
-                    after.contains(commit) && commits.next().is_some_and(|p| !after.contains(p));
-                (!brings_release).then(|| subject.to_string())
-            })
-            .collect())
+        let out = self.read(&["log", "--format=%s", &range])?;
+        Ok(out.lines().map(String::from).collect())
     }
 
     /// The base commit a release commit was made from. `None` unless the commit

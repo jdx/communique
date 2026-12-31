@@ -2,6 +2,7 @@
 
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use super::finish::merge_title;
 use super::{Context, ReleaseConfig};
 use crate::error::{Error, Result};
 
@@ -96,7 +97,18 @@ pub(super) fn nothing_worth_releasing(
         return Ok(None);
     };
     let subjects = ctx.repo.subjects(last, source)?;
-    if subjects.iter().any(|s| ctx.config.is_releasable(s)) {
+    // The merge that `release finish` made is part of the last release.
+    let merges_release = |subject: &str| {
+        subject.split(' ').nth(2).is_some_and(|tag| {
+            subject
+                .strip_prefix(&merge_title(tag, &ctx.base))
+                .is_some_and(|rest| rest.starts_with(" (#"))
+        })
+    };
+    if subjects
+        .iter()
+        .any(|s| ctx.config.is_releasable(s) && !merges_release(s))
+    {
         return Ok(None);
     }
     Ok(Some(format!(

@@ -131,10 +131,7 @@ pub async fn finish(ctx: &Context, opts: &FinishOptions) -> Result<Outcome> {
         wait_for_checks(ctx, &release, &head, &pr.html_url, limit).await?;
     }
 
-    let title = format!(
-        "chore: merge {} back into {} (#{})",
-        release.tag, ctx.base, pr.number
-    );
+    let title = format!("{} (#{})", merge_title(&release.tag, &ctx.base), pr.number);
     let merge_commit = merge(ctx, pr.number, &head, &title, &release, &branch, tested).await?;
     // The tag is only part of the history with a real merge commit.
     if !ctx.api.commit_parents(&merge_commit).await?.contains(&head) {
@@ -194,6 +191,11 @@ fn named_release(ctx: &Context, name: &str) -> Result<PublishedRelease> {
         commit,
         source,
     })
+}
+
+/// Title of the commit that merges a release back, without the pull request number.
+pub(super) fn merge_title(tag: &str, base: &str) -> String {
+    format!("chore: merge {tag} back into {base}")
 }
 
 /// Wait until the checks that the base branch requires have finished on `head`.

@@ -721,6 +721,27 @@ async fn the_title_of_a_merge_commit_makes_a_release_due() {
 }
 
 #[tokio::test]
+async fn a_change_made_on_the_release_branch_keeps_its_merge_title() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["feat".into()]);
+    let work = f.work();
+    let commit = |message| git(&work, &["commit", "-q", "--allow-empty", "-m", message]);
+    git(&work, &["switch", "-q", "-c", "topic"]);
+    commit("chore: release 1.0.1");
+    git(&work, &["tag", "v1.0.1"]);
+    commit("try something");
+    git(&work, &["switch", "-q", "main"]);
+    commit("docs: a");
+    // This merge is also the one that brings the release into the base branch.
+    git(&work, &["merge", "-q", "--no-ff", "-m", "feat: b", "topic"]);
+    git(&work, &["push", "-q", "origin", "main", "v1.0.1"]);
+    let source = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::Started);
+}
+
+#[tokio::test]
 async fn merging_a_release_back_makes_no_release_due() {
     let mut f = Fixture::new().await;
     f.config.types = Some(vec!["chore".into()]);
