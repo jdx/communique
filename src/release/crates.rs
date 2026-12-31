@@ -146,19 +146,16 @@ impl Cargo {
         Ok(missing)
     }
 
-    /// The crates that crates.io doesn't have, and a line for each one that it
-    /// has with other content.
-    async fn compare(&self, crates: &[Crate]) -> Result<(Vec<Crate>, Vec<String>)> {
+    /// The crates that crates.io doesn't have, and the ones that it has with
+    /// another checksum.
+    async fn compare(&self, crates: &[Crate]) -> Result<(Vec<Crate>, Vec<(Crate, String)>)> {
         let mut missing = Vec::new();
         let mut different = Vec::new();
         for krate in crates {
             match self.published(krate).await? {
                 None => missing.push(krate.clone()),
                 Some(sum) if sum == krate.sha256 => {}
-                Some(sum) => different.push(format!(
-                    "{krate}: crates.io has {sum}, but {} was compiled",
-                    krate.sha256
-                )),
+                Some(sum) => different.push((krate.clone(), sum)),
             }
         }
         Ok((missing, different))
@@ -248,53 +245,48 @@ impl Cargo {
 
         // What counts is what crates.io has now. An upload can go through
         // although cargo fails, and the other way round.
+        let how = match &result {
+            Err(err) => err.to_string(),
+            Ok(()) => "cargo publish succeeded".into(),
+        };
         let mut missing = crates.to_vec();
+        let mut different = Vec::new();
         for attempt in 0..LOOKUPS {
             if attempt > 0 {
                 tokio::time::sleep(self.lookup_delay).await;
             }
-            let different;
             (missing, different) = self.compare(&missing).await.map_err(|err| {
                 Error::Config(format!(
-                    "{}. It is unknown which of the crates are public, because the lookup \
-                     failed: {err}",
-                    match &result {
-                        Err(err) => err.to_string(),
-                        Ok(()) => "cargo publish succeeded".into(),
-                    }
+                    "{how}. It is unknown which of the crates are public, because the lookup \
+                     failed: {err}"
                 ))
             })?;
-            if !different.is_empty() {
-                return Err(conflict(&different));
-            }
-            if missing.is_empty() || result.is_err() {
+            if missing.is_empty() || !different.is_empty() || result.is_err() {
                 break;
             }
         }
-        if missing.is_empty() {
-            if let Err(err) = result {
-                log::warn!("{err}, but crates.io has all crates");
+        if missing.is_empty() && different.is_empty() {
+            if result.is_err() {
+                log::warn!("{how}, but crates.io has all crates");
             }
             return Ok(());
         }
         let done: Vec<_> = crates
             .iter()
-            .filter(|c| !missing.contains(c))
+            .filter(|c| !missing.contains(c) && !different.iter().any(|(d, _)| d == *c))
             .cloned()
             .collect();
-        Err(Error::Config(format!(
-            "{}. Missing on crates.io: {}.{}",
-            match result {
-                Err(err) => err.to_string(),
-                Ok(()) => "cargo publish finished, but not all crates arrived".into(),
-            },
-            join(&missing),
-            if done.is_empty() {
-                String::new()
-            } else {
-                format!(" Already public: {}.", join(&done))
-            }
-        )))
+        let mut text = format!("{how}.");
+        if !missing.is_empty() {
+            text.push_str(&format!(" Missing on crates.io: {}.", join(&missing)));
+        }
+        if !done.is_empty() {
+            text.push_str(&format!(" Already public: {}.", join(&done)));
+        }
+        if !different.is_empty() {
+            text.push_str(&format!("\n{}", conflict(&different)));
+        }
+        Err(Error::Config(text))
     }
 }
 
@@ -304,12 +296,21 @@ fn select(command: &mut Command, crates: &[Crate]) {
     }
 }
 
-fn conflict(different: &[String]) -> Error {
+fn conflict(different: &[(Crate, String)]) -> Error {
+    let lines: Vec<_> = different
+        .iter()
+        .map(|(krate, sum)| {
+            format!(
+                "{krate}: crates.io has {sum}, but {} was compiled",
+                krate.sha256
+            )
+        })
+        .collect();
     Error::Config(format!(
         "crates.io already has other crates under these versions:\n  {}\n\
          A version can't be published twice. List only crates whose version is new in \
          this release, or make a release with a new version",
-        different.join("\n  ")
+        lines.join("\n  ")
     ))
 }
 

@@ -54,6 +54,8 @@ pub(super) struct State {
     refuse_everything: bool,
     /// Can't be asked anymore once a crate is out.
     crates_io_breaks: bool,
+    /// Somebody else publishes the second crate once the first one is out.
+    other_crate_meanwhile: bool,
     /// The tag can't be read once the release is public.
     hide_the_tag: bool,
     /// Makes the draft, but answers with an error.
@@ -85,6 +87,9 @@ impl Respond for Responder {
             let one_is_out = self.registry.join("one-1.1.0").exists();
             if state.crates_io_is_down || state.crates_io_breaks && one_is_out {
                 return answer(403, json!({}));
+            }
+            if state.other_crate_meanwhile && one_is_out && krate.starts_with("two/") {
+                return answer(200, json!({"version": {"checksum": "0".repeat(64)}}));
             }
             return match std::fs::read_to_string(self.registry.join(krate.replace('/', "-"))) {
                 Ok(sum) => answer(200, json!({"version": {"checksum": sum.trim()}})),
@@ -631,6 +636,18 @@ async fn missing_crates_of_a_public_release_are_not_blamed_on_the_release() {
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("Missing on crates.io: two 0.3.0"), "{err}");
     assert!(err.contains("The GitHub release is public"), "{err}");
+}
+
+#[tokio::test]
+async fn a_conflict_after_the_upload_names_the_crates_that_are_public() {
+    let f = Fixture::ready().await;
+    f.write("limit", "1");
+    f.state().other_crate_meanwhile = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("cargo publish failed"), "{err}");
+    assert!(err.contains("Already public: one 1.1.0."), "{err}");
+    assert!(err.contains("two 0.3.0: crates.io has 000"), "{err}");
+    assert!(!err.contains("Missing on crates.io"), "{err}");
 }
 
 #[tokio::test]
