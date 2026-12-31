@@ -57,7 +57,7 @@ FOOTER=$footer perl -0777 -ne '
   BEGIN { binmode STDIN, ":utf8"; binmode STDOUT, ":utf8" }
   my $footer = $ENV{FOOTER};
   utf8::decode($footer);
-  my ($heading) = $footer =~ /^(#+[ \t].*)$/m;
+  my ($heading) = $footer =~ /^( {0,3}#+[ \t].*)$/m;
   $heading = defined $heading ? words($heading) : "";
   if ($heading eq "" && $footer =~ /\S/) {
     s/\s*\z//;
@@ -71,7 +71,7 @@ FOOTER=$footer perl -0777 -ne '
       undef $fence if $line =~ /^ {0,3}(`{3,}|~{3,})\s*$/ && index($1, $fence) == 0;
     } elsif ($line =~ /^ {0,3}(`{3,}|~{3,})/) {
       $fence = $1;
-    } elsif ($heading ne "" && $line =~ /^#+[ \t]/ && words($line) eq $heading) {
+    } elsif ($heading ne "" && $line =~ /^ {0,3}#+[ \t]/ && words($line) eq $heading) {
       last;
     }
     push @kept, $line;

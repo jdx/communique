@@ -247,6 +247,14 @@ expect "$out/notes.md" "## Fixed"
 [[ $(grep -c "Sponsor tool" "$out/notes.md") == 2 ]]
 if grep -q "Old." "$out/notes.md"; then exit 1; fi
 
+# Up to three spaces before a heading are allowed. With four, it is code.
+notes STUB_BODY=$'## Added\n\n    ## Sponsor tool\n\n- x\n\n   ## Sponsor tool\n\nOld.' \
+  INPUT_FOOTER="$dir/footer.md" "$scripts/notes.sh" write
+out=$(sed -n 's/^path=//p' "$dir/output")
+expect "$out/notes.md" "- x"
+[[ $(grep -c "Sponsor tool" "$out/notes.md") == 2 ]]
+if grep -q "Old." "$out/notes.md"; then exit 1; fi
+
 # A footer without a heading.
 printf 'Please sponsor (tool).\n' >"$dir/plain.md"
 for body_with in $'- x' $'- x\n\nPlease sponsor (tool).\n'; do

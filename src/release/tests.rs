@@ -692,13 +692,37 @@ async fn a_scheduled_release_waits_for_running_checks() {
 }
 
 #[tokio::test]
-async fn a_missing_check_does_not_hide_a_running_one() {
-    let mut f = Fixture::new().await;
-    f.config.types = Some(vec!["feat".into()]);
-    f.config.checks = Some(vec!["final".into(), "test".into()]);
-    let source = f.merge("a.txt", "a");
-    f.check(&source, None).await;
-    assert_eq!(start_if_due(&f).await.unwrap().status, Status::NotDue);
+async fn no_other_check_hides_a_running_one() {
+    // No result for `lint` at all, then every result that isn't a pass.
+    for lint in [None, Some("skipped"), Some("failure")] {
+        for order in [["lint", "test"], ["test", "lint"]] {
+            let mut f = Fixture::new().await;
+            f.config.types = Some(vec!["feat".into()]);
+            f.config.checks = Some(order.map(String::from).to_vec());
+            let source = f.merge("a.txt", "a");
+            f.get(
+                &format!("/repos/o/r/commits/{source}/check-runs"),
+                json!({"check_runs": []}),
+            )
+            .await;
+            for (name, conclusion) in [("lint", lint), ("test", None)] {
+                if name == "lint" && lint.is_none() {
+                    continue;
+                }
+                Mock::given(path(format!("/repos/o/r/commits/{source}/check-runs")))
+                    .and(wiremock::matchers::query_param("check_name", name))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(
+                        json!({"check_runs": [{"id": 1, "conclusion": conclusion}]}),
+                    ))
+                    .with_priority(1)
+                    .mount(&f.server)
+                    .await;
+            }
+            let outcome = start_if_due(&f).await.unwrap();
+            assert_eq!(outcome.status, Status::NotDue, "{lint:?} {order:?}");
+            assert!(outcome.message.contains("running"), "{}", outcome.message);
+        }
+    }
 }
 
 #[tokio::test]
@@ -1026,6 +1050,16 @@ async fn finish_refuses_a_push_that_arrives_while_it_runs() {
         "{err}"
     );
     assert!(!err.contains("Run it again"), "{err}");
+}
+
+#[tokio::test]
+async fn finish_never_merges_while_a_check_is_running() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 0).await;
+    f.check(&release, None).await;
+    let error = finish_waiting(&f, 500).await.unwrap_err().to_string();
+    assert!(error.contains("test (pending)"), "{error}");
 }
 
 #[tokio::test]
