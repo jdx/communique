@@ -174,17 +174,27 @@
       const found = part ? names.filter((name) => name.toLowerCase().includes(part)) : [];
       // The order stays the same otherwise.
       found.sort((a, b) => rank(a.toLowerCase(), part) - rank(b.toLowerCase(), part));
-      list.replaceChildren(...found.slice(0, MOST).map((name, i) => {
+      const options = found.slice(0, MOST).map((name) => {
         const at = name.toLowerCase().indexOf(part);
-        const option = make("li", "path", name.slice(0, at), make("mark", "", name.slice(at, at + part.length)), name.slice(at + part.length));
+        return [name, name.slice(0, at), make("mark", "", name.slice(at, at + part.length)), name.slice(at + part.length)];
+      });
+      // A complete name can be one that was added since. The site has just looked for the one
+      // that it filled in itself.
+      const typed = box.value.trim();
+      const look = /^[\w-]+\/[\w.-]+$/.test(typed) && typed !== box.defaultValue && !names.some((name) => name.toLowerCase() === part);
+      if (look) options.unshift([typed, "Look for ", make("mark", "", typed), " on GitHub"]);
+      list.replaceChildren(...options.map(([name, ...content], i) => {
+        const option = make("li", "path", ...content);
         option.id = `match-${i}`;
+        option.dataset.name = name;
         option.setAttribute("role", "option");
         option.addEventListener("click", () => go(name));
         return option;
       }));
-      list.hidden = !found.length;
+      list.hidden = !options.length;
       list.scrollTop = 0;
-      mark(found.length ? 0 : -1);
+      // It can also be the beginning of a name, so a match comes before looking for it.
+      mark(look && found.length ? 1 : options.length ? 0 : -1);
       if (!part || (!found.length && box.value === box.defaultValue)) say(text);
       else if (!found.length) say("No repository has this in its name.", true);
       else say(`${number(found.length)} of ${number(names.length)} repositories${found.length > MOST ? `. The first ${MOST} are shown` : ""}`);
@@ -203,10 +213,7 @@
     });
     choose.addEventListener("submit", (event) => {
       event.preventDefault();
-      const name = box.value.trim();
-      if (active >= 0) go(list.children[active].textContent);
-      // The site looks again, because it can have been added since.
-      else if (/^[\w-]+\/[\w.-]+$/.test(name)) go(name);
+      if (active >= 0) go(list.children[active].dataset.name);
       else say("No repository has this in its name. Nothing was changed.", true);
     });
     // Going back can bring a name along.

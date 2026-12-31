@@ -423,7 +423,7 @@ https://releases.example.org/vetted/start/example/widget
 The page says which release it is, and how many versions it would add. Nothing changes until you
 press the button and use your passkey, so you can link to this address from anywhere. As long as
 a repository has neither a starting point nor a confirmed release, the page of a release that
-waits links to it too.
+waits links to it too, if there is an earlier published one.
 
 There can only be a starting point if the repository has a published release with dependencies in a
 `Cargo.lock`. Drafts and prereleases don't count. Versions that you took off the list stay off.
@@ -528,7 +528,7 @@ open `http://localhost:8896`.
 | The site says `Not available` | You aren't signed in through Access, `OWNER` is another address, or `ORIGIN` isn't the address in your browser |
 | A job waits but isn't listed | Load the page again. It then also asks GitHub itself, about repositories that stated a release in the last 35 days or are in the App's newest webhooks. If it still isn't there, repeat the webhook in the App's settings under **Advanced**. GitHub keeps it for 3 days, so after that, cancel the run and start it again. Also check that the App is installed in this repository, its account is in `ACCOUNTS`, and the environment is in `ENVIRONMENTS` |
 | GitHub shows failed webhooks | `403`: the secrets don't match. A page of Cloudflare: `/webhook` isn't public in Access. You can see and repeat them in the App's settings under **Advanced** |
-| A repository is missing in the box for a starting point | The site keeps the list of repositories for up to a day, and reads it again in the background when you open a page. Type the complete name, such as `example/widget`: then it looks again, at most once a minute. If it still isn't there, the App isn't installed in it, or its account isn't in `ACCOUNTS` |
+| A repository is missing in the box for a starting point | The site keeps the list of repositories for up to a day, and reads it again in the background when you open a page. Type the complete name, such as `example/widget`, and choose **Look for example/widget on GitHub**: then it looks again, at most once a minute. If it still isn't there, the App isn't installed in it, or its account isn't in `ACCOUNTS` |
 | A job can't state its release | The answer says why. Usually [the workflow can't send anything](#which-workflows-can-send-something), such as one of another branch, the App isn't installed in the repository, or the job has no `id-token: write` |
 | The page shows no review, but one was sent | Another run has sent it. The review has to be a job of the workflow that waits |
 | A job waits again after you confirmed | The commit, version or workflow is another one, or 24 hours are over |
