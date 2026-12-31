@@ -292,9 +292,10 @@ pub fn check(root: &Path, change: &Change) -> Result<Report> {
             }
             section = found;
         }
-        // The release notes of a dependency can have a heading of the same name.
+        // The release notes of a dependency can have a heading of the same name. An
+        // entry that is needed has to be right all the same.
         Err(found) => {
-            let level = if only_dependencies {
+            let level = if only_dependencies && matches!(need, Need::No(_)) {
                 Level::Warning
             } else {
                 Level::Error

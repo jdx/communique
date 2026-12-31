@@ -123,7 +123,8 @@ Part of #123
 
 ### Keep it readable for the check
 
-- The section ends at the next heading, horizontal line, comment or paragraph.
+- The section ends at the next heading, horizontal line, comment or paragraph. None of
+  them can stand inside an entry.
 - An entry is one paragraph, without lists or empty lines inside.
 
 ## Check it

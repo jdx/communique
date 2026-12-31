@@ -221,6 +221,19 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
     let mut blank = false;
     for (i, line) in lines.iter().enumerate() {
         let after_blank = std::mem::take(&mut blank);
+        // GitHub drops the indentation in the commit, so these would end the
+        // section there, and the entries below would be missing.
+        if source == Source::Description
+            && !items.is_empty()
+            && line.indent() >= 2
+            && (line.class == Class::Comment || line.is_heading() || line.is_rule())
+        {
+            problems.push(format!(
+                "Headings, horizontal lines and comments inside an entry aren't possible: `{}`.",
+                shorten(line.text.trim())
+            ));
+            continue;
+        }
         match line.class {
             // A template can explain the section in a comment. After the entries,
             // it's the beginning of what a bot has added.

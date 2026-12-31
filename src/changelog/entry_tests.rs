@@ -248,6 +248,18 @@ fn explains_what_is_wrong() {
         ("- None\n- Fixed: x", "can't stand next to"),
         ("- Fixed: x\n  - y", "Lists inside an entry"),
         ("- Fixed: x\n\n  More.", "one paragraph"),
+        (
+            "- Fixed: x\n  # Usage\n- Foo: y",
+            "inside an entry aren't possible: `# Usage`",
+        ),
+        (
+            "- Fixed: x\n  ---\n- Added: y",
+            "inside an entry aren't possible: `---`",
+        ),
+        (
+            "- Fixed: x\n  <!-- y -->\n- Added: y",
+            "inside an entry aren't possible",
+        ),
         ("- Fixed: x\n\nMore.\n\n- Added: y", "isn't read"),
         ("- Fixed: x\n  ```\n  y\n  ```", "Only the `Upgrade:` line"),
         ("```\nx\n```", "starts with a code block"),
@@ -260,6 +272,8 @@ fn explains_what_is_wrong() {
         let found = problems(body);
         assert!(found.contains(expected), "{body}\n{found}");
     }
+    // Reading goes on after a heading inside an entry.
+    assert!(problems("- Fixed: x\n  # Usage\n- Foo: y").contains("`Foo` isn't a kind"));
     // Everything at once, so nobody has to fix one problem after the other.
     assert_eq!(problems("- Breaking: x\n- Foo: y").lines().count(), 2);
 }

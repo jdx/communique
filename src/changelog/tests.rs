@@ -96,6 +96,7 @@ fn part_of_needs_an_unreleased_pull_request() {
     repo.write_file("a", "2");
     repo.commit("Revert \"feat: old (#1)\" (#2)");
     repo.tag("v1.1.0-beta.1");
+    repo.tag("v1.1.0-1.2");
     repo.tag("v1");
     for number in [2, 3] {
         let report = run(
@@ -225,6 +226,11 @@ fn dependency_updates_need_no_entry() {
         Status::Failed,
         "has no `## Changelog` section",
     );
+    for section in ["## Changelog\n", "## Changelog\n\n- Foo: x"] {
+        let title = "fix(deps): update x (CVE-2026-1234)";
+        let report = check(title, section, range(&update));
+        assert_report(&report, Status::Failed, "\"level\": \"error\"");
+    }
     // mise has a feature with this scope.
     assert_report(
         &check("fix(deps): say when a date is missing", "", range("HEAD")),

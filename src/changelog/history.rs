@@ -9,10 +9,14 @@ use regex::Regex;
 
 use crate::error::{Error, Result};
 
-/// Tags of finished versions, such as `v1.2.3` or `cli/v1.2.3`. A moving tag such
-/// as `v1` is none, and people who wait for the release never saw a prerelease.
-static VERSION_TAG: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?:^|[^0-9.])[0-9]+(?:\.[0-9]+)+$").unwrap());
+static VERSION: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"[0-9]+(?:\.[0-9]+)+").unwrap());
+
+/// Whether a tag is a finished version, such as `v1.2.3` or `cli/v1.2.3`. A moving
+/// tag such as `v1` is none, and neither is a prerelease such as `v2.0.0-1.2`,
+/// because people who wait for the release never saw it.
+fn is_version_tag(tag: &str) -> bool {
+    VERSION.find(tag).is_some_and(|v| v.end() == tag.len())
+}
 
 /// The commit message of a pull request, if a release contains it.
 pub fn released_pull_request(root: &Path, number: u64) -> Result<Option<String>> {
@@ -74,7 +78,7 @@ pub fn changed_files(root: &Path, base: &str, head: &str) -> Result<Vec<String>>
 
 fn version_tags(tags: &str) -> String {
     tags.lines()
-        .filter(|tag| VERSION_TAG.is_match(tag))
+        .filter(|tag| is_version_tag(tag))
         .map(|tag| format!("refs/tags/{tag}\n"))
         .collect()
 }
@@ -118,4 +122,32 @@ fn git(root: &Path, args: &[&str], input: Option<&str>) -> Result<String> {
     }
     written?;
     Ok(String::from_utf8_lossy(&stdout).into_owned())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::is_version_tag;
+
+    #[test]
+    fn only_finished_versions_are_releases() {
+        for tag in [
+            "v1.2.3",
+            "1.2",
+            "cli/v1.2.3",
+            "aube-codes-v2.13.0",
+            "vfox-2026.12.1",
+        ] {
+            assert!(is_version_tag(tag), "{tag}");
+        }
+        for tag in [
+            "v1",
+            "nightly",
+            "v2.0.0-beta.1",
+            "v2.0.0-1.2",
+            "v2.0.0-rc1",
+            "cli/v2.0.0-1.2.3",
+        ] {
+            assert!(!is_version_tag(tag), "{tag}");
+        }
+    }
 }
