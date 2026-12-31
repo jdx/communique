@@ -113,7 +113,7 @@
     for (const button of dock.querySelectorAll("button")) {
       button.addEventListener("click", () => work(async () => {
         const { action } = button.dataset;
-        const releases = boxes.filter((box) => box.checked).map((box) => box.value);
+        const releases = boxes.filter((box) => box.checked).map((box) => decodeURIComponent(box.value));
         const { outcomes } = await confirm({ action, page: dock.dataset.page, releases });
         show(action, outcomes);
       }));
@@ -123,7 +123,7 @@
 
   for (const button of all("[data-take-off]")) {
     button.addEventListener("click", () => work(async () => {
-      await send("/vetted/take-off", JSON.parse(button.dataset.takeOff));
+      await send("/vetted/take-off", JSON.parse(decodeURIComponent(button.dataset.takeOff)));
       location.reload();
     }));
   }

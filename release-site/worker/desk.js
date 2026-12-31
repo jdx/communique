@@ -5,7 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 import wasm from "../build/communique_release_site_bg.wasm";
 import { Challenge, initSync } from "../build/communique_release_site.js";
 import { publishedBy } from "./crates.js";
-import { DAY, answerFor, keyOf, releaseName, subject } from "./gate.js";
+import { DAY, FIXED, answerFor, keyOf, releaseName, subject } from "./gate.js";
 import { GitHub } from "./github.js";
 import { CRATES_IO } from "./lockfile.js";
 import { sameRun } from "./oidc.js";
@@ -21,6 +21,20 @@ const MINUTE = 60_000;
 const MAX_TARGETS = 50;
 /** The largest value that a row can have is 2 MB. */
 const MAX_ROW = 1_800_000;
+
+const packageId = ({ name, version, checksum }) => JSON.stringify([name, version, checksum]);
+
+/**
+ * Workflows that this one calls by a branch or a tag. Such a call can run something else
+ * the next time, while the commit of the run stays the same.
+ */
+function movingCalls(repository, run) {
+  return (Array.isArray(run.referenced_workflows) ? run.referenced_workflows : [])
+    .map(({ path, sha }) => ({ path: String(path), sha }))
+    .filter(({ path, sha }) => !/@[0-9a-f]{40}$/.test(path) &&
+      !(path.startsWith(repository.name + "/") && sha === run.head_sha))
+    .map(({ path }) => path);
+}
 
 const TABLES = `
   CREATE TABLE IF NOT EXISTS waits (repository INTEGER, run INTEGER, environment TEXT, attempt INTEGER,
@@ -148,7 +162,7 @@ export class ReleaseDesk extends DurableObject {
     const about = subject(run, this.stated(repository.id, run.id, run.run_attempt));
     const shown = {
       workflow: String(run.path).split("@")[0].split("/").at(-1), event: run.event, branch: run.head_branch,
-      title: run.display_title, actor: run.triggering_actor?.login ?? null,
+      title: run.display_title, actor: run.triggering_actor?.login ?? null, calls: movingCalls(repository, run),
     };
     this.remember(wait);
     this.sql.exec("UPDATE waits SET attempt = ?, about = ?, shown = ? WHERE repository = ? AND run = ? AND environment = ?",
@@ -162,11 +176,17 @@ export class ReleaseDesk extends DurableObject {
       this.forget(wait);
       return answer.state;
     }
-    await this.github.answer(repository, at, answer.state,
-      answer.state === "approved" ? `Confirmed ${about.name} at ${about.commit} with a passkey.` : "Rejected with a passkey.");
+    const send = await this.github.answerer(repository, at);
+    // The run can have been repeated in the meantime, and the owner can have decided again.
+    const again = await this.github.run(repository, run.id);
+    if (again.run_attempt !== run.run_attempt || again.status === "completed") return null;
+    const { state, decision } = answerFor(this.decisions(repository.id),
+      subject(again, this.stated(repository.id, run.id, run.run_attempt)), at, this.now()) ?? {};
+    if (state !== answer.state) return null;
+    await send(state, state === "approved" ? `Confirmed ${about.name} at ${about.commit} with a passkey.` : "Rejected with a passkey.");
     this.ctx.storage.transactionSync(() => {
       this.sql.exec("INSERT INTO answers (decision, repository, run, attempt, environment, state, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
-        answer.decision.id, repository.id, at.run, at.attempt, environment, answer.state, this.now());
+        decision.id, repository.id, at.run, at.attempt, environment, answer.state, this.now());
       this.forget(wait);
     });
     return answer.state;
@@ -189,7 +209,6 @@ export class ReleaseDesk extends DurableObject {
     await Promise.all(repositories.map(async (repository) => {
       try {
         for (const run of await this.github.waitingRuns(repository)) {
-          if (this.rows("SELECT 1 FROM waits WHERE repository = ? AND run = ?", repository.id, run).length) continue;
           for (const environment of await this.github.pending(repository, run)) {
             if (names.includes(environment)) this.remember({ repository: repository.id, run, environment });
           }
@@ -256,20 +275,23 @@ export class ReleaseDesk extends DurableObject {
   async origin(from) {
     const repository = (await this.github.repositories()).get(from.repository);
     must(repository && repository.name === from.name, "the App isn't installed in this repository", 403);
-    must(sameRun(await this.github.run(repository, from.run), from), "GitHub knows this run differently", 403);
-    return repository;
+    const run = await this.github.run(repository, from.run);
+    must(sameRun(run, from), "GitHub knows this run differently", 403);
+    return { repository, run };
   }
 
   async state(from, body) {
     const { commit, ref } = statement(body);
-    const repository = await this.origin(from);
+    const { repository, run } = await this.origin(from);
+    must(!FIXED.has(run.event) || commit === run.head_sha, "a run of this kind publishes its own commit", 409);
     // This also refuses a commit that is only in a fork.
     must(await this.github.tip(repository, ref) === commit, "this branch or tag isn't at this commit", 409);
+    // Also not in a later attempt: GitHub can repeat some jobs only, and those go on with
+    // what the others have found out in an earlier one.
+    must(this.rows("SELECT sha, ref FROM statements WHERE repository = ? AND run = ?", repository.id, from.run)
+      .every((said) => said.sha === commit && said.ref === ref), "this run has already stated something else. Start a new one", 409);
     this.sql.exec("INSERT OR IGNORE INTO statements VALUES (?, ?, ?, ?, ?, ?, ?)",
       repository.id, from.run, from.attempt, commit, ref, from.called, this.now());
-    const [saved] = this.rows("SELECT sha, ref FROM statements WHERE repository = ? AND run = ? AND attempt = ?",
-      repository.id, from.run, from.attempt);
-    must(saved.sha === commit && saved.ref === ref, "this run has already stated something else", 409);
     return { name: releaseName(ref), commit };
   }
 
@@ -281,7 +303,7 @@ export class ReleaseDesk extends DurableObject {
   }
 
   async scope(from, commit) {
-    const repository = await this.origin(from);
+    const { repository } = await this.origin(from);
     const about = this.bound(from, commit);
     const { found } = await this.read(repository, about);
     const { unknown } = await this.sort(found.packages.all);
@@ -293,7 +315,7 @@ export class ReleaseDesk extends DurableObject {
 
   async report(from, body) {
     const { commit, kind, state, ...rest } = readReport(body);
-    const repository = await this.origin(from);
+    const { repository } = await this.origin(from);
     this.bound(from, commit);
     const text = JSON.stringify(rest);
     must(text.length <= MAX_ROW, "the report is too long", 413);
@@ -332,8 +354,13 @@ export class ReleaseDesk extends DurableObject {
 
   /** Where the look at a release begins. */
   async base(repository, about) {
-    const last = this.decisions(repository.id).find(({ state, only, commit }) =>
-      state === "confirmed" && (only === null || about.only !== null) && commit !== about.commit);
+    const ended = new Set();
+    const last = this.decisions(repository.id).find(({ state, name, only, commit }) => {
+      const id = JSON.stringify([commit, name, only]);
+      // What was rejected after its confirmation isn't something to build on.
+      if (state === "rejected") ended.add(id);
+      return state === "confirmed" && !ended.has(id) && (only === null || about.only !== null) && commit !== about.commit;
+    });
     // A branch that was never published can be gone, and its commit with it.
     if (!last || !await this.exists(repository, last.commit)) return published(this.github, repository, about);
     return { commit: last.commit, name: last.name, program: last.program, kind: "confirmed" };
@@ -354,13 +381,21 @@ export class ReleaseDesk extends DurableObject {
     const base = await this.base(repository, about);
     const id = JSON.stringify([repository.id, about.commit, about.program, base]);
     const [saved] = this.rows("SELECT text FROM details WHERE id = ?", id);
-    if (saved) return { id, found: JSON.parse(saved.text) };
+    if (saved) {
+      this.sql.exec("UPDATE details SET at = ? WHERE id = ?", this.now(), id);
+      return { id, found: JSON.parse(saved.text) };
+    }
     if (!this.reading.has(id)) {
       this.reading.set(id, details(this.github, repository, about, base).finally(() => this.reading.delete(id)));
     }
     const found = await this.reading.get(id);
+    // A confirmation needs this again. GitHub shows the changes of each file too.
+    if (JSON.stringify(found).length > MAX_ROW) {
+      for (const file of [found.files.workflows, found.files.release, found.files.dependencies].flat()) file.patch = null;
+    }
     const text = JSON.stringify(found);
-    if (text.length <= MAX_ROW) this.sql.exec("INSERT OR REPLACE INTO details VALUES (?, ?, ?)", id, this.now(), text);
+    must(text.length <= MAX_ROW, "it is too large");
+    this.sql.exec("INSERT OR REPLACE INTO details VALUES (?, ?, ?)", id, this.now(), text);
     return { id, found };
   }
 
@@ -424,11 +459,18 @@ export class ReleaseDesk extends DurableObject {
     try {
       const { id, found } = await this.read(repository, about);
       const { known, unknown } = await this.sort(found.packages.all);
-      const review = { ...one.review };
+      const named = new Set((review.packages ?? []).map(packageId));
+      const doubts = {
+        calls: [...new Set(waits.flatMap(({ calls }) => calls ?? []))],
+        // Whoever can change a workflow can also change what its review says.
+        elsewhere: review.state === "done" && ![about.program, about.commit].includes(review.from.program),
+        unread: review.state === "done" ? unknown.filter((version) => !named.has(packageId(version))).length : 0,
+      };
       return {
-        ...one, id, found, vetted: { known, unknown },
+        ...one, id, found, vetted: { known, unknown }, doubts,
         closely: closely(found) || about.only !== null || review.state !== "done" ||
-          Boolean(review.findings?.length) || unknown.some(({ removed }) => removed),
+          review.findings.length > 0 || review.unread.length > 0 || unknown.some(({ removed }) => removed) ||
+          doubts.calls.length > 0 || doubts.elsewhere || doubts.unread > 0,
       };
     } catch (error) {
       return { ...one, closely: true, problem: error instanceof Problem ? error.message : "it can't be read" };
@@ -561,9 +603,12 @@ export class ReleaseDesk extends DurableObject {
       if (action !== "reject") {
         must(target.waits.length, "nothing waits for this anymore");
         must(target.complete, "this release can't be read completely, so it can't be confirmed");
+        must(this.rows("SELECT 1 FROM details WHERE id = ?", target.details).length, "this page is too old. Load it again");
       }
       if (action === "confirm") {
         must(this.reviewOf(target), "a release has no finished review, or a newer one. Load the page again");
+      } else if (action !== "reject") {
+        this.sameReview(target);
       }
       return target;
     });
@@ -575,6 +620,13 @@ export class ReleaseDesk extends DurableObject {
     if (review === null) return undefined;
     return this.rows("SELECT body FROM reports WHERE repository = ? AND sha = ? AND kind = 'review' AND state = 'done' AND at = ?",
       repository, about.commit, review)[0];
+  }
+
+  /** Refuse if a review has arrived, or changed, since the page was shown. */
+  sameReview({ repository, about, review }) {
+    const [newest] = this.rows("SELECT at FROM reports WHERE repository = ? AND sha = ? AND kind = 'review' AND state = 'done'",
+      repository, about.commit);
+    must((newest?.at ?? null) === review, "the review has changed. Load the page again");
   }
 
   async startBaseline(id) {
@@ -632,6 +684,8 @@ export class ReleaseDesk extends DurableObject {
     } catch (error) {
       throw new Problem(`${error.message}. Nothing was changed`);
     }
+    // The owner could have read something else by now.
+    if (["confirm", "confirm-unreviewed"].includes(question.action)) question.targets.forEach((target) => this.sameReview(target));
     const key = this.credential();
     const [last] = this.rows("SELECT value FROM counters WHERE credential = ?", key);
     // A synced passkey always says 0. One that counts has to go on counting.
@@ -645,6 +699,8 @@ export class ReleaseDesk extends DurableObject {
         for (const target of question.targets) target.decision = this.decide(id, question.action, target);
       }
     });
+    // It goes on from the alarm if this object ends here.
+    await this.wake(MINUTE);
     await this.ctx.storage.sync();
     const result = question.action === "baseline" ? { added: question.versions.length } : {
       outcomes: await Promise.all(question.targets.map((target) => this.carryOut(question.action, target))),
@@ -668,14 +724,13 @@ export class ReleaseDesk extends DurableObject {
     Number(reviewed), JSON.stringify([...all.values()]), now).one();
     if (action === "reject") return id;
     const [saved] = this.rows("SELECT text FROM details WHERE id = ?", details);
-    if (!saved) return id;
+    must(saved, "this page is too old. Load it again");
     const { packages } = JSON.parse(saved.text);
-    const idOf = (one) => JSON.stringify([one.name, one.version, one.checksum]);
-    const read = new Set(reviewed ? JSON.parse(review.body).packages.map(idOf) : []);
+    const read = new Set(reviewed ? JSON.parse(review.body).packages.map(packageId) : []);
     for (const one of packages.all) {
       if (!one.checksum) continue;
       this.sql.exec("INSERT OR IGNORE INTO contents VALUES (?, ?, ?, ?)", one.name, one.version, one.checksum, id);
-      if (read.has(idOf(one))) this.vet(one, "reviewed", `${name} ${about.name}`);
+      if (read.has(packageId(one))) this.vet(one, "reviewed", `${name} ${about.name}`);
     }
     if (reviewed) {
       for (const one of packages.own) {
