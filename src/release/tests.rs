@@ -1679,3 +1679,70 @@ async fn start_explains_what_it_cant_do_with_a_crate() {
     assert!(!f.remote_has("refs/heads/release/"));
     assert_eq!(git(&f.work(), &["worktree", "list"]).lines().count(), 1);
 }
+
+#[tokio::test]
+async fn start_finds_a_breaking_change_wherever_it_is_named() {
+    let version = |f: Fixture| async move {
+        let outcome = f
+            .start_with(StartOptions {
+                dry_run: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        outcome.version.unwrap()
+    };
+
+    // In a correction of an earlier change.
+    let f = crate_fixture().await;
+    let entry = "- Breaking: `x` is gone.\n  Upgrade: Use `y`.\n";
+    std::fs::create_dir(f.work().join("changes")).unwrap();
+    change(&f, "src/lib.rs", Some("//! x"), "fix: adjust x (#5)").await;
+    change(&f, "changes/5.md", Some(entry), "docs: correct #5 (#6)").await;
+    assert_eq!(version(f).await, "2.0.0");
+
+    // In an entry that nothing links to a change.
+    let f = crate_fixture().await;
+    std::fs::create_dir(f.work().join("changes")).unwrap();
+    change(&f, "src/lib.rs", Some("//! x"), "fix: adjust x").await;
+    change(&f, "changes/x.md", Some(entry), "docs: say it").await;
+    assert_eq!(version(f).await, "2.0.0");
+
+    // Only in the message of a merge.
+    for (file, expected) in [("src/lib.rs", "2.0.0"), ("ci.txt", "1.0.1")] {
+        let f = crate_fixture().await;
+        change(&f, "src/old.rs", Some("//! x"), "fix: say x").await;
+        let work = f.work();
+        git(&work, &["checkout", "-q", "-b", "topic"]);
+        std::fs::write(work.join(file), "//! y").unwrap();
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "fix: adjust"]);
+        git(&work, &["checkout", "-q", "main"]);
+        let message = "feat!: replace the API (#1)";
+        git(&work, &["merge", "-q", "--no-ff", "-m", message, "topic"]);
+        git(&work, &["push", "-q", "origin", "main"]);
+        let sha = git(&work, &["rev-parse", "HEAD"]);
+        f.check(&sha, Some("success")).await;
+        assert_eq!(version(f).await, expected, "{file}");
+    }
+}
+
+#[tokio::test]
+async fn start_adds_no_cargo_lock_and_notices_another_tag() {
+    let f = crate_fixture().await;
+    change(&f, "Cargo.lock", None, "chore: don't keep it").await;
+    change(&f, "src/lib.rs", Some("//! x"), "fix: say x").await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.0.1"));
+    let files = ["ls-tree", "--name-only", "release/1.0.1"];
+    assert!(!git(&f.origin(), &files).contains("Cargo.lock"));
+
+    git(&f.work(), &["tag", "-f", "cargo-v1.0.0", "v1.0.0"]);
+    let options = StartOptions {
+        dry_run: true,
+        ..Default::default()
+    };
+    let error = f.start_with(options).await.unwrap_err().to_string();
+    assert!(error.contains("another commit here"), "{error}");
+}

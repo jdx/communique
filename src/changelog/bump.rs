@@ -1,13 +1,13 @@
 //! Which part of the version the commits since the last release change.
 
+use std::collections::HashSet;
 use std::path::Path;
 use std::sync::LazyLock;
 
 use regex::Regex;
 
-use super::TITLE;
 use super::entry::{self, Kind, Source};
-use super::history::{self, Commit};
+use super::{TITLE, files, history, preview};
 use crate::error::Result;
 
 static BREAKING: LazyLock<Regex> =
@@ -51,16 +51,44 @@ impl Bump {
 /// The biggest change since `from` among the commits that changed a file for which
 /// `counts` is true, or nothing if there is no such commit.
 pub fn bump(root: &Path, from: &str, counts: impl Fn(&str) -> bool) -> Result<Option<Bump>> {
-    let mut biggest = None;
-    for Commit {
-        sha,
-        is_merge,
-        message,
-    } in history::commits(root, Some(from), "HEAD")?
-    {
-        // What a merge brought in has commits of its own.
-        if !is_merge && history::commit_files(root, &sha)?.iter().any(|f| counts(f)) {
-            biggest = biggest.max(Some(Bump::of(&message)));
+    let commits = history::commits(root, Some(from), "HEAD")?;
+    let mut counted = HashSet::new();
+    for commit in commits.iter().filter(|commit| !commit.is_merge) {
+        let files = history::commit_files(root, &commit.sha)?;
+        if files.iter().any(|file| counts(file)) {
+            counted.insert(commit.sha.as_str());
+        }
+    }
+    // The message of a merge can say more than those of the commits that it brought in.
+    let mut merges = HashSet::new();
+    for commit in commits.iter().filter(|commit| commit.is_merge) {
+        let merged = history::merged_commits(root, &commit.sha, None)?;
+        if merged.iter().any(|sha| counted.contains(sha.as_str())) {
+            merges.insert(commit.sha.as_str());
+        }
+    }
+    counted.extend(merges);
+
+    let counted_commits = commits.iter().filter(|c| counted.contains(c.sha.as_str()));
+    let biggest = counted_commits.map(|c| Bump::of(&c.message)).max();
+    if biggest.is_none_or(|bump| bump == Bump::Breaking) {
+        return Ok(biggest);
+    }
+    // An entry in `changes/` can say that a change breaks something after all.
+    for item in preview(root, None, Some(from))?.entries {
+        if item.entry.kind != Kind::Breaking || item.entry.experimental {
+            continue;
+        }
+        let mut is_counted = item.commits.iter().any(|c| counted.contains(c.as_str()));
+        if !is_counted && item.file.is_some() {
+            // Nothing says what an entry is about if it was added on its own.
+            for commit in &item.commits {
+                let files = history::commit_files(root, commit)?;
+                is_counted |= files.iter().all(|file| files::is_file(file));
+            }
+        }
+        if is_counted {
+            return Ok(Some(Bump::Breaking));
         }
     }
     Ok(biggest)

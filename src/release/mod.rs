@@ -97,6 +97,13 @@ impl ReleaseConfig {
                     .into(),
             ));
         }
+        if self.version.is_some() && !self.tag_template().ends_with("{version}") {
+            return Err(Error::Config(format!(
+                "release.version needs a tag that ends with the version, so that the changelog \
+                 finds the last release. release.tag is '{}'",
+                self.tag_template()
+            )));
+        }
         if self.format.is_none() && self.condition.is_some() {
             return Err(Error::Config(
                 "release.if needs `format = 0` under [release]".into(),

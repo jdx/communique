@@ -68,13 +68,16 @@ release. The changelog has the entries of all commits.
 | `feat` | 1.3.0 | 0.2.4 |
 | Anything else | 1.2.4 | 0.2.4 |
 
-- A breaking change that no commit names isn't noticed. Let
+- A `Breaking` entry in [`changes/`](/guide/changelog) counts too. One that takes a `!` back
+  doesn't make the version smaller.
+- A breaking change that nobody names isn't noticed. Let
   [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) check the release
   branch.
 - The version in `Cargo.toml` has to be the one of the last release, and its tag has to exist.
   Make the first release by hand.
 - It doesn't work in a workspace with several packages, or after a prerelease. Use a version
   command there. For a single release, `--version-command` replaces the setting.
+- `tag` has to end with `{version}`.
 - It needs cargo.
 
 ### The version command

@@ -22,6 +22,9 @@ const LOCK: &str = "Cargo.lock";
 /// the new section of the changelog, or nothing if no commit changed the crate.
 pub fn set(ctx: &Context, worktree: &Worktree<'_>) -> Result<Option<(String, String)>> {
     let root = worktree.path();
+    let lock = root.join(LOCK);
+    // Cargo makes one if it is missing.
+    let has_lock = lock.exists();
     let cargo = Cargo::new(root.to_path_buf());
     let package = only_package(root, cargo.packages()?)?;
     let current = Version::parse(&package.version)
@@ -48,6 +51,14 @@ pub fn set(ctx: &Context, worktree: &Worktree<'_>) -> Result<Option<(String, Str
         )));
     }
 
+    // The changelog is made from the tag here.
+    if crate::git::verify_ref(root, &format!("refs/tags/{tag}"))? != released {
+        return Err(Error::Git(format!(
+            "the tag {tag} is on another commit here than on the remote. Delete the one here with \
+             `git tag -d {tag}`"
+        )));
+    }
+
     // A commit can also delete a file that only the last release had.
     let mut files: HashSet<String> = cargo.files()?.into_iter().collect();
     let before = ctx.repo.worktree(&released)?;
@@ -58,9 +69,10 @@ pub fn set(ctx: &Context, worktree: &Worktree<'_>) -> Result<Option<(String, Str
 
     let next = after(&current, bump).to_string();
     write_manifest(&root.join(MANIFEST), &next)?;
-    // Without one in the repository, cargo would add it to the release.
-    if root.join(LOCK).exists() {
+    if has_lock {
         cargo.update_lock()?;
+    } else if lock.exists() {
+        std::fs::remove_file(&lock)?;
     }
     let tag = ctx.config.tag_for(&next);
     let written = changelog::write(root, &tag, None, ctx.links.as_ref())?;

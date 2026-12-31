@@ -260,6 +260,10 @@ openai_reasoning = "always"
         assert!(load("[release]\nversion = \"cargo\"\n").is_ok());
         assert!(load("[release]\nformat = 0\nversion = \"cargo\"\n").is_ok());
         assert!(load("[release]\nversion = \"npm\"\n").is_err());
+        let suffix = "[release]\nversion = \"cargo\"\ntag = \"v{version}-release\"\n";
+        assert!(load(suffix).is_err());
+        let format = "[release]\nformat = 0\nversion = \"cargo\"\ntag = \"x-v{{ version }}\"\n";
+        assert!(load(format).is_ok());
         assert!(load("[release]\nversion = \"cargo\"\nversion_command = \"x\"\n").is_err());
         assert!(load("[release]\ntypes = []\n").is_err());
         assert!(load("[release]\nif = \"days > 7\"\n").is_err());
