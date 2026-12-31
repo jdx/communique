@@ -13,7 +13,7 @@ reqwest = { version = "0.13", features = ["rustls", "json"], default-features = 
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }
-jdx-tar = { version = "1", default-features = false }
+tar = { version = "0.4", default-features = false }
 flate2 = "1"
 sha2 = "0.11"
 jdx-err = { version = "0.1", features = ["cli"] }

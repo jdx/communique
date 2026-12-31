@@ -48,9 +48,9 @@ inputs:
     required: false
 
 outputs:
-  checksums:
-    description: SHA-256 checksums of the signed archives, one "checksum  file name" per line
-    value: ${{ steps.run.outputs.checksums }}
+  files:
+    description: The signed archives as sha256sum prints them, one "checksum  file name" per line
+    value: ${{ steps.run.outputs.files }}
   submission:
     description: Apple's number for the check, empty without notarize
     value: ${{ steps.run.outputs.submission }}

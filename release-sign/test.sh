@@ -20,8 +20,8 @@ echo 'echo "${STUB_OS:-Darwin}"' >"$dir/bin/uname"
 echo 'echo "$*" >>"$SECURITY_LOG"; rm "$2"' >"$dir/bin/security"
 sed -i.bak '1s|^|#!/usr/bin/env bash\n|' "$dir/bin/uname" "$dir/bin/security"
 chmod +x "$dir/communique" "$dir"/bin/*
-mkdir "$dir/work/dist"
-touch "$dir/work/dist/a b.tar.gz" "$dir/work/dist/c.tar.gz" "$dir/work/dist/c.zip"
+mkdir -p "$dir/work/dist/two"
+touch "$dir/work/dist/a b.tar.gz" "$dir/work/dist/c.tar.gz" "$dir/work/dist/c.zip" "$dir/work/dist/two/c.tar.gz"
 
 run() {
   : >"$dir/output"
@@ -43,6 +43,7 @@ expect() {
 run INPUT_BINS=$'tool\n\n  bin/two  \n' INPUT_ENTITLEMENTS=e.plist INPUT_NOTARIZE=false || { cat "$dir/log"; exit 1; }
 expect "$dir/args" '[release][sign][--json][--identity][Developer ID][--identifier][com.example.{{ bin_name }}][--timeout][30m][--entitlements][e.plist][--no-notarize][--bin][tool][--bin][bin/two][--][dist/a b.tar.gz][dist/c.tar.gz]'
 expect "$dir/output" "submission=1234"
+expect "$dir/output" 'files<<end-of-files'
 expect "$dir/output" $'aaa  a b.tar.gz'
 expect "$dir/output" $'bbb  c.tar.gz'
 expect "$dir/output" 'result={"submission":"1234"'
@@ -51,7 +52,7 @@ expect "$dir/summary" 'Signed `tool` in `dist/a b.tar.gz` as `com.example.tool`'
 run INPUT_ARCHIVES=$'dist/c.tar.gz\n  dist/a b.tar.gz'
 expect "$dir/args" '[--bin][tool][--][dist/c.tar.gz][dist/a b.tar.gz]'
 
-for bad in 'INPUT_NOTARIZE=yes' 'INPUT_ARCHIVES=dist/*.txt' 'INPUT_ARCHIVES=missing.tar.gz' 'STUB_EXIT=1' 'STUB_OS=Linux'; do
+for bad in 'INPUT_NOTARIZE=yes' 'INPUT_ARCHIVES=dist/*.txt' 'INPUT_ARCHIVES=missing.tar.gz' 'STUB_EXIT=1' $'INPUT_ARCHIVES=dist/c.tar.gz\ndist/two/c.tar.gz' 'STUB_OS=Linux'; do
   if run "$bad"; then
     echo "$bad should fail"
     exit 1

@@ -7,7 +7,7 @@ use std::process::Command;
 
 use base64::Engine;
 use base64::engine::general_purpose::STANDARD;
-use jdx_tar::{Builder, EntryType, Header};
+use tar::{Builder, EntryType, Header};
 
 use super::apple::{CERTIFICATE, CERTIFICATE_PASSWORD, NOTARY_ISSUER, NOTARY_KEY, NOTARY_KEY_ID};
 use super::*;
@@ -181,14 +181,16 @@ fn keys() -> Keys {
 fn tar(files: &[(&str, &[u8])]) -> Vec<u8> {
     let mut builder = Builder::new(Vec::new());
     for (name, contents) in files {
-        let mut header = Header::new_gnu(EntryType::File);
+        let mut header = Header::new_gnu();
         header.set_mode(0o755);
         header.set_uid(501);
         header.set_mtime(1_700_000_000);
         header.set_size(contents.len() as u64);
         builder.append_data(&mut header, name, *contents).unwrap();
     }
-    let mut link = Header::new_gnu(EntryType::Symlink);
+    let mut link = Header::new_gnu();
+    link.set_entry_type(EntryType::Symlink);
+    link.set_size(0);
     link.set_mode(0o777);
     builder.append_link(&mut link, "alias", "tool").unwrap();
     builder.into_inner().unwrap()
@@ -474,6 +476,36 @@ async fn refuses_wrong_options() {
         let err = f.sign(&options).await.unwrap_err();
         assert!(err.contains(message), "{message}: {err}");
     }
+}
+
+#[tokio::test]
+async fn keeps_attributes_and_refuses_what_it_cannot_change() {
+    let f = Fixture::new();
+    let with = |key: &str, value: &[u8]| {
+        let mut builder = Builder::new(Vec::new());
+        builder.append_pax_extensions([(key, value)]).unwrap();
+        let mut header = Header::new_gnu();
+        header.set_size(MACHO.len() as u64);
+        builder.append_data(&mut header, "tool", MACHO).unwrap();
+        builder.into_inner().unwrap()
+    };
+    let archive = f.path("tool.tar.gz");
+    std::fs::write(&archive, gzip(&with("mtime", b"1700000000.5"))).unwrap();
+    let before = Archive::read(&archive).unwrap();
+    f.sign(&f.options(&[&archive])).await.unwrap();
+    let after = Archive::read(&archive).unwrap();
+    let changes = BTreeMap::from([(0, after.contents(0).to_vec())]);
+    assert_ne!(before.contents(0), after.contents(0));
+    before.check_changes(&after, &changes).unwrap();
+
+    let size = MACHO.len().to_string();
+    std::fs::write(&archive, gzip(&with("size", size.as_bytes()))).unwrap();
+    let err = f.sign(&f.options(&[&archive])).await.unwrap_err();
+    assert!(err.contains("cannot be changed"), "{err}");
+
+    let tar = tar(&[("tool", &[1; 2048])]);
+    std::fs::write(&archive, gzip(&tar[..1024])).unwrap();
+    assert!(f.sign(&f.options(&[&archive])).await.is_err());
 }
 
 #[test]

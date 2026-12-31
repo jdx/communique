@@ -11,7 +11,7 @@ use std::ops::Range;
 use std::path::Path;
 
 use flate2::{Compression, GzBuilder, read::MultiGzDecoder};
-use jdx_tar::EntryType;
+use tar::EntryType;
 
 use crate::error::{Error, Result};
 
@@ -70,25 +70,38 @@ impl Archive {
 
     fn parse(tar: Vec<u8>) -> std::io::Result<Self> {
         let mut entries = Vec::new();
-        for entry in jdx_tar::Archive::new(tar.as_slice()).entries()? {
-            let entry = entry?;
-            // Nothing of the contents has been read yet, so this is where they start.
-            let data = entry.bytes_read() as usize;
-            let size = usize::try_from(entry.header().stored_size())
-                .map_err(|_| std::io::Error::other("a file is too large"))?;
+        for entry in tar::Archive::new(tar.as_slice()).entries()? {
+            let mut entry = entry?;
+            let data = entry.raw_file_position() as usize;
+            let kind = entry.header().entry_type();
+            // For a sparse file, `size` would count the holes too.
+            let sparse = kind == EntryType::GNUSparse;
+            let size = if sparse {
+                entry.header().entry_size()?
+            } else {
+                entry.size()
+            };
+            let size =
+                usize::try_from(size).map_err(|_| std::io::Error::other("a file is too large"))?;
             let end = size
                 .checked_next_multiple_of(BLOCK)
                 .and_then(|size| size.checked_add(data));
             if data < BLOCK || end.is_none_or(|end| end > tar.len()) {
                 return Err(std::io::Error::other("the archive is cut off"));
             }
+            let mut replaceable = !sparse;
+            if let Some(extensions) = entry.pax_extensions()? {
+                for extension in extensions {
+                    let key = extension?.key_bytes().to_vec();
+                    replaceable &= key != b"size" && !key.starts_with(b"GNU.sparse.");
+                }
+            }
             entries.push(Entry {
-                path: String::from_utf8_lossy(entry.metadata().path_bytes()).into_owned(),
-                kind: entry.entry_type(),
+                path: String::from_utf8_lossy(&entry.path_bytes()).into_owned(),
+                kind,
                 data,
                 size,
-                replaceable: entry.sparse_map().is_none()
-                    && entry.pax_extensions().all(|(key, _)| key != "size"),
+                replaceable,
             });
         }
         Ok(Self { tar, entries })
@@ -104,7 +117,7 @@ impl Archive {
 
     /// The files in the archive, without folders and links.
     pub fn files(&self) -> impl Iterator<Item = usize> {
-        (0..self.entries.len()).filter(|index| self.entries[*index].kind == EntryType::File)
+        (0..self.entries.len()).filter(|index| self.entries[*index].kind.is_file())
     }
 
     /// The file that `name` stands for: a path in the archive if it has a slash,

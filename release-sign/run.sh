@@ -39,6 +39,7 @@ while IFS= read -r line; do
 done <<<"$INPUT_BINS"
 
 args+=(--)
+first=${#args[@]}
 shopt -s nullglob
 while IFS= read -r line; do
   line=$(trimmed "$line")
@@ -55,14 +56,21 @@ while IFS= read -r line; do
   args+=("${found[@]}")
 done <<<"$INPUT_ARCHIVES"
 
+# The list of files has only names, without folders.
+twice=$(for path in "${args[@]:$first}"; do printf '%s\n' "${path##*/}"; done | sort | uniq -d)
+if [[ -n $twice ]]; then
+  echo "::error::two archives have the same name: $twice"
+  exit 1
+fi
+
 result=$("$COMMUNIQUE" release sign "${args[@]}")
 
-checksums=$(jq -r '.archives[] | "\(.sha256)  \(.path | split("/") | last)"' <<<"$result")
+files=$(jq -r '.archives[] | "\(.sha256)  \(.path | split("/") | last)"' <<<"$result")
 {
   echo "submission=$(jq -r '.submission // ""' <<<"$result")"
   echo "result=$(jq -c . <<<"$result")"
   # A line of the list always starts with a checksum, so this can't be one.
-  printf 'checksums<<end-of-checksums\n%s\nend-of-checksums\n' "$checksums"
+  printf 'files<<end-of-files\n%s\nend-of-files\n' "$files"
 } >>"$GITHUB_OUTPUT"
 {
   jq -r '.archives[] | .path as $archive | .programs[] | "- Signed `\(.path)` in `\($archive)` as `\(.identifier)`"' <<<"$result"

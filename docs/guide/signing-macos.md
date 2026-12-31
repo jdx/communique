@@ -21,7 +21,7 @@ calls a model.
     permissions:
       contents: read
     outputs:
-      checksums: ${{ steps.sign.outputs.checksums }}
+      files: ${{ steps.sign.outputs.files }}
     steps:
       - uses: actions/download-artifact@v8
         with:
@@ -69,7 +69,7 @@ workflow on any branch can read a repository secret.
 
 | Output | Description |
 |--------|-------------|
-| `checksums` | SHA-256 of each signed archive, one `checksum  file name` per line |
+| `files` | The signed archives as `sha256sum` prints them, one `checksum  file name` per line |
 | `submission` | Apple's number for the check |
 | `result` | Everything that was signed, as JSON |
 

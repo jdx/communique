@@ -183,7 +183,6 @@ dependencies = [
  "getrandom 0.4.4",
  "http",
  "jdx-err",
- "jdx-tar",
  "log",
  "regex",
  "reqwest",
@@ -191,6 +190,7 @@ dependencies = [
  "serde_json",
  "sha2",
  "strum",
+ "tar",
  "tempfile",
  "thiserror",
  "tokio",
@@ -815,12 +815,6 @@ dependencies = [
  "quote",
  "syn 2.0.119",
 ]
-
-[[package]]
-name = "jdx-tar"
-version = "1.2.0"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "3354210952f17f200ccbd42ff8524096bc9781819997c8e0188d3d99d4095f3e"
 
 [[package]]
 name = "jni"
@@ -1618,6 +1612,16 @@ dependencies = [
  "proc-macro2",
  "quote",
  "syn 3.0.10",
+]
+
+[[package]]
+name = "tar"
+version = "0.4.47"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "371538b942cd836601a670383ddda29bd103594ebfeec5b0aa66e3de8365287c"
+dependencies = [
+ "filetime",
+ "libc",
 ]
 
 [[package]]
