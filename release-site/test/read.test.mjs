@@ -123,6 +123,7 @@ test("a manifest without a lock file stands out", async () => {
   assert.equal(await look({ "a/Cargo.toml": "1", "b/Cargo.lock": "1" }, { "a/Cargo.toml": "2", "b/Cargo.lock": "1" }), true);
   // Nothing says anymore which versions are used.
   assert.equal(await look({ "Cargo.toml": "1", "Cargo.lock": "1" }, { "Cargo.toml": "1" }), true);
+  assert.equal(await look({ "a/Cargo.lock": "1", "Cargo.lock": "1" }, { "Cargo.lock": "1" }), true);
 });
 
 test("a workflow that comes from the release now is compared with the last one", async () => {
