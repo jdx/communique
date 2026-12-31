@@ -130,10 +130,12 @@ pub(super) async fn stage_with(
     }
     let release = api.release(release.id).await?;
     draft::check_files(&release, &files)?;
-    if !release.draft || release.target_commitish != target.commit {
+    // Somebody can change the draft by hand while the files are uploaded.
+    if !release.draft || release.tag_name != target.tag || release.target_commitish != target.commit
+    {
         return Err(Error::GitHub(format!(
-            "{} isn't a draft for {}",
-            release.html_url, target.commit
+            "{} isn't a draft for {} on {} anymore",
+            release.html_url, target.tag, target.commit
         )));
     }
     outcome.message = format!(

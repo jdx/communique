@@ -48,8 +48,8 @@ pub(super) struct State {
     crates_io_is_down: bool,
     /// Another job changes a file of the draft once a crate is out.
     replace_a_file_meanwhile: bool,
-    /// Somebody gives the draft another tag once a crate is out.
-    rename_meanwhile: bool,
+    /// Somebody gives the draft another tag once a crate or a file is out.
+    pub(super) rename_meanwhile: bool,
     /// Somebody makes the tag on another commit once a crate is out.
     tag_meanwhile: bool,
     /// Somebody publishes the draft by hand once a crate is out.
@@ -221,6 +221,10 @@ fn upload(state: &mut State, release: u64, request: &Request) -> ResponseTemplat
     let broken = state.broken_uploads > 0;
     state.broken_uploads = state.broken_uploads.saturating_sub(1);
     let id = 1000 + state.writes.len();
+    if state.rename_meanwhile {
+        let release = state.releases.iter_mut().find(|r| r["id"] == release);
+        release.unwrap()["tag_name"] = json!("v9.9.9");
+    }
     let mut content = request.body.clone();
     if state.damage_uploads {
         content.push(0);

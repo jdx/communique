@@ -142,6 +142,14 @@ async fn refuses_a_second_draft_that_appeared_meanwhile_and_keeps_it() {
 }
 
 #[tokio::test]
+async fn refuses_a_draft_that_was_renamed_meanwhile() {
+    let (f, options) = fixture().await;
+    f.state().rename_meanwhile = true;
+    let err = run(&f, &options).await.unwrap_err().to_string();
+    assert!(err.contains("isn't a draft for v1.1.0"), "{err}");
+}
+
+#[tokio::test]
 async fn an_upload_that_broke_off_is_repeated() {
     let (f, options) = fixture().await;
     f.state().broken_uploads = 1;
