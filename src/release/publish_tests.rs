@@ -45,7 +45,9 @@ pub(super) struct State {
     /// Somebody gives the draft another tag once a crate is out.
     rename_meanwhile: bool,
     /// Makes the draft, but answers with an error.
-    lose_the_new_draft: bool,
+    pub(super) lose_the_new_draft: bool,
+    /// Something else makes a draft with the same tag right after ours.
+    pub(super) add_a_draft_meanwhile: bool,
 }
 
 #[derive(Clone, Default)]
@@ -123,6 +125,11 @@ impl Respond for Responder {
             release["assets"] = json!([]);
             release["upload_url"] = json!(format!("{}/upload/{id}{{?name,label}}", state.url));
             state.releases.push(release.clone());
+            if state.add_a_draft_meanwhile {
+                let mut other = release.clone();
+                other["id"] = json!(999);
+                state.releases.push(other);
+            }
             if state.lose_the_new_draft {
                 return answer(502, Value::Null);
             }

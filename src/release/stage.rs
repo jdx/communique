@@ -119,11 +119,13 @@ pub(super) async fn stage_with(
         api.upload_asset(&release, name, content).await?;
     }
 
-    // An attempt whose answer got lost can have made one more.
-    for other in api.releases_for(&target.tag).await? {
-        if other.id != release.id && other.draft {
-            api.delete_draft(other.id).await?;
-        }
+    // This run makes only one, so another one isn't ours to delete.
+    let all = api.releases_for(&target.tag).await?;
+    if let Some(other) = all.iter().find(|r| r.id != release.id) {
+        return Err(Error::GitHub(format!(
+            "something else made another release for {} meanwhile: {}",
+            target.tag, other.html_url
+        )));
     }
     let release = api.release(release.id).await?;
     draft::check_files(&release, &files)?;

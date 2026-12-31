@@ -123,6 +123,25 @@ async fn running_twice_leaves_one_draft_and_keeps_other_releases() {
 }
 
 #[tokio::test]
+async fn a_draft_whose_answer_got_lost_is_filled() {
+    let (f, options) = fixture().await;
+    f.state().lose_the_new_draft = true;
+    run(&f, &options).await.unwrap();
+    let state = f.state();
+    assert_eq!(state.releases.len(), 1);
+    assert_eq!(state.releases[0]["assets"].as_array().unwrap().len(), 3);
+}
+
+#[tokio::test]
+async fn refuses_a_second_draft_that_appeared_meanwhile_and_keeps_it() {
+    let (f, options) = fixture().await;
+    f.state().add_a_draft_meanwhile = true;
+    let err = run(&f, &options).await.unwrap_err().to_string();
+    assert!(err.contains("another release for v1.1.0"), "{err}");
+    assert!(f.state().releases.iter().any(|r| r["id"] == 999));
+}
+
+#[tokio::test]
 async fn an_upload_that_broke_off_is_repeated() {
     let (f, options) = fixture().await;
     f.state().broken_uploads = 1;
