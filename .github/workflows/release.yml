@@ -315,3 +315,4 @@ jobs:
             completion/fish=asset:dist/communique.fish
             completion/powershell=asset:dist/communique.powershell
             skill/communique=repo:skills/communique
+            skill/communique-pr=repo:skills/communique-pr
