@@ -146,15 +146,15 @@ impl Packslip {
         self
     }
 
-    /// Check the signature, the signer, and that it describes these files from
-    /// this commit.
+    /// Check the signature, the signer, and that it describes files of this list
+    /// from this commit. Returns the names of the files that it signs.
     pub fn check(
         &self,
         name: &str,
         bundle: &[u8],
         files: &FileList,
         target: &Target,
-    ) -> Result<()> {
+    ) -> Result<Vec<String>> {
         let dir = tempfile::tempdir()?;
         let path = dir.path().join(name);
         std::fs::write(&path, bundle)?;
@@ -193,7 +193,29 @@ fn statement(bundle: &[u8]) -> Result<Value> {
     Ok(serde_json::from_slice(&payload)?)
 }
 
-fn check_statement(name: &str, statement: &Value, files: &FileList, target: &Target) -> Result<()> {
+/// Files that no packslip signs. A release may have some on purpose, such as
+/// packages for other tools, so this is no error. But nobody should have to guess.
+pub fn unsigned<'a>(files: &'a FileList, signed: &[String]) -> Vec<&'a str> {
+    files
+        .iter()
+        .map(|(name, _)| name)
+        .filter(|name| !is_packslip(name) && !signed.iter().any(|s| s == name))
+        .collect()
+}
+
+pub fn print_unsigned(files: &FileList, signed: &[String]) {
+    let unsigned = unsigned(files, signed);
+    if !unsigned.is_empty() {
+        eprintln!("Not signed by the packslip: {}", unsigned.join(", "));
+    }
+}
+
+fn check_statement(
+    name: &str,
+    statement: &Value,
+    files: &FileList,
+    target: &Target,
+) -> Result<Vec<String>> {
     let source = &statement["predicate"]["source"];
     if source["commit"].as_str() != Some(&target.commit) {
         return Err(Error::Config(format!(
@@ -216,6 +238,7 @@ fn check_statement(name: &str, statement: &Value, files: &FileList, target: &Tar
     if subjects.is_empty() {
         return Err(Error::Config(format!("{name} lists no files")));
     }
+    let mut signed = Vec::new();
     for subject in subjects {
         let file = subject["name"].as_str().unwrap_or_default();
         if files.get(file).is_none() || files.get(file) != subject["digest"]["sha256"].as_str() {
@@ -223,6 +246,7 @@ fn check_statement(name: &str, statement: &Value, files: &FileList, target: &Tar
                 "{name} lists {file}, but the release has no such file with that checksum"
             )));
         }
+        signed.push(file.to_string());
     }
-    Ok(())
+    Ok(signed)
 }

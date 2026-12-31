@@ -64,7 +64,8 @@ pub(super) async fn stage_with(
                 ))
             })?;
         files.add(name, sha256(&bundle))?;
-        packslip.check(name, &bundle, &files, &target)?;
+        let signed = packslip.check(name, &bundle, &files, &target)?;
+        draft::print_unsigned(&files, &signed);
         paths.push((name.to_string(), path.clone()));
     } else if opts.signer.is_some() && !opts.dry_run {
         return Err(Error::Config(

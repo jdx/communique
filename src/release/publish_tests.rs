@@ -761,6 +761,23 @@ async fn refuses_a_draft_that_is_not_exactly_the_expected_one() {
     f.refuses("there is no draft").await;
 }
 
+#[test]
+fn names_the_files_that_no_packslip_signs() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("files.txt");
+    let sum = "a".repeat(64);
+    let list = ["tool.tar.gz", "tool@1.1.0.zip", "packslip.sigstore.json"];
+    let list: String = list.iter().map(|n| format!("{sum}  {n}\n")).collect();
+    std::fs::write(&path, list).unwrap();
+    let files = files::FileList::read(&path).unwrap();
+    let unsigned = |signed: &[&str]| {
+        let signed: Vec<_> = signed.iter().map(|s| s.to_string()).collect();
+        super::draft::unsigned(&files, &signed).join(" ")
+    };
+    assert_eq!(unsigned(&["tool.tar.gz"]), "tool@1.1.0.zip");
+    assert_eq!(unsigned(&["tool.tar.gz", "tool@1.1.0.zip"]), "");
+}
+
 #[tokio::test]
 async fn a_draft_without_notes_needs_them() {
     let mut f = Fixture::ready().await;
