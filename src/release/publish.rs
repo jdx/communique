@@ -47,13 +47,17 @@ pub(super) async fn publish_with(
     let files = list(&opts.files)?.unwrap_or_default();
     let text = ReleaseText::read(opts.title.as_deref(), opts.notes_file.as_deref())?;
 
-    let moving = moving_tags(access, &target)?;
+    let mut moving = moving_tags(access, &target)?;
 
     let state = draft::state(api, &target).await?;
     match &state {
         // A later push to the branch, for example to resolve a conflict,
         // doesn't change what is public.
         State::Public(release) => {
+            // Somebody can also say so on GitHub, whatever the version is.
+            if release.prerelease {
+                moving.clear();
+            }
             draft::check_files(release, &files)?;
             check_packslips(api, &state, &files, &target, opts, packslip).await?;
         }
@@ -298,7 +302,8 @@ async fn newest_with(
         let Some(version) = access.config.version_of_tag(&tag) else {
             continue;
         };
-        if access.config.moving_tag(template, version)? == name && parse(version) > newest.0 {
+        let theirs = access.config.moving_tag(template, version);
+        if theirs.is_ok_and(|theirs| theirs == name) && parse(version) > newest.0 {
             newest = (parse(version), tag);
         }
     }

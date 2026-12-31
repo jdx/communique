@@ -429,6 +429,10 @@ async fn gather_context(
             &opts.tag,
             opts.workflow.tag_pattern.as_deref(),
             opts.workflow.channel.unwrap_or_default(),
+            |tag| {
+                let release = config.release.as_ref();
+                release.is_some_and(|release| release.is_moving_tag(tag))
+            },
         )?,
     };
     eprintln!("Release range: {prev_tag}..{}", opts.tag);

@@ -32,7 +32,8 @@ pub fn remote_url(repo_root: &Path) -> Option<String> {
 
 #[cfg(test)]
 pub fn previous_tag(repo_root: &Path, current_tag: &str) -> Result<String> {
-    previous_tag_filtered(repo_root, current_tag, None, crate::workflow::Channel::All)
+    let channel = crate::workflow::Channel::All;
+    previous_tag_filtered(repo_root, current_tag, None, channel, |_| false)
 }
 
 pub fn previous_tag_filtered(
@@ -40,6 +41,7 @@ pub fn previous_tag_filtered(
     current_tag: &str,
     pattern: Option<&str>,
     channel: crate::workflow::Channel,
+    is_moving: impl Fn(&str) -> bool,
 ) -> Result<String> {
     let target = resolve_ref(repo_root, current_tag)?;
     let stdout = process::cmd(
@@ -60,6 +62,10 @@ pub fn previous_tag_filtered(
     let prerelease = Regex::new(r"[0-9]+\.[0-9]+(?:\.[0-9]+)?-").unwrap();
     for tag in stdout.lines().map(str::trim).filter(|tag| !tag.is_empty()) {
         if tag == current_tag || (stable && prerelease.is_match(tag)) {
+            continue;
+        }
+        // It names a release, but another one tomorrow.
+        if pattern.is_none() && is_moving(tag) {
             continue;
         }
         // A different tag on the target commit is not a useful baseline.
@@ -327,7 +333,8 @@ mod tests {
                 repo.path(),
                 "cli/v2.0.0",
                 Some("cli/*"),
-                crate::workflow::Channel::Stable
+                crate::workflow::Channel::Stable,
+                |_| false
             )
             .unwrap(),
             "cli/v1.0.0"
@@ -337,7 +344,8 @@ mod tests {
                 repo.path(),
                 "cli/v2.0.0",
                 Some("cli/*"),
-                crate::workflow::Channel::All
+                crate::workflow::Channel::All,
+                |_| false
             )
             .unwrap(),
             "cli/v2.0.0-beta.1"
@@ -440,6 +448,31 @@ mod tests {
 
         let prev = previous_tag(repo.path(), "v2.0.0").unwrap();
         assert_eq!(prev, "v1.0.0");
+    }
+
+    #[test]
+    fn a_moving_tag_is_no_previous_release() {
+        let repo = crate::test_helpers::TempRepo::new();
+        repo.write_file("f.txt", "a");
+        repo.commit("first");
+        for tag in ["action-v1.0.0", "v1", "latest"] {
+            repo.tag(tag);
+        }
+        repo.write_file("f.txt", "b");
+        repo.commit("second");
+        repo.tag("action-v1.1.0");
+        let config = crate::release::ReleaseConfig {
+            tag: Some("action-v{version}".into()),
+            moving_tags: vec!["v{major}".into(), "latest".into()],
+            ..Default::default()
+        };
+        let previous = |pattern| {
+            let channel = crate::workflow::Channel::All;
+            let is_moving = |tag: &str| config.is_moving_tag(tag);
+            previous_tag_filtered(repo.path(), "action-v1.1.0", pattern, channel, is_moving)
+        };
+        assert_eq!(previous(None).unwrap(), "action-v1.0.0");
+        assert_eq!(previous(Some("v*")).unwrap(), "v1");
     }
 
     #[test]

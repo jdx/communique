@@ -78,10 +78,14 @@ fn set_crates(ctx: &Context, worktree: &Worktree<'_>) -> Result<Option<(String, 
     check_local_tag(root, &tag, &released)?;
 
     // A commit can also delete a file that only the last release had.
-    let mut files = crates.files(&cargo)?;
+    let mut files = files(&crates.root, &cargo, &crates.packages)?;
     let before = ctx.repo.worktree(&released)?;
-    let cargo_before = Cargo::new(before.path().to_path_buf());
-    files.extend(Crates::read(before.path(), &cargo_before)?.files(&cargo_before)?);
+    let before = before.path().canonicalize()?;
+    let cargo_before = Cargo::new(before.clone());
+    // That release may have been made in another way, so its versions don't matter.
+    let mut packages = packages(&cargo_before)?;
+    packages.retain(|p| p.is_public() || p.version == crates.version);
+    files.extend(self::files(&before, &cargo_before, &packages)?);
     let is_ours = |_: &str, changed: &[String]| changed.iter().any(|file| files.contains(file));
     let Some(bump) = changelog::bump(root, &released, false, is_ours)? else {
         return Ok(None);
@@ -149,10 +153,7 @@ struct Crates {
 impl Crates {
     fn read(root: &Path, cargo: &Cargo) -> Result<Self> {
         let root = root.canonicalize()?;
-        let mut packages = cargo.packages()?;
-        for package in &mut packages {
-            package.manifest_path = package.manifest_path.canonicalize()?;
-        }
+        let packages = packages(cargo)?;
         let top = root.join(MANIFEST);
         let mut manifests: Vec<_> = packages.iter().map(|p| p.manifest_path.clone()).collect();
         if !manifests.contains(&top) {
@@ -199,29 +200,13 @@ impl Crates {
         })
     }
 
-    /// All files that the crates contain, from the top of the repository.
-    fn files(&self, cargo: &Cargo) -> Result<HashSet<String>> {
-        // It can have the version and the dependencies of the others.
-        let mut files = HashSet::from([MANIFEST.to_string()]);
-        for package in &self.packages {
-            let folder = package.manifest_path.parent().unwrap_or(&self.root);
-            let folder = folder.strip_prefix(&self.root).unwrap_or(folder);
-            let folder = folder.to_string_lossy().replace('\\', "/");
-            for file in cargo.files(package)? {
-                files.insert(match file.as_str() {
-                    // A workspace has only one.
-                    LOCK => file,
-                    _ if folder.is_empty() => file,
-                    _ => format!("{folder}/{file}"),
-                });
-            }
-        }
-        Ok(files)
-    }
-
     /// Set the version, also where one of the crates needs another.
     fn write(&self, current: &Version, next: &Version) -> Result<()> {
-        let names: HashSet<_> = self.packages.iter().map(|p| p.name.as_str()).collect();
+        let folders = self
+            .packages
+            .iter()
+            .filter_map(|p| p.manifest_path.parent());
+        let folders: HashSet<_> = folders.collect();
         let mut has_version = false;
         for path in &self.manifests {
             let mut source = read(path)?;
@@ -236,8 +221,11 @@ impl Crates {
                     edits.extend(places.map(|(place, _)| (place, next.to_string())));
                     has_version |= !edits.is_empty();
                 }
-                for (place, name, old) in requirements(manifest) {
-                    if !names.contains(name) {
+                for (place, name, folder, old) in requirements(manifest) {
+                    // Another one can have the same name.
+                    let folder = path.parent().unwrap_or(&self.root).join(folder);
+                    let folder = folder.canonicalize().unwrap_or(folder);
+                    if !folders.contains(folder.as_path()) {
                         continue;
                     }
                     let new = requirement(old, current, next).ok_or_else(|| {
@@ -265,6 +253,42 @@ impl Crates {
         }
         Ok(())
     }
+}
+
+fn packages(cargo: &Cargo) -> Result<Vec<Package>> {
+    let mut packages = cargo.packages()?;
+    for package in &mut packages {
+        package.manifest_path = package.manifest_path.canonicalize()?;
+    }
+    Ok(packages)
+}
+
+/// All files that the packages contain, from the top of the repository.
+fn files(root: &Path, cargo: &Cargo, packages: &[Package]) -> Result<HashSet<String>> {
+    // It can have the version and the dependencies of the others.
+    let mut files = HashSet::from([MANIFEST.to_string()]);
+    for package in packages {
+        let folder = package.manifest_path.parent().unwrap_or(root);
+        // Cargo puts these at the top of the crate, wherever they are.
+        for file in package.named_files() {
+            if let Ok(file) = folder.join(file).canonicalize()
+                && let Ok(file) = file.strip_prefix(root)
+            {
+                files.insert(file.to_string_lossy().replace('\\', "/"));
+            }
+        }
+        let folder = folder.strip_prefix(root).unwrap_or(folder);
+        let folder = folder.to_string_lossy().replace('\\', "/");
+        for file in cargo.files(package)? {
+            files.insert(match file.as_str() {
+                // A workspace has only one.
+                LOCK => file,
+                _ if folder.is_empty() => file,
+                _ => format!("{folder}/{file}"),
+            });
+        }
+    }
+    Ok(files)
 }
 
 fn read(path: &Path) -> Result<Source> {
@@ -316,8 +340,8 @@ fn table<'a, 'b>(table: &'a DeTable<'b>, path: &[&str]) -> Option<&'a DeTable<'b
 }
 
 /// The versions that a manifest needs of crates in the same repository: where each is,
-/// the name of the crate, and the requirement.
-fn requirements<'a>(manifest: &'a DeTable<'_>) -> Vec<(Range<usize>, &'a str, &'a str)> {
+/// the name and the folder of the crate, and the requirement.
+fn requirements<'a>(manifest: &'a DeTable<'_>) -> Vec<(Range<usize>, &'a str, &'a str, &'a str)> {
     let mut parents = vec![manifest];
     parents.extend(table(manifest, &["workspace"]));
     if let Some(targets) = table(manifest, &["target"]) {
@@ -333,9 +357,9 @@ fn requirements<'a>(manifest: &'a DeTable<'_>) -> Vec<(Range<usize>, &'a str, &'
             let value = value.get_ref().as_table()?.get(key)?;
             Some((value, value.get_ref().as_str()?))
         };
-        if let (Some(_), Some((value, version))) = (text("path"), text("version")) {
+        if let (Some((_, path)), Some((value, version))) = (text("path"), text("version")) {
             let name = text("package").map_or(key.get_ref().as_ref(), |(_, name)| name);
-            found.push((value.span(), name, version));
+            found.push((value.span(), name, path, version));
         }
     }
     found

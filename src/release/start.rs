@@ -399,7 +399,13 @@ pub(super) fn last_tag(ctx: &Context) -> Result<Option<(String, String)>> {
         is_release(tag) && last.as_ref().is_none_or(|(_, last)| last != commit)
     }) {
         tags = ctx.repo.merged_tags_since(&ctx.base, &found.1)?;
-        last = Some(found);
+        // A release can be on the commit of its last prerelease.
+        let is_final = |tag: &str| {
+            let version = ctx.config.version_of_tag(tag);
+            version.is_some_and(|version| !version.contains('-'))
+        };
+        let same = tags.iter().find(|(tag, c)| *c == found.1 && is_final(tag));
+        last = Some(same.cloned().unwrap_or(found));
     }
     Ok(last)
 }

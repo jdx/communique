@@ -64,6 +64,8 @@ pub struct ReleaseInfo {
     pub id: u64,
     pub tag_name: String,
     pub draft: bool,
+    #[serde(default)]
+    pub prerelease: bool,
     pub target_commitish: String,
     pub html_url: String,
     #[serde(default)]

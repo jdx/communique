@@ -640,6 +640,36 @@ async fn moving_tags_follow_the_newest_release() {
     assert_eq!(f.state().tags["v1"], "d".repeat(40));
 }
 
+#[tokio::test]
+async fn a_release_that_became_a_prerelease_moves_no_tags() {
+    let mut f = Fixture::ready().await;
+    f.publish().await.unwrap();
+    f.moving_tags = vec!["v{major}".into()];
+    f.state().tags.insert("v1".into(), "b".repeat(40));
+    f.state().writes.clear();
+    for release in &mut f.state().releases {
+        release["prerelease"] = json!(true);
+    }
+    f.publish().await.unwrap();
+    assert_eq!(f.state().writes, Vec::<String>::new());
+}
+
+#[test]
+fn every_name_of_a_moving_tag_is_checked() {
+    let config = ReleaseConfig {
+        format: Some(0),
+        tag: Some("v{version}".into()),
+        ..Default::default()
+    };
+    let template = "{% if major == '1' %}latest{% else %}v2.0.0{% endif %}";
+    assert_eq!(config.moving_tag(template, "1.2.3").unwrap(), "latest");
+    let err = config.moving_tag(template, "2.1.0").unwrap_err();
+    assert!(
+        err.to_string().contains("For 2.1.0 it is 'v2.0.0'"),
+        "{err}"
+    );
+}
+
 #[test]
 fn moving_tags_are_checked() {
     let check = |tags: &[&str]| {
