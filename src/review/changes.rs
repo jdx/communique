@@ -18,8 +18,6 @@ use crate::error::{Error, Result};
 
 /// Larger files aren't compared.
 const MAX_FILE: u64 = 10_000_000;
-/// Longer differences aren't read.
-const MAX_DIFF: usize = 1_000_000;
 
 /// What a part of the review is about. The order is the one of reading.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]
@@ -386,8 +384,11 @@ impl Material {
                 ),
             });
         }
-        if diff.text.len() > MAX_DIFF {
-            self.unread.push(too_large(&name, diff.text.len() as u64));
+        if diff.text.len() > text::MAX_DIFF {
+            self.unread.push(format!(
+                "{name} (too large: more than {} MB of changes)",
+                text::MAX_DIFF / 1_000_000
+            ));
             return Ok(());
         }
         self.items.push(Item {
@@ -558,13 +559,16 @@ mod tests {
             |_| {},
             |repo| {
                 std::fs::write(repo.path().join("archive.bin"), b"a\0b").unwrap();
-                repo.write_file("big.txt", &"x\n".repeat(MAX_DIFF / 2));
+                repo.write_file("big.txt", &"x\n".repeat(text::MAX_DIFF / 2));
             },
         );
         assert!(found.items.is_empty());
         assert_eq!(
             found.unread,
-            ["archive.bin (not text)", "big.txt (too large: 4.9 MB)"]
+            [
+                "archive.bin (not text)",
+                "big.txt (too large: more than 1 MB of changes)"
+            ]
         );
     }
 
