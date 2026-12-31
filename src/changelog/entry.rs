@@ -94,7 +94,7 @@ pub fn parse(text: &str, source: Source) -> Result<Option<Section>, Vec<String>>
             line.class == Class::Text && (i + 1 < start || (i + 1 > start && problems.is_empty()))
         });
         let hiding = around
-            .filter_map(|(i, line)| hiding_line(line.text, i + 1 < start))
+            .filter_map(|(i, line)| hiding_line(line.text, lines[..start - 1].get(i + 1..)))
             .next();
         if let Some(line) = hiding {
             problems.push(format!(
@@ -460,16 +460,27 @@ fn wrapped_line(words: &[(&str, usize)]) -> String {
 }
 
 /// The first line that would hide the section or start a second one, if GitHub breaks
-/// this line of the text around it there.
-fn hiding_line(text: &str, before: bool) -> Option<String> {
+/// this line of the text around it there. `until` has the lines up to the section, and
+/// is `None` for a line below it.
+fn hiding_line(text: &str, until: Option<&[Line<'_>]>) -> Option<String> {
     let words = words(text);
+    let before = until.is_some();
+    // A comment that ends above the section doesn't hide it. In a code block, the end
+    // of the comment would leave the end of the code, which then starts another block.
+    let ends = until.is_some_and(|lines| {
+        lines
+            .iter()
+            .take_while(|line| matches!(line.class, Class::Text | Class::Comment))
+            .find(|line| line.text.contains("-->"))
+            .is_some_and(|line| !opens_comment(line.text, true))
+    });
     let closed = words.iter().rposition(|(word, _)| word.contains("-->"));
     (0..words.len()).find_map(|start| {
         let line = wrapped_line(&words[start..]);
         let first = *scan(&line).first()?;
         let hides = match first.class {
             Class::Fence => before,
-            Class::Comment => before && closed.is_none_or(|end| end < start),
+            Class::Comment => before && !ends && closed.is_none_or(|end| end < start),
             Class::Text | Class::Code => first.is_changelog_heading(),
         };
         hides.then_some(line)

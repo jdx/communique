@@ -399,6 +399,8 @@ fn wrapping_the_text_around_the_section_keeps_it() {
     for text in [
         format!("{words} ~~~\n\n{entry}"),
         format!("{words} <!-- b\n\n{entry}"),
+        format!("{words} <!-- b\n\n```\n-->\n```\n\n{entry}"),
+        format!("{words} <!-- b\nc --> <!-- d\n\n{entry}"),
         format!("{words} ## Changelog {long}\n\n{entry}"),
         format!("{entry}\n\n## Other\n\n{words} ## Changelog"),
     ] {
@@ -410,6 +412,7 @@ fn wrapping_the_text_around_the_section_keeps_it() {
     for text in [
         format!("{words} ```b``` <!-- b --> `## Changelog` ## Other\n\n{entry}"),
         format!("{entry}\n\n## Other\n\n{words} ~~~ <!-- b"),
+        format!("{words} <!-- note\ncontinued -->\n\n{entry}"),
     ] {
         let section = parse(&text, Source::Description).expect(&text);
         assert_eq!(parse(&squash(&text), Source::Commit), Ok(section), "{text}");
@@ -485,13 +488,13 @@ fn accepted_descriptions_survive_wrapping() {
             .join(" ")
     };
     let mut accepted = 0;
-    for _ in 0..10_000 {
+    for _ in 0..20_000 {
         let mut text = String::new();
         let around = |text: &mut String, next: &mut dyn FnMut(usize) -> usize| {
             text.push_str(&"plain ".repeat(next(14)));
-            for _ in 0..next(3) {
+            for _ in 0..next(5) {
                 text.push_str(around_words[next(around_words.len())]);
-                text.push(' ');
+                text.push(if next(4) == 0 { '\n' } else { ' ' });
             }
             text.push_str("end\n\n");
         };
