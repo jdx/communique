@@ -17,9 +17,10 @@ import { environments } from "./settings.js";
 initSync({ module: wasm });
 
 const MINUTE = 60_000;
-/** Most releases in one confirmation. */
 /** The largest value that a row can have is 2 MB. */
 const MAX_ROW = 1_800_000;
+/** The database counts bytes, and many characters take more than one. */
+const fits = (text) => new TextEncoder().encode(text).length <= MAX_ROW;
 
 const packageId = ({ name, version, checksum }) => JSON.stringify([name, version, checksum]);
 
@@ -333,7 +334,7 @@ export class ReleaseDesk extends DurableObject {
     const { repository } = await this.origin(from);
     this.bound(from, commit);
     const text = JSON.stringify(rest);
-    must(text.length <= MAX_ROW, "the report is too long", 413);
+    must(fits(text), "the report is too long", 413);
     const { run, attempt, job, workflow, called, program } = from;
     // The time also tells reports apart.
     const [last] = this.rows("SELECT at FROM reports WHERE repository = ? AND sha = ? AND kind = ?", repository.id, commit, kind);
@@ -408,11 +409,11 @@ export class ReleaseDesk extends DurableObject {
     }
     const found = await this.reading.get(id);
     // A confirmation needs this again. GitHub shows the changes of each file too.
-    if (JSON.stringify(found).length > MAX_ROW) {
+    if (!fits(JSON.stringify(found))) {
       for (const file of [found.files.workflows, found.files.release, found.files.dependencies].flat()) file.patch = null;
     }
     const text = JSON.stringify(found);
-    must(text.length <= MAX_ROW, "it is too large");
+    must(fits(text), "it is too large");
     this.sql.exec("INSERT OR REPLACE INTO details VALUES (?, ?, ?)", id, this.now(), text);
     return { id, found };
   }
