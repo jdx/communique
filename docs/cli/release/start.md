@@ -13,6 +13,7 @@ Takes the newest commit of the base branch that passed its checks, runs the repo
 - **`--replace`** — Replace an unpublished release even if none of its checks failed
 
   **Effect:** destructive — may delete or irreversibly overwrite
+- **`--if-due`** — Do nothing unless a release is due, by release.every and release.types in communique.toml
 - **`-n --dry-run`** — Run the version command and show the result without pushing anything
 - **`--json`** — Print the result as JSON
 - **`--repo <REPO>`** — GitHub owner/repo (auto-detected from git remote)

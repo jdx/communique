@@ -106,6 +106,30 @@ release, close its pull request. Nothing was published then, so the next
 published. If publishing stopped before the tag was made, repeat it instead of
 replacing the branch.
 
+### Release on a schedule
+
+`communique release start --if-due` does nothing until a release is due, so it can
+run every day:
+
+```toml
+[release]
+every = "7d"
+types = ["feat", "fix"]
+```
+
+- `every` is the shortest time since the last release commit, in hours (`h`), days
+  (`d`) or weeks (`w`). Up to half a day is subtracted, and at most half of the time. A
+  release that came out an hour after the daily run doesn't have to wait for day eight.
+- `types` are types of conventional commits. One commit that has passed its checks and
+  has such a type is enough. A `!` or a scope makes no difference.
+- Set at least one of them. Without `--if-due`, both are ignored, so you can start a
+  release by hand at any time.
+- An older communiqué refuses a `communique.toml` with these settings. Update it
+  everywhere in the repository first.
+
+When no release is due, or when a check of the new commits is still running and none of
+them has passed yet, the command succeeds, and `--json` prints the status `not-due`.
+
 ## Publish it
 
 Publish from the release branch, and put the tag on the release commit. If your
@@ -247,6 +271,19 @@ It checks that the tag is on the commit that `release start` made, or on a later
 one on top of it, and that the tagged commit is on the release branch. Then it merges the pull request into the newest
 `main` with a merge commit. When no release is waiting, it does nothing and
 succeeds, so it can run on a schedule.
+
+### Wait for the checks
+
+`main` may require checks that are still running on the release pull request:
+
+```sh
+communique release finish --wait
+```
+
+It first checks the tag and looks for conflicts. Then it waits until every check that
+`main` requires has finished, and merges. If `main` requires none, it waits for those
+in `checks`. When a check fails, or after 30 minutes, it merges nothing and fails. Repeat it
+once the checks have passed. `--wait-minutes 60` waits longer.
 
 ### Only merge what was tested
 

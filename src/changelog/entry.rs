@@ -316,6 +316,9 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
                     break;
                 };
                 if line.class == Class::Fence && after_blank && line.indent() == 0 {
+                    if source == Source::Description {
+                        lost_entries(&lines[i..], problems);
+                    }
                     break;
                 }
                 if line.class == Class::Fence {
@@ -385,7 +388,8 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
     items
 }
 
-/// A paragraph ends the section. Entries below it would silently be missing.
+/// Text or a code block that belongs to no entry ends the section. Entries below it
+/// would silently be missing.
 fn lost_entries(rest: &[Line<'_>], problems: &mut Vec<String>) {
     let lost = rest
         .iter()
@@ -394,8 +398,8 @@ fn lost_entries(rest: &[Line<'_>], problems: &mut Vec<String>) {
         .find(|text| starts_entry(text));
     if let Some(text) = lost {
         problems.push(format!(
-            "This entry isn't read, because a paragraph above it ends the section: `{}`. \
-             Keep all entries in one list.",
+            "This entry isn't read, because text or code above it ends the section: `{}`. \
+             Keep all entries in one list, and indent a code block that belongs to one.",
             text.replace('`', "")
         ));
     }
@@ -407,7 +411,7 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
 static PART_OF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^part of #([0-9]+)\.?$").unwrap());
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[@A-Za-z0-9_./-]+$").unwrap());
-static DATE: LazyLock<Regex> =
+pub(super) static DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$").unwrap());
 
 fn is_none(text: &str) -> bool {
