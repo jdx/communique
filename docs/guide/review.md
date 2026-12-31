@@ -155,6 +155,8 @@ See what it would read and about what it would cost, without calling a model:
 communique review v1.3.0 --dry-run
 ```
 
+It also names what it couldn't read, but not why, because the reason can already be a finding.
+
 A review costs at most about $10. Change that with `--max-cost`. It has to fit the longest
 answer that the model could give, so with less than about $1 larger parts aren't read. With a
 subscription you pay nothing extra, but the limit counts in the same way, at the prices of
