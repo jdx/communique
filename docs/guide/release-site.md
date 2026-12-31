@@ -213,6 +213,8 @@ jobs:
   publish:
     needs: plan
     runs-on: ubuntu-latest
+    permissions:
+      contents: read
     environment: release
     steps:
       - uses: actions/checkout@v7
