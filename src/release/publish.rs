@@ -144,33 +144,36 @@ pub(super) async fn publish_with(
         // the checksums cover it.
         let draft = api.release(draft.id).await?;
         check_draft(&draft, &files, &target)?;
-        // GitHub would keep the tag and publish whatever it points to.
-        if let Some(head) = api.tag_head(&target.tag).await? {
-            return Err(Error::GitHub(format!(
-                "something else made the tag {} at {} while this command ran, so the release is \
-                 still a draft. Delete the tag if it is a mistake, and repeat the command",
-                target.tag,
-                short(&head)
-            )));
-        }
-        let release = api
-            .publish_draft_release(&draft, &target.commit, target.is_prerelease(), &text)
-            .await
-            .map_err(|err| {
-                Error::GitHub(format!(
-                    "{err}\nThe release {} is still a draft.{} Repeat the command to publish it",
+        let release = if draft.draft {
+            // GitHub would keep the tag and publish whatever it points to.
+            if let Some(head) = api.tag_head(&target.tag).await? {
+                return Err(Error::GitHub(format!(
+                    "something else made the tag {} at {} while this command ran, so the release \
+                     is still a draft. Delete the tag if it is a mistake, and repeat the command",
                     target.tag,
-                    if crate_files.is_some() {
-                        " Its crates are public."
-                    } else {
-                        ""
-                    }
-                ))
-            })?;
+                    short(&head)
+                )));
+            }
+            api.publish_draft_release(&draft, &target.commit, target.is_prerelease(), &text)
+                .await
+                .map_err(|err| {
+                    Error::GitHub(format!(
+                        "{err}.{} Repeat the command to go on from here",
+                        if crate_files.is_some() {
+                            " Its crates are public."
+                        } else {
+                            ""
+                        }
+                    ))
+                })?
+        } else {
+            // Somebody has published it by hand meanwhile.
+            draft
+        };
         let tagged = api.tag_head(&target.tag).await?;
         if release.draft || tagged.as_deref() != Some(&target.commit) {
             return Err(Error::GitHub(format!(
-                "GitHub accepted the release {}, but its tag points to {}, not to {}",
+                "the release {} is public, but its tag points to {}, not to {}",
                 target.tag,
                 tagged.as_deref().unwrap_or("nothing"),
                 target.commit

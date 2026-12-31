@@ -263,6 +263,8 @@ compiled in a job without any secrets:
           persist-credentials: false
       - id: pack
         run: |
+          # Only if every crate gets a new version. Otherwise name the ones
+          # that do: cargo package --locked -p one -p two
           cargo package --workspace --locked
           {
             echo 'sums<<END'

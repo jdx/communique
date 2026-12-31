@@ -496,21 +496,26 @@ impl GitHubClient {
             payload["body"] = json!(notes);
         }
         let path = format!("/releases/{}", draft.id);
-        let (status, body) = self.request(Method::PATCH, &path, Some(&payload)).await?;
-        if status.is_success() {
-            return Ok(serde_json::from_value(body)?);
+        let tag = &draft.tag_name;
+        let what = format!("could not publish the draft of {tag}");
+        let err = match self.request(Method::PATCH, &path, Some(&payload)).await {
+            Ok((status, body)) if status.is_success() => match serde_json::from_value(body) {
+                Ok(release) => return Ok(release),
+                Err(err) => Error::GitHub(format!("{what}: {err}")),
+            },
+            Ok((status, body)) => failure(&what, status, &body),
+            Err(err) => Error::GitHub(format!("{what}: {err}")),
+        };
+        // It may have gone through although the answer got lost.
+        match self.release(draft.id).await {
+            Ok(release) if !release.draft => Ok(release),
+            Ok(_) => Err(Error::GitHub(format!(
+                "{err}\nThe release {tag} is still a draft"
+            ))),
+            Err(_) => Err(Error::GitHub(format!(
+                "{err}\nIt is unknown whether the release {tag} is public now"
+            ))),
         }
-        // The first attempt may have gone through although its answer got lost.
-        if let Ok(release) = self.release(draft.id).await
-            && !release.draft
-        {
-            return Ok(release);
-        }
-        Err(failure(
-            &format!("could not publish the draft of {}", draft.tag_name),
-            status,
-            &body,
-        ))
     }
 
     pub async fn download_asset(&self, asset: &Asset) -> Result<Vec<u8>> {
