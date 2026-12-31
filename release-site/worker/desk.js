@@ -311,6 +311,13 @@ export class ReleaseDesk extends DurableObject {
     must(repository.branch && from.ref === "refs/heads/" + repository.branch, "only a workflow of the default branch can send this", 403);
     const run = await this.github.run(repository, from.run);
     must(sameRun(run, from), "GitHub knows this run differently", 403);
+    if (from.shared) {
+      // The token only names the last file. One between the two could change without a commit here.
+      must(!movingCalls(repository, run).length, "this run calls a workflow by a branch or a tag", 403);
+      const { name, file, commit } = from.shared;
+      must(run.referenced_workflows?.some(({ path }) => path === `${name}/.github/workflows/${file}@${commit}`),
+        "GitHub doesn't know that this run calls the shared workflow", 403);
+    }
     return { repository, run };
   }
 
