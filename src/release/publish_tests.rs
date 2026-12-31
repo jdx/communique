@@ -72,6 +72,16 @@ pub(super) struct State {
     pub(super) add_a_draft_meanwhile: bool,
 }
 
+impl State {
+    fn add_release(&mut self, tag: &str, commit: &str, draft: bool) {
+        self.tags.insert(tag.into(), commit.into());
+        let prerelease = tag.contains('-');
+        let id = 200 + self.releases.len();
+        self.releases
+            .push(json!({"id": id, "tag_name": tag, "draft": draft, "prerelease": prerelease}));
+    }
+}
+
 #[derive(Clone, Default)]
 pub(super) struct Server(pub(super) Arc<Mutex<State>>);
 
@@ -108,17 +118,13 @@ impl Respond for Responder {
             return upload(&mut state, id.parse().unwrap(), request);
         }
         let path = path.strip_prefix("/repos/o/r").unwrap();
-        if path == "/tags" {
-            let names = state.tags.keys().map(|name| json!({"name": name}));
-            return answer(200, names.collect());
-        }
         if let Some(name) = path.strip_prefix("/git/refs/tags/") {
             assert_eq!(method, "PATCH");
             let body: Value = request.body_json().unwrap();
             let sha = body["sha"].as_str().unwrap().to_string();
             state.writes.push(format!("{method} {path}"));
             if std::mem::take(&mut state.newer_release_meanwhile) {
-                state.tags.insert("v1.2.0".into(), "d".repeat(40));
+                state.add_release("v1.2.0", &"d".repeat(40), false);
             }
             *state.tags.get_mut(name).unwrap() = sha;
             return answer(200, body);
@@ -582,16 +588,15 @@ async fn moving_tags_follow_the_newest_release() {
     let mut f = Fixture::ready().await;
     f.moving_tags = vec!["v{major}".into(), "x{major}".into(), "latest".into()];
     let old = "b".repeat(40);
-    for tag in [
-        "v1",
-        "latest",
-        "v1.0.9",
-        "v2.0.0",
-        "v1.2.0-rc.1",
-        "other-v1.9.0",
-    ] {
+    for tag in ["v1", "latest"] {
         f.state().tags.insert(tag.into(), old.clone());
     }
+    for tag in ["v1.0.9", "v2.0.0", "v1.2.0-rc.1", "other-v1.9.0"] {
+        f.state().add_release(tag, &old, false);
+    }
+    // Nobody may get these from a tag that moves: they aren't public.
+    f.state().tags.insert("v1.8.0".into(), old.clone());
+    f.state().add_release("v1.9.0", &old, true);
     let outcome = f.publish().await.unwrap();
     assert!(
         outcome.message.contains("The tag v1 is at v1.1.0"),
@@ -628,7 +633,6 @@ async fn moving_tags_follow_the_newest_release() {
     // After a newer release, repeating this one doesn't take the tags back.
     f.state().writes.clear();
     f.state().tags.insert("v1".into(), old.clone());
-    f.state().tags.insert("v1.2.0".into(), old);
     f.publish().await.unwrap();
     assert_eq!(f.state().writes, Vec::<String>::new());
 }

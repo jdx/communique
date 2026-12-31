@@ -455,10 +455,13 @@ impl GitHubClient {
         }
     }
 
-    /// The names of all tags.
-    pub async fn tag_names(&self) -> Result<Vec<String>> {
-        let tags = self.get_all("/tags", None).await?;
-        let names = tags.iter().filter_map(|tag| tag["name"].as_str());
+    /// The tags of all public releases. A tag alone says nothing about its release.
+    pub async fn public_tags(&self) -> Result<Vec<String>> {
+        let releases = self.get_all("/releases", None).await?;
+        let public = releases
+            .iter()
+            .filter(|r| r["draft"] == false && r["prerelease"] == false);
+        let names = public.filter_map(|r| r["tag_name"].as_str());
         Ok(names.map(String::from).collect())
     }
 
