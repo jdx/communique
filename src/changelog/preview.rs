@@ -800,17 +800,38 @@ fn sentence(title: &str) -> String {
         out.extend(c.to_uppercase());
         rest = &title[c.len_utf8()..];
     }
-    let mut code = false;
-    for (i, c) in rest.char_indices() {
-        match c {
-            '`' => code = !code && rest[i + 1..].contains('`'),
+    while let Some(c) = rest.chars().next() {
+        let length = match c {
+            '`' => {
+                let ticks = rest.len() - rest.trim_start_matches('`').len();
+                ticks + code_length(&rest[ticks..], ticks).unwrap_or(0)
+            }
             // Otherwise a website takes it for HTML or emphasis.
-            '<' | '*' if !code => out.push('\\'),
-            _ => {}
-        }
-        out.push(c);
+            '<' | '*' => {
+                out.push('\\');
+                1
+            }
+            _ => c.len_utf8(),
+        };
+        out.push_str(&rest[..length]);
+        rest = &rest[length..];
     }
     out
+}
+
+/// The length of code up to and including its end, which has as many backticks as its
+/// beginning.
+fn code_length(text: &str, ticks: usize) -> Option<usize> {
+    let mut end = 0;
+    while let Some(start) = text[end..].find('`') {
+        let run = &text[end + start..];
+        let length = run.len() - run.trim_start_matches('`').len();
+        end += start + length;
+        if length == ticks {
+            return Some(end);
+        }
+    }
+    None
 }
 
 #[cfg(test)]

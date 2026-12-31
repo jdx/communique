@@ -609,3 +609,19 @@ fn notes_say_what_the_changelog_does_not() {
     assert_eq!(json["entries"][0]["changes"], serde_json::json!([1]));
     assert_eq!(json["left_out"][0]["change"], 2);
 }
+
+#[test]
+fn titles_keep_their_code() {
+    for (title, expected) in [
+        ("handle a*b and <c>", "Handle a\\*b and \\<c>"),
+        ("handle `a*b` and *", "Handle `a*b` and \\*"),
+        ("handle ``a*`b`` and *", "Handle ``a*`b`` and \\*"),
+        ("handle ``a*b` and *", "Handle ``a\\*b` and \\*"),
+        ("handle ` é*", "Handle ` é\\*"),
+        ("`x` works", "`x` works"),
+        ("élan", "Élan"),
+        ("", ""),
+    ] {
+        assert_eq!(sentence(title), expected);
+    }
+}
