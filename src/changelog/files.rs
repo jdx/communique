@@ -171,7 +171,12 @@ pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
         return Ok(files);
     };
     let kept = names(root, &commit)?;
-    for state in before {
+    // Both sides of a merge can have a file, but the release used the merged one.
+    let states = match &before[..] {
+        [one, other] => history::merged_tree(root, one, other).map(|tree| vec![tree]),
+        _ => None,
+    };
+    for state in states.unwrap_or(before) {
         for path in names(root, &state)? {
             if !kept.contains(&path) && !files.iter().any(|file| file.path == path) {
                 files.push(File {

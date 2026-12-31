@@ -475,6 +475,7 @@ fn a_merge_can_write_the_release() {
     let main = run(&repo, &["branch", "--show-current"]);
     run(&repo, &["switch", "-q", "-c", "topic"]);
     repo.write_file("changes/topic.md", "- Fixed: Topic.\n");
+    repo.write_file("changes/1.md", "- Added: The first one.\n");
     repo.commit("docs: another entry");
     run(&repo, &["switch", "-q", main.trim()]);
     commit(&repo, "ci: b (#3)");
@@ -489,7 +490,7 @@ fn a_merge_can_write_the_release() {
     let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
     assert_eq!(
         body(&written.section),
-        "\n### Added\n\n- One. (#1)\n\n### Fixed\n\n- Topic. (#4)\n"
+        "\n### Added\n\n- The first one. (#1)\n\n### Fixed\n\n- Topic. (#4)\n"
     );
     assert_eq!(body(&release.markdown(None)), body(&written.section));
 }

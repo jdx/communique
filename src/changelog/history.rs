@@ -229,6 +229,12 @@ pub fn parents(root: &Path, commit: &str) -> Result<Vec<String>> {
     Ok(parents.lines().map(String::from).collect())
 }
 
+/// What two commits have together, unless they conflict.
+pub fn merged_tree(root: &Path, one: &str, other: &str) -> Option<String> {
+    let tree = git(root, &["merge-tree", "--write-tree", one, other], None).ok()?;
+    Some(tree.lines().next()?.into())
+}
+
 /// The commits of `head` that changed a file, the newest first. A merge is one of them if
 /// none of its parents has the same content.
 pub fn changes_of(root: &Path, base: Option<&str>, head: &str, file: &str) -> Result<Vec<String>> {
