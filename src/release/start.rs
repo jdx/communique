@@ -166,7 +166,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
         )));
     }
 
-    let title = ctx.config.title_for(&version);
+    let title = ctx.config.title_for(&version)?;
     let previous = ctx.repo.remote_branch(&branch)?;
     let status = if previous.is_some() {
         Status::Replaced
@@ -443,7 +443,7 @@ fn prepare(ctx: &Context, source: &str, command: &str) -> Result<Option<Prepared
             format!("the version command wrote an invalid version: '{version}'")
         }));
     }
-    let commit = worktree.commit(&ctx.config.title_for(&version), source)?;
+    let commit = worktree.commit(&ctx.config.title_for(&version)?, source)?;
     Ok(Some(Prepared {
         notes: read_optional(&notes_file)?,
         version,

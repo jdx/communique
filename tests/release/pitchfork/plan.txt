@@ -1,0 +1,34 @@
+pitchfork 2.42.0 from 0123456789, tag v2.42.0
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (6 jobs)
+  pitchfork  aarch64-apple-darwin       macos-latest    cargo  check runs
+  pitchfork  x86_64-unknown-linux-gnu   ubuntu-latest   cross  check runs
+  pitchfork  aarch64-unknown-linux-gnu  ubuntu-latest   cross  check can't run here
+  pitchfork  x86_64-pc-windows-msvc     windows-latest  cargo  check runs
+  pitchfork  aarch64-pc-windows-msvc    windows-latest  cargo  check can't run here
+
+Crates (2, in one job)
+  pitchfork-client    tag pitchfork-client-v2.42.0
+  pitchfork-cli
+
+Files (10, 10 on GitHub)
+  pitchfork-aarch64-apple-darwin.tar.gz       pitchfork; signed by sign.apple
+  pitchfork-x86_64-unknown-linux-gnu.tar.gz   pitchfork
+  pitchfork-aarch64-unknown-linux-gnu.tar.gz  pitchfork
+  pitchfork-x86_64-pc-windows-msvc.zip        pitchfork.exe
+  pitchfork-aarch64-pc-windows-msvc.zip       pitchfork.exe
+  pitchfork.usage.kdl                         <out>/pitchfork usage
+  pitchfork.bash                              <out>/pitchfork completion bash
+  pitchfork.zsh                               <out>/pitchfork completion zsh
+  pitchfork.fish                              <out>/pitchfork completion fish
+  packslip.sigstore.json                      for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  sign.apple         1 file signed as "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" and checked by Apple
+  2  notes              notes by the model
+  3  stage              GitHub draft with 10 files, including the packslip
+  4  publish.crates-io  2 crates to crates.io, without the versions it already has; can't be taken back from here on
+  5  publish.github     the GitHub release and its tag v2.42.0
+  6  finish             merge the release branch back

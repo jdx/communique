@@ -116,8 +116,11 @@ impl GitHubClient {
             let mut request = self
                 .client
                 .request(method.clone(), &url)
-                .bearer_auth(&self.token)
                 .header("Accept", "application/vnd.github+json");
+            // Public data can be read without a token.
+            if !self.token.is_empty() {
+                request = request.bearer_auth(&self.token);
+            }
             if let Some(body) = body {
                 request = request.json(body);
             }

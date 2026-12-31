@@ -1,0 +1,59 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+# Trained with a recorded profile, by the project's own script.
+[build.jdix]
+type = "command"
+command = "scripts/pgo/build.sh {{ target }} {{ out }}"
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-unknown-linux-musl"]
+check = "{{ bin }} --version"
+
+[build.jdix-arm]
+type = "rust"
+package = "jdix"
+bins = ["jdix"]
+profile = "dist"
+tool = "cross"
+targets = ["aarch64-unknown-linux-gnu", "aarch64-unknown-linux-musl"]
+
+[archive.jdix]
+builds = ["jdix", "jdix-arm"]
+
+[generate.jdix]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "jdix.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "jdix.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "jdix.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "jdix.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+  "jdix.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell" },
+}
+
+[checksums]
+file = "SHA256SUMS"
+
+[publish]
+github = {}
+crates-io.packages = [
+  "jdix-lib",
+  "jdix-brew",
+  "jdix-conda",
+  "jdix-core",
+  "jdix-env",
+  "jdix-flake",
+  "jdix-http",
+  "jdix-index",
+  "jdix-nix-build",
+  "jdix-nix-eval",
+  "jdix-nix-runtime",
+  "jdix-relocate",
+  "jdix-store",
+  "jdix-trust",
+  "jdix-ui",
+  "jdix",
+]

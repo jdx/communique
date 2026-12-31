@@ -1,0 +1,39 @@
+tak 0.0.20 from 0123456789, tag v0.0.20
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (8 jobs)
+  tak  aarch64-apple-darwin        macos-latest    cargo  check runs
+  tak  x86_64-unknown-linux-gnu    ubuntu-latest   cargo  check runs
+  tak  x86_64-unknown-linux-musl   ubuntu-latest   cross  check runs
+  tak  aarch64-unknown-linux-gnu   ubuntu-latest   cross  check can't run here
+  tak  aarch64-unknown-linux-musl  ubuntu-latest   cross  check can't run here
+  tak  x86_64-pc-windows-msvc      windows-latest  cargo  check runs
+  tak  aarch64-pc-windows-msvc     windows-latest  cargo  check can't run here
+
+Crates (2, in one job)
+  tak-cli
+  asset-picker    tag asset-picker-v0.0.20
+
+Files (14, 14 on GitHub)
+  tak-aarch64-apple-darwin.tar.gz        tak
+  tak-x86_64-unknown-linux-gnu.tar.gz    tak
+  tak-x86_64-unknown-linux-musl.tar.gz   tak
+  tak-aarch64-unknown-linux-gnu.tar.gz   tak
+  tak-aarch64-unknown-linux-musl.tar.gz  tak
+  tak-x86_64-pc-windows-msvc.zip         tak.exe
+  tak-aarch64-pc-windows-msvc.zip        tak.exe
+  tak.usage.kdl                          <out>/tak usage
+  tak.bash                               <out>/tak completion bash
+  tak.zsh                                <out>/tak completion zsh
+  tak.fish                               <out>/tak completion fish
+  tak.powershell                         <out>/tak completion powershell
+  SHA256SUMS                             sha256
+  packslip.sigstore.json                 for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  notes              notes by the model
+  2  stage              GitHub draft with 14 files, including the packslip
+  3  publish.crates-io  2 crates to crates.io, without the versions it already has; can't be taken back from here on
+  4  publish.github     the GitHub release and its tag v0.0.20
+  5  finish             merge the release branch back

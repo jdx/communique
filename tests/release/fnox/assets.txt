@@ -1,0 +1,21 @@
+# fnox v1.58.0
+fnox-aarch64-apple-darwin.tar.gz
+fnox-aarch64-pc-windows-msvc.zip
+fnox-aarch64-unknown-linux-gnu.tar.gz
+fnox-aarch64-unknown-linux-musl.tar.gz
+fnox-lite-aarch64-unknown-linux-gnu.tar.gz
+fnox-lite-aarch64-unknown-linux-musl.tar.gz
+fnox-lite-x86_64-unknown-linux-gnu.tar.gz
+fnox-lite-x86_64-unknown-linux-musl.tar.gz
+fnox-touch-id-aarch64-apple-darwin.zip
+fnox-touch-id-x86_64-apple-darwin.zip
+fnox-x86_64-apple-darwin.tar.gz
+fnox-x86_64-pc-windows-msvc.zip
+fnox-x86_64-unknown-linux-gnu.tar.gz
+fnox-x86_64-unknown-linux-musl.tar.gz
+fnox.bash
+fnox.fish
+fnox.powershell
+fnox.usage.kdl
+fnox.zsh
+packslip.sigstore.json
