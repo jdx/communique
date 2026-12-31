@@ -118,6 +118,8 @@ runs:
         INPUT_BRANCH: ${{ inputs.branch }}
         INPUT_COMMIT: ${{ inputs.commit }}
         INPUT_FILES: ${{ inputs.files }}
+        INPUT_PACKSLIP: ${{ inputs.packslip }}
+        INPUT_SIGNER: ${{ inputs.signer }}
         INPUT_DRY_RUN: "true"
         NOTES_DIR: ${{ inputs.notes != '' && format('{0}/communique-notes', runner.temp) || '' }}
     # Doesn't touch the release. The next step uploads the packslip with the rest.

@@ -160,7 +160,9 @@ After the upload, GitHub's own checksums have to match the list.
 **A half-filled draft is never published.** If the command stops halfway, it leaves an
 incomplete draft, which `release publish` refuses. Run `release stage` again: it
 **deletes every draft with this tag** and makes a new one. Once the release is public, it
-changes nothing and fails.
+changes nothing and fails. Don't publish the draft while the command runs, by hand
+or in another job: GitHub can't promise that only a draft is deleted. In GitHub Actions,
+give both jobs the same `concurrency` group.
 
 ### Publish crates and a draft
 

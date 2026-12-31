@@ -532,7 +532,9 @@ impl GitHubClient {
         Ok(response.bytes().await?.to_vec())
     }
 
-    /// Delete a draft, but never a release that became public meanwhile.
+    /// Delete a draft, but not a release that became public meanwhile. GitHub
+    /// can't do both in one request, so this deletes right after looking and
+    /// doesn't repeat it: a later attempt could meet a public release.
     pub async fn delete_draft(&self, id: u64) -> Result<()> {
         let release = self.release(id).await?;
         if !release.draft {
@@ -541,7 +543,22 @@ impl GitHubClient {
                 release.html_url
             )));
         }
-        self.delete(&format!("/releases/{id}")).await
+        let url = self.api_url(&format!("/releases/{id}"));
+        let response = self
+            .authorized(Method::DELETE, &url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.json().await.unwrap_or(Value::Null);
+            return Err(failure(
+                &format!("could not delete the draft {}", release.html_url),
+                status,
+                &body,
+            ));
+        }
+        Ok(())
     }
 
     async fn delete(&self, path: &str) -> Result<()> {

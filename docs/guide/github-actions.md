@@ -265,6 +265,10 @@ Fill the draft and sign the packslip, while nothing is public yet:
 
   stage:
     needs: [plan, test, build, notes]
+    # Shared with release-publish: this deletes older drafts of the same release.
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
     runs-on: ubuntu-latest
     permissions:
       contents: write # the draft

@@ -78,6 +78,9 @@ async fn a_dry_run_works_before_signing_and_changes_nothing() {
     let (f, mut options) = fixture().await;
     options.dry_run = true;
     options.packslip = None;
+    let signer = options.signer.replace("release.yml".into());
+    refuses(&f, &options, "the signer has to look like").await;
+    options.signer = signer;
     let outcome = run(&f, &options).await.unwrap();
     assert_eq!(outcome.status, Status::DryRun);
     assert!(f.state().writes.is_empty());

@@ -84,7 +84,7 @@ expect "$dir/log" "::error::crates is empty"
 
 stage=(RUNNER_TEMP="$dir" INPUT_BRANCH=release/1.3.0 INPUT_COMMIT=abc FILES_DIR=dist INPUT_SIGNER=x)
 run stage "${stage[@]}" INPUT_FILES="$sums" INPUT_PACKSLIP=true INPUT_DRY_RUN=true
-expect "$dir/args" "[--dir][dist][--commit][abc][--][release/1.3.0]"
+expect "$dir/args" "[--dir][dist][--commit][abc][--signer][x][--][release/1.3.0]"
 run stage "${stage[@]}" INPUT_FILES="$sums" INPUT_PACKSLIP=true PACKSLIP=out/packslip.sigstore.json
 expect "$dir/args" "[--packslip][out/packslip.sigstore.json][--signer][x][--][release/1.3.0]"
 run stage "${stage[@]}" INPUT_FILES="$sums" INPUT_PACKSLIP=false

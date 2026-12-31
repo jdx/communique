@@ -66,11 +66,12 @@ stage)
   args+=(--dir "$FILES_DIR" --commit "$INPUT_COMMIT")
   if [[ -n ${PACKSLIP:-} ]]; then
     args+=(--packslip "$PACKSLIP")
-    if [[ -n ${INPUT_SIGNER:-} ]]; then
-      args+=(--signer "$INPUT_SIGNER")
-    fi
   elif [[ ${INPUT_PACKSLIP:-} == false ]]; then
     args+=(--no-packslip)
+  fi
+  # Also before signing, so that a mistyped one stops the release in time.
+  if [[ -n ${INPUT_SIGNER:-} && ${INPUT_PACKSLIP:-} != false ]]; then
+    args+=(--signer "$INPUT_SIGNER")
   fi
   notes
   args+=(-- "$INPUT_BRANCH")
