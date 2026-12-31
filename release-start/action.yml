@@ -19,13 +19,19 @@ inputs:
   replace:
     description: Replace an unpublished release even if none of its checks failed
     default: "false"
+  if-due:
+    description: Do nothing unless a release is due, by release.every and release.types in communique.toml
+    default: "false"
+  publish-workflow:
+    description: File name of the workflow that publishes a release, such as "release.yml". It is started with the input "branch". The job needs actions write
+    required: false
   dry-run:
     description: Show what would happen without changing anything on GitHub
     default: "false"
 
 outputs:
   status:
-    description: One of started, replaced, exists, nothing or dry-run
+    description: One of started, replaced, exists, nothing, not-due or dry-run
     value: ${{ steps.run.outputs.status }}
   version:
     description: Version of the release
@@ -64,4 +70,16 @@ runs:
         BUILT_IN_TOKEN: ${{ github.token }}
         INPUT_VERSION_COMMAND: ${{ inputs.version-command }}
         INPUT_REPLACE: ${{ inputs.replace }}
+        INPUT_IF_DUE: ${{ inputs.if-due }}
+        INPUT_PUBLISH_WORKFLOW: ${{ inputs.publish-workflow }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
+    # The built-in token can start a workflow, unlike with a push.
+    - if: inputs.publish-workflow != '' && inputs.dry-run != 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/publish.sh"'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        GH_REPO: ${{ github.repository }}
+        INPUT_PUBLISH_WORKFLOW: ${{ inputs.publish-workflow }}
+        STATUS: ${{ steps.run.outputs.status }}
+        BRANCH: ${{ steps.run.outputs.branch }}

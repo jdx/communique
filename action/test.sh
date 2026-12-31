@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test run.sh and changelog.sh with a stand-in for communique that shows its arguments.
+# Test the scripts with stand-ins for communique and gh that show their arguments.
 set -euo pipefail
 cd "$(dirname "$0")"
 dir=$(mktemp -d)
@@ -7,8 +7,8 @@ trap 'rm -rf "$dir"' EXIT
 
 cat >"$dir/communique" <<'STUB'
 #!/usr/bin/env bash
-if [[ $* == "release finish --help" ]]; then
-  echo "${STUB_HELP:---tested-commit}"
+if [[ $* == "release start --help" || $* == "release finish --help" ]]; then
+  echo "${STUB_HELP:---tested-commit --if-due --wait-minutes}"
   exit
 fi
 printf '[%s]' "$@" >"$ARGS_FILE"
@@ -122,13 +122,33 @@ if packslip_inputs IN_ARCHIVES='*.zip' IN_RESOURCES= IN_PACKSLIP=no; then
   exit 1
 fi
 
-for bad in 'INPUT_DRY_RUN=yes' 'STUB_EXIT=1'; do
+run start INPUT_IF_DUE=true INPUT_PUBLISH_WORKFLOW=release-plz.yml
+expect "$dir/args" '[release][start][--json][--if-due]'
+
+run finish INPUT_WAIT=true INPUT_WAIT_MINUTES=45 INPUT_RELEASE=v1
+expect "$dir/args" '[release][finish][--json][--wait][--wait-minutes][45][--][v1]'
+
+run finish INPUT_WAIT=false INPUT_WAIT_MINUTES=45
+[[ $(cat "$dir/args") == '[release][finish][--json]' ]]
+
+for old in 'start INPUT_IF_DUE=true' 'finish INPUT_WAIT=true'; do
+  # shellcheck disable=SC2086
+  if run $old STUB_HELP=--tested-commit; then
+    echo "a communique without the option should be refused: $old"
+    exit 1
+  fi
+  expect "$dir/log" "::error::this communique is too old"
+done
+
+for bad in 'INPUT_DRY_RUN=yes' 'INPUT_IF_DUE=yes' 'INPUT_PUBLISH_WORKFLOW=release' 'INPUT_PUBLISH_WORKFLOW=--help.yml' \
+  'INPUT_PUBLISH_WORKFLOW=../release.yml' 'STUB_EXIT=1'; do
   if run start "$bad"; then
     echo "$bad should fail"
     exit 1
   fi
 done
 
+# changelog.sh
 # The stand-in for the changelog check prints a result with text from outside.
 cat >"$dir/communique" <<'STUB'
 #!/usr/bin/env bash
@@ -177,4 +197,144 @@ for bad in 'STUB_EXIT=1' 'INPUT_WARN_ONLY=yes'; do
   fi
   expect "$dir/log" "::error::"
 done
+
+# publish.sh
+mkdir "$dir/bin"
+cat >"$dir/bin/gh" <<'STUB'
+#!/usr/bin/env bash
+printf '[%s]' "$@" >"$ARGS_FILE"
+exit "${STUB_EXIT:-0}"
+STUB
+chmod +x "$dir/bin/gh"
+publish() {
+  : >"$dir/args"
+  env PATH="$dir/bin:$PATH" ARGS_FILE="$dir/args" GITHUB_STEP_SUMMARY="$dir/summary" GITHUB_REF=refs/heads/main \
+    INPUT_PUBLISH_WORKFLOW=release.yml BRANCH=release/1.3.0 GITHUB_EVENT_NAME=schedule GITHUB_RUN_ATTEMPT=1 "$@" \
+    ./publish.sh >"$dir/log" 2>&1
+}
+started='[workflow][run][release.yml][--ref][refs/heads/main][--field][branch=release/1.3.0]'
+for yes in STATUS=started STATUS=replaced 'STATUS=exists GITHUB_EVENT_NAME=workflow_dispatch' \
+  'STATUS=exists GITHUB_RUN_ATTEMPT=2'; do
+  # shellcheck disable=SC2086
+  publish $yes
+  expect "$dir/args" "$started"
+done
+for no in STATUS=exists STATUS=nothing STATUS=not-due STATUS=dry-run; do
+  publish "$no"
+  if [[ -s $dir/args ]]; then
+    echo "$no should start nothing"
+    exit 1
+  fi
+done
+if publish STATUS=started STUB_EXIT=1; then
+  echo "a workflow that doesn't start should fail the step"
+  exit 1
+fi
+expect "$dir/log" "actions: write"
+
+# notes.sh
+scripts=$PWD
+git init -q "$dir/repo"
+cd "$dir/repo"
+for tag in v1.2.0 v1.3.0; do
+  git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m "$tag"
+  git -c tag.gpgsign=false tag "$tag"
+done
+commit=$(git rev-parse HEAD)
+cat >"$dir/communique" <<'STUB'
+#!/usr/bin/env bash
+printf '[%s]' "$@" >"$ARGS_FILE"
+while (($#)); do
+  case $1 in
+  --draft) draft=$2 ;;
+  --review-report) echo "all commits" >"$2" ;;
+  esac
+  shift
+done
+jq -n --arg commit "$STUB_COMMIT" --arg title "${STUB_TITLE-v1.3.0: Better}" --arg body "$STUB_BODY" \
+  '{target_commit: $commit, release_title: $title, release_body: $body}' >"$draft"
+echo "the notes again"
+STUB
+notes() {
+  : >"$dir/output"
+  : >"$dir/summary"
+  env COMMUNIQUE="$dir/communique" ARGS_FILE="$dir/args" GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir" \
+    GITHUB_STEP_SUMMARY="$dir/summary" INPUT_TAG=v1.3.0 INPUT_COMMIT="$commit" STUB_COMMIT="$commit" "$@" >"$dir/log" 2>&1
+}
+printf '## 💚 Sponsor tool\n\nPlease do.\n\n### More\n\nThanks.\n' >"$dir/footer.md"
+body=$'## Added\n\n- `tool sponsor` ü\n\n## Sponsor tool\n\nOld text.'
+
+notes "$scripts/notes.sh" check
+for bad in INPUT_COMMIT=main INPUT_COMMIT=0123456 INPUT_TAG=; do
+  if notes "$bad" "$scripts/notes.sh" check; then
+    echo "$bad should be refused"
+    exit 1
+  fi
+done
+
+notes STUB_BODY="$body" INPUT_FOOTER="$dir/footer.md" INPUT_PACKAGE=tool "$scripts/notes.sh" write
+expect "$dir/args" '[--package][tool][--][v1.3.0]'
+expect "$dir/output" "title=v1.3.0: Better"
+expect "$dir/summary" "all commits"
+out=$(sed -n 's/^path=//p' "$dir/output")
+[[ $(ls "$out") == $'notes.md\ntitle.txt' ]]
+[[ $(cat "$out/title.txt") == "v1.3.0: Better" ]]
+diff - "$out/notes.md" <<'EXPECTED'
+## Added
+
+- `tool sponsor` ü
+
+## 💚 Sponsor tool
+
+Please do.
+
+### More
+
+Thanks.
+EXPECTED
+
+notes STUB_BODY="$body" "$scripts/notes.sh" write
+expect "$(sed -n 's/^path=//p' "$dir/output")/notes.md" "Old text."
+
+# A heading in an example isn't the footer.
+notes STUB_BODY=$'## Added\n\n````md\n```\n## Sponsor tool\n````\n\n## Fixed\n\n- x\n\n## Sponsor tool\n\nOld.' \
+  INPUT_FOOTER="$dir/footer.md" "$scripts/notes.sh" write
+out=$(sed -n 's/^path=//p' "$dir/output")
+expect "$out/notes.md" "## Fixed"
+[[ $(grep -c "Sponsor tool" "$out/notes.md") == 2 ]]
+if grep -q "Old." "$out/notes.md"; then exit 1; fi
+
+# Up to three spaces before a heading are allowed. With four, it is code.
+notes STUB_BODY=$'## Added\n\n    ## Sponsor tool\n\n- x\n\n   ## Sponsor tool\n\nOld.' \
+  INPUT_FOOTER="$dir/footer.md" "$scripts/notes.sh" write
+out=$(sed -n 's/^path=//p' "$dir/output")
+expect "$out/notes.md" "- x"
+[[ $(grep -c "Sponsor tool" "$out/notes.md") == 2 ]]
+if grep -q "Old." "$out/notes.md"; then exit 1; fi
+
+# A footer without a heading.
+printf 'Please sponsor (tool).\n' >"$dir/plain.md"
+for body_with in $'- x' $'- x\n\nPlease sponsor (tool).\n'; do
+  notes STUB_BODY="$body_with" INPUT_FOOTER="$dir/plain.md" "$scripts/notes.sh" write
+  [[ $(cat "$(sed -n 's/^path=//p' "$dir/output")/notes.md") == $'- x\n\nPlease sponsor (tool).' ]]
+done
+
+for bad in STUB_COMMIT=other STUB_TITLE= INPUT_FOOTER=missing.md; do
+  if notes STUB_BODY="$body" "$bad" "$scripts/notes.sh" write; then
+    echo "$bad should fail"
+    exit 1
+  fi
+  expect "$dir/log" "::error::"
+done
+rm "$dir/args"
+if notes STUB_BODY="$body" INPUT_TAG=v1.2.0 "$scripts/notes.sh" write || [[ -e $dir/args ]]; then
+  echo "a tag on another commit should be refused before calling communique"
+  exit 1
+fi
+# A tag that doesn't exist yet is fine.
+notes STUB_BODY="$body" INPUT_TAG=v9.0.0 "$scripts/notes.sh" write
+if notes STUB_BODY=$'## Sponsor tool\n\nx' INPUT_FOOTER="$dir/footer.md" "$scripts/notes.sh" write; then
+  echo "notes that are only the footer should fail"
+  exit 1
+fi
 echo "ok"

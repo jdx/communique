@@ -753,6 +753,270 @@ async fn start_ignores_release_branches_of_forks() {
     assert_eq!(outcome.status, Status::Started);
 }
 
+async fn start_if_due(f: &Fixture) -> Result<Outcome> {
+    f.start_with(StartOptions {
+        version_command: Some(BUMP.into()),
+        if_due: true,
+        ..Default::default()
+    })
+    .await
+}
+
+/// Release 1.0.1 on a commit that is this many hours old.
+fn released_hours_ago(f: &Fixture, hours: u64) {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .unwrap()
+        .as_secs();
+    let work = f.work();
+    let output = Command::new("git")
+        .args(["commit", "-q", "--allow-empty", "-m", "chore: release"])
+        .env(
+            "GIT_COMMITTER_DATE",
+            format!("{} +0000", now - hours * 3600),
+        )
+        .current_dir(&work)
+        .output()
+        .unwrap();
+    assert!(output.status.success());
+    git(&work, &["tag", "v1.0.1"]);
+    git(&work, &["push", "-q", "origin", "main", "v1.0.1"]);
+}
+
+#[tokio::test]
+async fn a_release_is_due_after_the_time_in_every() {
+    for (hours, status) in [(150, Status::NotDue), (160, Status::DryRun)] {
+        let mut f = Fixture::new().await;
+        f.config.every = Some("7d".into());
+        released_hours_ago(&f, hours);
+        let source = f.merge("a.txt", "a");
+        f.check(&source, Some("success")).await;
+        let opts = |if_due| StartOptions {
+            version_command: Some(BUMP.into()),
+            if_due,
+            dry_run: true,
+            ..Default::default()
+        };
+        assert_eq!(f.start_with(opts(true)).await.unwrap().status, status);
+        // By hand, a release starts at any time.
+        assert_eq!(
+            f.start_with(opts(false)).await.unwrap().status,
+            Status::DryRun
+        );
+    }
+}
+
+#[tokio::test]
+async fn a_release_is_only_due_with_a_tested_commit_of_the_right_type() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["fix".into()]);
+    // Not even a failed check matters while there is nothing to release.
+    let feature = f.merge("a.txt", "a");
+    f.check(&feature, Some("failure")).await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::NotDue);
+
+    let newer = f.merge("b.txt", "b");
+    f.check(&newer, Some("success")).await;
+    let work = f.work();
+    git(
+        &work,
+        &["commit", "-q", "--allow-empty", "-m", "fix(b)!: c"],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    let fix = git(&work, &["rev-parse", "HEAD"]);
+    // The fix is there, but the newest commit that passed doesn't have it.
+    let outcome = start_if_due(&f).await.unwrap();
+    assert_eq!(outcome.status, Status::NotDue);
+    assert!(!f.remote_has("refs/heads/release/"));
+
+    f.check(&fix, Some("success")).await;
+    f.accept_new_pr().await;
+    let outcome = start_if_due(&f).await.unwrap();
+    assert_eq!(outcome.status, Status::Started);
+    assert_eq!(outcome.source, Some(fix));
+}
+
+#[tokio::test]
+async fn a_scheduled_release_waits_for_running_checks() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["feat".into()]);
+    let source = f.merge("a.txt", "a");
+    // No check at all may be a wrong name in the configuration.
+    let error = start_if_due(&f).await.unwrap_err().to_string();
+    assert!(error.contains("test is missing"), "{error}");
+
+    f.check(&source, None).await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::NotDue);
+    // By hand, that is an error.
+    let error = f.start(BUMP).await.unwrap_err().to_string();
+    assert!(error.contains("test is pending"), "{error}");
+}
+
+#[tokio::test]
+async fn no_other_check_hides_a_running_one() {
+    // No result for `lint` at all, then every result that isn't a pass.
+    for lint in [None, Some("skipped"), Some("failure")] {
+        for order in [["lint", "test"], ["test", "lint"]] {
+            let mut f = Fixture::new().await;
+            f.config.types = Some(vec!["feat".into()]);
+            f.config.checks = Some(order.map(String::from).to_vec());
+            let source = f.merge("a.txt", "a");
+            f.get(
+                &format!("/repos/o/r/commits/{source}/check-runs"),
+                json!({"check_runs": []}),
+            )
+            .await;
+            for (name, conclusion) in [("lint", lint), ("test", None)] {
+                if name == "lint" && lint.is_none() {
+                    continue;
+                }
+                Mock::given(path(format!("/repos/o/r/commits/{source}/check-runs")))
+                    .and(wiremock::matchers::query_param("check_name", name))
+                    .respond_with(ResponseTemplate::new(200).set_body_json(
+                        json!({"check_runs": [{"id": 1, "conclusion": conclusion}]}),
+                    ))
+                    .with_priority(1)
+                    .mount(&f.server)
+                    .await;
+            }
+            let outcome = start_if_due(&f).await.unwrap();
+            assert_eq!(outcome.status, Status::NotDue, "{lint:?} {order:?}");
+            assert!(outcome.message.contains("running"), "{}", outcome.message);
+        }
+    }
+}
+
+#[tokio::test]
+async fn the_title_of_a_merge_commit_makes_a_release_due() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["fix".into()]);
+    let work = f.work();
+    git(&work, &["switch", "-q", "-c", "topic"]);
+    git(
+        &work,
+        &["commit", "-q", "--allow-empty", "-m", "try something"],
+    );
+    git(&work, &["switch", "-q", "main"]);
+    git(&work, &["merge", "-q", "--no-ff", "-m", "fix: b", "topic"]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let source = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::Started);
+}
+
+#[tokio::test]
+async fn a_change_made_on_the_release_branch_keeps_its_merge_title() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["feat".into()]);
+    let work = f.work();
+    let commit = |message| git(&work, &["commit", "-q", "--allow-empty", "-m", message]);
+    git(&work, &["switch", "-q", "-c", "topic"]);
+    commit("chore: release 1.0.1");
+    git(&work, &["tag", "v1.0.1"]);
+    commit("try something");
+    git(&work, &["switch", "-q", "main"]);
+    commit("docs: a");
+    // This merge is also the one that brings the release into the base branch.
+    git(&work, &["merge", "-q", "--no-ff", "-m", "feat: b", "topic"]);
+    git(&work, &["push", "-q", "origin", "main", "v1.0.1"]);
+    let source = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::Started);
+}
+
+#[tokio::test]
+async fn merging_a_release_back_makes_no_release_due() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["chore".into()]);
+    let work = f.work();
+    git(&work, &["switch", "-q", "-c", "release/1.0.1"]);
+    git(
+        &work,
+        &[
+            "commit",
+            "-q",
+            "--allow-empty",
+            "-m",
+            "chore: release 1.0.1",
+        ],
+    );
+    git(&work, &["tag", "v1.0.1"]);
+    git(&work, &["switch", "-q", "main"]);
+    // Merged while the release was being published.
+    git(&work, &["commit", "-q", "--allow-empty", "-m", "docs: a"]);
+    let back = "chore: merge v1.0.1 back into main (#7)";
+    git(
+        &work,
+        &["merge", "-q", "--no-ff", "-m", back, "release/1.0.1"],
+    );
+    git(&work, &["push", "-q", "origin", "main", "v1.0.1"]);
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    let outcome = start_if_due(&f).await.unwrap();
+    assert_eq!(outcome.status, Status::NotDue);
+    assert!(
+        outcome.message.contains("no tested commit"),
+        "{}",
+        outcome.message
+    );
+
+    // Another merge of that type counts.
+    git(&work, &["switch", "-q", "-c", "topic"]);
+    git(
+        &work,
+        &["commit", "-q", "--allow-empty", "-m", "try something"],
+    );
+    git(&work, &["switch", "-q", "main"]);
+    git(
+        &work,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "chore: merge develop back into main (#8)",
+            "topic",
+        ],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    let source = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::Started);
+}
+
+#[tokio::test]
+async fn a_scheduled_release_only_fails_once_no_check_is_running() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["feat".into()]);
+    let broken = f.merge("a.txt", "a");
+    f.check(&broken, Some("failure")).await;
+    // The fix for it may still pass, so the next run looks again.
+    let fix = f.merge("b.txt", "b");
+    check_runs(&f, &fix, 1, json!([{"id": 1, "conclusion": null}])).await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::NotDue);
+
+    f.check(&fix, Some("failure")).await;
+    let error = start_if_due(&f).await.unwrap_err().to_string();
+    assert!(error.contains("none of the 2 commits"), "{error}");
+}
+
+#[tokio::test]
+async fn a_release_is_never_due_without_a_rule() {
+    let f = Fixture::new().await;
+    f.merge("a.txt", "a");
+    let error = start_if_due(&f).await.unwrap_err().to_string();
+    assert!(error.contains("`every` or `types`"), "{error}");
+
+    let mut f = Fixture::new().await;
+    f.config.format = Some(0);
+    f.config.condition = Some("days >= 7".into());
+    let error = start_if_due(&f).await.unwrap_err().to_string();
+    assert!(error.contains("release.if"), "{error}");
+}
+
 #[tokio::test]
 async fn finish_merges_a_published_release_with_a_merge_commit() {
     let f = Fixture::new().await;
@@ -960,6 +1224,134 @@ async fn finish_refuses_a_push_that_arrives_while_it_runs() {
         "{err}"
     );
     assert!(!err.contains("Run it again"), "{err}");
+}
+
+#[tokio::test]
+async fn finish_never_merges_while_a_check_is_running() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 0).await;
+    f.check(&release, None).await;
+    let error = finish_waiting(&f, 500).await.unwrap_err().to_string();
+    assert!(error.contains("test (pending)"), "{error}");
+}
+
+#[tokio::test]
+async fn finish_stops_waiting_for_an_answer_that_takes_too_long() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 0).await;
+    Mock::given(path(format!("/repos/o/r/commits/{release}/check-runs")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"check_runs": [{"id": 1, "conclusion": "success"}]}))
+                .set_delay(std::time::Duration::from_secs(20)),
+        )
+        .with_priority(1)
+        .mount(&f.server)
+        .await;
+    let error = finish_waiting(&f, 500).await.unwrap_err().to_string();
+    assert!(error.contains("an answer from GitHub"), "{error}");
+}
+
+#[tokio::test]
+async fn a_failed_status_is_not_hidden_by_a_passed_run() {
+    let mut f = Fixture::new().await;
+    // A required check of a certain app never looks at statuses.
+    f.config.checks = Some(vec!["test".into()]);
+    Mock::given(path("/repos/o/r/rules/branches/main"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .with_priority(1)
+        .mount(&f.server)
+        .await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 0).await;
+    check_runs(&f, &release, 9, json!([{"id": 1, "conclusion": "success"}])).await;
+    Mock::given(path(format!("/repos/o/r/commits/{release}/status")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"statuses": [{"context": "test", "state": "failure"}]})),
+        )
+        .with_priority(1)
+        .mount(&f.server)
+        .await;
+    let error = finish_waiting(&f, 60_000).await.unwrap_err().to_string();
+    assert!(error.contains("checks failed"), "{error}");
+}
+
+/// Answer the next `times` requests for the check `test` with these runs.
+async fn check_runs(f: &Fixture, sha: &str, times: u64, runs: Value) {
+    Mock::given(path(format!("/repos/o/r/commits/{sha}/check-runs")))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"check_runs": runs})))
+        .up_to_n_times(times)
+        .with_priority(2)
+        .mount(&f.server)
+        .await;
+}
+
+async fn finish_waiting(f: &Fixture, limit: u64) -> Result<Outcome> {
+    finish(
+        &f.context().await,
+        &FinishOptions {
+            wait: Some(std::time::Duration::from_millis(limit)),
+            ..Default::default()
+        },
+    )
+    .await
+}
+
+async fn accept_merge(f: &Fixture, head: &str, times: u64) {
+    Mock::given(method("PUT"))
+        .and(path("/repos/o/r/pulls/7/merge"))
+        .and(body_partial_json(json!({"sha": head})))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sha": "abc"})))
+        .expect(times)
+        .mount(&f.server)
+        .await;
+    f.get(
+        "/repos/o/r/git/commits/abc",
+        json!({"parents": [{"sha": "x"}, {"sha": head}]}),
+    )
+    .await;
+}
+
+#[tokio::test]
+async fn finish_waits_for_the_required_checks() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 1).await;
+    check_runs(&f, &release, 1, json!([])).await;
+    check_runs(
+        &f,
+        &release,
+        2,
+        json!([{"id": 1, "conclusion": "cancelled"}, {"id": 2, "conclusion": null}]),
+    )
+    .await;
+    check_runs(
+        &f,
+        &release,
+        9,
+        json!([{"id": 1, "conclusion": "cancelled"}, {"id": 2, "conclusion": "success"}]),
+    )
+    .await;
+    let outcome = finish_waiting(&f, 60_000).await.unwrap();
+    assert_eq!(outcome.status, Status::Merged);
+}
+
+#[tokio::test]
+async fn finish_merges_nothing_when_a_check_fails_or_takes_too_long() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 0).await;
+    check_runs(&f, &release, 1, json!([{"id": 1, "conclusion": "failure"}])).await;
+    let error = finish_waiting(&f, 60_000).await.unwrap_err().to_string();
+    assert!(error.contains("checks failed"), "{error}");
+    assert!(error.contains("finish 1.1.0"), "{error}");
+
+    // Without a mock, no check has started.
+    let error = finish_waiting(&f, 1_000).await.unwrap_err().to_string();
+    assert!(error.contains("still waits for: test (missing)"), "{error}");
 }
 
 #[tokio::test]

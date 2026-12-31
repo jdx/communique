@@ -259,6 +259,25 @@ impl ReleaseRepo {
             .map_err(|_| Error::Git(format!("unexpected rev-list output: {out}")))
     }
 
+    /// When a commit was made, in seconds since 1970.
+    pub fn commit_time(&self, commit: &str) -> Result<u64> {
+        let out = self.read(&["show", "--no-patch", "--format=%ct", commit])?;
+        out.trim()
+            .parse()
+            .map_err(|_| Error::Git(format!("unexpected commit time: {out}")))
+    }
+
+    /// First lines of the commits in `to` that aren't in `from`. A repository can
+    /// have its conventional titles on the merge commits.
+    pub fn subjects(&self, from: Option<&str>, to: &str) -> Result<Vec<String>> {
+        let range = match from {
+            Some(from) => format!("{from}..{to}"),
+            None => to.to_string(),
+        };
+        let out = self.read(&["log", "--format=%s", &range])?;
+        Ok(out.lines().map(String::from).collect())
+    }
+
     /// The base commit a release commit was made from. `None` unless the commit
     /// has a single parent and names exactly that one in its trailer.
     pub fn release_source(&self, commit: &str) -> Result<Option<String>> {

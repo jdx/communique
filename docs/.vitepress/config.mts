@@ -116,6 +116,15 @@ export default defineConfig({
     ],
   ],
 
+  markdown: {
+    config(md) {
+      // Vue would replace the {{ }} of a template, even inside `code`.
+      const inlineCode = md.renderer.rules.code_inline!;
+      md.renderer.rules.code_inline = (...args) =>
+        inlineCode(...args).replace("<code", "<code v-pre");
+    },
+  },
+
   transformHead({ pageData, title, description }) {
     const url = new URL(
       pageData.relativePath.replace(/index\.md$/, "").replace(/\.md$/, ""),
@@ -163,6 +172,7 @@ export default defineConfig({
           { text: "Changelog Entries", link: "/guide/changelog" },
           { text: "Release Branches", link: "/guide/release-branches" },
           { text: "Release Plan", link: "/guide/release-plan" },
+          { text: "Signing for macOS", link: "/guide/signing-macos" },
           { text: "Contributing", link: "/contributing" },
         ],
       },

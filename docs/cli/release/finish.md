@@ -13,6 +13,10 @@ Checks that the release tag points to the release commit. On a conflict it merge
 
 ## Flags
 - **`--tested-commit <TESTED_COMMIT>`** — Full hash of the commit whose checks passed; refuse if the release branch is at another one
+- **`--wait`** — Wait until the checks that the base branch requires have finished on the pull request
+- **`--wait-minutes <WAIT_MINUTES>`** — Give up waiting after this many minutes
+
+  **Default:** `30`
 - **`-n --dry-run`** — Check the release and look for conflicts without merging
 - **`--json`** — Print the result as JSON
 - **`--repo <REPO>`** — GitHub owner/repo (auto-detected from git remote)

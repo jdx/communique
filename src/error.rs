@@ -23,6 +23,9 @@ pub enum Error {
     #[error("tool error: {0}")]
     Tool(String),
 
+    #[error("signing error: {0}")]
+    Sign(String),
+
     #[error("parse error: {0}")]
     Parse(String),
 

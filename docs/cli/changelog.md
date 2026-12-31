@@ -5,7 +5,7 @@
 
 Work with changelog entries in pull request descriptions
 
-Neither command calls a model or needs a token.
+None of the commands calls a model or needs a token.
 
 ## Flags
 - **`-h --help`** — Print help
@@ -14,3 +14,4 @@ Neither command calls a model or needs a token.
 
 - [`communique changelog check [FLAGS] [DESCRIPTION]`](/cli/changelog/check.md)
 - [`communique changelog guide`](/cli/changelog/guide.md)
+- [`communique changelog preview [FLAGS] [TO]`](/cli/changelog/preview.md)
