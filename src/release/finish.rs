@@ -3,7 +3,9 @@
 use std::time::Duration;
 
 use super::api::Merge;
-use super::{Context, Outcome, PublishedRelease, Status, branch_for, is_version, short};
+use super::{
+    Context, Outcome, PublishedRelease, Status, branch_for, check_full_hash, is_version, short,
+};
 use crate::error::{Error, Result};
 
 const MERGE_ATTEMPTS: usize = 5;
@@ -19,13 +21,8 @@ pub struct FinishOptions {
 
 pub async fn finish(ctx: &Context, opts: &FinishOptions) -> Result<Outcome> {
     let tested = opts.tested_commit.as_deref();
-    // An empty or a short value must not turn the check off.
-    if let Some(sha) = tested
-        && !(matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()))
-    {
-        return Err(Error::Config(format!(
-            "the tested commit has to be a full commit hash, got '{sha}'"
-        )));
+    if let Some(sha) = tested {
+        check_full_hash("the tested commit", sha)?;
     }
     ctx.repo.fetch(&ctx.base)?;
     let release = match &opts.version {

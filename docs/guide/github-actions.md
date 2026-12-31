@@ -172,8 +172,9 @@ push to the release PR.
 
 ## Release branches
 
-`communique release start` makes a release on a branch of its own, and
-`communique release finish` merges it back after publishing. The guide "Release
+`communique release start` makes a release on a branch of its own,
+`communique release publish` publishes its crates and its draft, and
+`communique release finish` merges it back. The guide "Release
 Branches" describes them. There is an action for each. It installs one exact
 communiqué version and runs the command. You don't need them to generate release
 notes.
@@ -235,6 +236,81 @@ workflows.
 
 The outputs are `status`, `version`, `tag`, `branch`, `source`, `commit` and
 `pull-request`. `status` is `started`, `replaced`, `exists`, `nothing` or `dry-run`.
+
+### `release-publish`
+
+Publish the crates and then the draft, once everything else is ready. The crates are
+compiled in a job without any secrets:
+
+```yaml
+  crates:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.pack.outputs.sums }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+          persist-credentials: false
+      - id: pack
+        run: |
+          cargo package --workspace --locked
+          {
+            echo 'sums<<END'
+            (cd target/package && sha256sum -- *.crate)
+            echo END
+          } >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: [plan, test, crates, draft]
+    # Shared with release-start, so that this release isn't replaced meanwhile.
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write # crates.io
+    steps:
+      - uses: jdx/communique/release-publish@v1.16.0
+        with:
+          token: ${{ secrets.RELEASE_TOKEN }}
+          branch: ${{ inputs.branch }}
+          commit: ${{ needs.plan.outputs.commit }}
+          crates: ${{ needs.crates.outputs.sums }}
+          files: ${{ needs.draft.outputs.files }}
+          signer: .github/workflows/release.yml@refs/heads/main
+```
+
+`plan`, `test` and `draft` stand for jobs of your own: they give out the full hash of the
+release commit, test it, and make the draft with its files. Pass checksums as job
+outputs, as here. A file that was replaced later is noticed that way.
+
+**Token and permissions:** the `token` needs write access to contents. It makes the
+tag, so the tag rules have to allow it. With the built-in token, the release starts no
+other workflows. `id-token: write` is only needed for
+[trusted publishing](https://crates.io/docs/trusted-publishing). The action gets that
+token after all checks have passed, and only if a crate is missing on crates.io.
+
+| Input | Description |
+|-------|-------------|
+| `token` | Token that publishes the release. Required |
+| `branch` | The release branch. Required |
+| `commit` | Full hash of the tested commit. The action checks it out itself. Required |
+| `crates` | Checksums of the compiled crates in the format of `sha256sum`, or `none`. Required |
+| `files` | Checksums of all files of the draft in the same format, or `none`. Required |
+| `signer` | Workflow and branch that must have signed the packslip. The default is any workflow of the repository |
+| `notes` | Name of a workflow artifact with `title.txt` and `notes.md`. The default is the text of the draft. Required if there is no draft |
+| `crates-io-token` | Token for crates.io, for example for a crate that was never published before. The default is trusted publishing |
+| `version` | Exact communiqué version. The default is the version of the action |
+| `dry-run` | `true` checks everything and publishes nothing |
+
+The outputs are `status`, `version`, `tag` and `release-url`. `status` is `published`,
+`already-published` or `dry-run`.
+
+If the step fails, repeat the job. It skips what is public already.
 
 ### `release-finish`
 

@@ -121,6 +121,40 @@ Takes the newest commit of the base branch that passed its checks, runs the repo
         }
         flag "-h --help" help="Print help" action=help builtin=#true
     }
+    cmd publish help="Publish the crates of a release, then its draft on GitHub" effect=write {
+        long_help #"""
+Publish the crates of a release, then its draft on GitHub
+
+First checks that the release branch is still at the commit, that the draft has exactly the expected files, and that its packslip is signed. Then it publishes the crates without compiling them, and makes the draft public, which makes the tag. Running it again continues where it stopped.
+"""#
+        flag --commit help="Full hash of the tested commit, which gets the tag" required=#true {
+            arg <COMMIT>
+        }
+        flag --crates help="Crates to publish: a file with the output of `sha256sum -- *.crate` from the job that compiled them" {
+            arg <CRATES>
+        }
+        flag --no-crates help="Publish no crate"
+        flag --files help="Files that the draft must have: a list in the format of `sha256sum`" {
+            arg <FILES>
+        }
+        flag --no-files help="The release has no files"
+        flag --signer help="Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main" {
+            arg <SIGNER>
+        }
+        flag --title help="Title of the release (default: the one of the draft)" {
+            arg <TITLE>
+        }
+        flag --notes-file help="File with the release notes (default: the ones of the draft)" {
+            arg <NOTES_FILE>
+        }
+        flag "-n --dry-run" help="Check everything without publishing"
+        flag --json help="Print the result as JSON"
+        flag --repo help="GitHub owner/repo (auto-detected from git remote)" {
+            arg <REPO>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg <RELEASE> help="Version, tag or release branch, such as release/1.2.3"
+    }
     cmd finish help="Finish a published release: merge its pull request back with a merge commit" effect=write {
         long_help #"""
 Finish a published release: merge its pull request back with a merge commit

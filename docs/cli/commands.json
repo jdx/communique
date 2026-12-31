@@ -743,6 +743,239 @@
             "examples": [],
             "headings": []
           },
+          "publish": {
+            "full_cmd": [
+              "release",
+              "publish"
+            ],
+            "usage": "release publish <FLAGS> <RELEASE>",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "RELEASE",
+                "usage": "<RELEASE>",
+                "help": "Version, tag or release branch, such as release/1.2.3",
+                "help_first_line": "Version, tag or release branch, such as release/1.2.3",
+                "required": true,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "commit",
+                "usage": "--commit <COMMIT>",
+                "help": "Full hash of the tested commit, which gets the tag",
+                "help_first_line": "Full hash of the tested commit, which gets the tag",
+                "short": [],
+                "long": [
+                  "commit"
+                ],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "COMMIT",
+                  "usage": "<COMMIT>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "crates",
+                "usage": "--crates <CRATES>",
+                "help": "Crates to publish: a file with the output of `sha256sum -- *.crate` from the job that compiled them",
+                "help_first_line": "Crates to publish: a file with the output of `sha256sum -- *.crate` from the job that compiled them",
+                "short": [],
+                "long": [
+                  "crates"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "CRATES",
+                  "usage": "<CRATES>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "no-crates",
+                "usage": "--no-crates",
+                "help": "Publish no crate",
+                "help_first_line": "Publish no crate",
+                "short": [],
+                "long": [
+                  "no-crates"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "files",
+                "usage": "--files <FILES>",
+                "help": "Files that the draft must have: a list in the format of `sha256sum`",
+                "help_first_line": "Files that the draft must have: a list in the format of `sha256sum`",
+                "short": [],
+                "long": [
+                  "files"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "FILES",
+                  "usage": "<FILES>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "no-files",
+                "usage": "--no-files",
+                "help": "The release has no files",
+                "help_first_line": "The release has no files",
+                "short": [],
+                "long": [
+                  "no-files"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "signer",
+                "usage": "--signer <SIGNER>",
+                "help": "Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main",
+                "help_first_line": "Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main",
+                "short": [],
+                "long": [
+                  "signer"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "SIGNER",
+                  "usage": "<SIGNER>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "title",
+                "usage": "--title <TITLE>",
+                "help": "Title of the release (default: the one of the draft)",
+                "help_first_line": "Title of the release (default: the one of the draft)",
+                "short": [],
+                "long": [
+                  "title"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "TITLE",
+                  "usage": "<TITLE>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "notes-file",
+                "usage": "--notes-file <NOTES_FILE>",
+                "help": "File with the release notes (default: the ones of the draft)",
+                "help_first_line": "File with the release notes (default: the ones of the draft)",
+                "short": [],
+                "long": [
+                  "notes-file"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "NOTES_FILE",
+                  "usage": "<NOTES_FILE>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "dry-run",
+                "usage": "-n --dry-run",
+                "help": "Check everything without publishing",
+                "help_first_line": "Check everything without publishing",
+                "short": [
+                  "n"
+                ],
+                "long": [
+                  "dry-run"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the result as JSON",
+                "help_first_line": "Print the result as JSON",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "repo",
+                "usage": "--repo <REPO>",
+                "help": "GitHub owner/repo (auto-detected from git remote)",
+                "help_first_line": "GitHub owner/repo (auto-detected from git remote)",
+                "short": [],
+                "long": [
+                  "repo"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REPO",
+                  "usage": "<REPO>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "write",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Publish the crates of a release, then its draft on GitHub",
+            "help_long": "Publish the crates of a release, then its draft on GitHub\n\nFirst checks that the release branch is still at the commit, that the draft has exactly the expected files, and that its packslip is signed. Then it publishes the crates without compiling them, and makes the draft public, which makes the tag. Running it again continues where it stopped.",
+            "name": "publish",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "finish": {
             "full_cmd": [
               "release",

@@ -1,11 +1,15 @@
 //! Releases on a branch of their own.
 //!
 //! `release start` cuts `release/<version>` from a fixed commit of the base
-//! branch, and `release finish` merges it back once it is published. Neither
-//! command calls a model.
+//! branch, `release publish` makes it public, and `release finish` merges it
+//! back. None of them calls a model.
 
 mod api;
+mod crates;
+mod draft;
+mod files;
 mod finish;
+mod publish;
 mod repo;
 mod start;
 
@@ -21,7 +25,9 @@ use crate::forge::{self, ForgeKind};
 use crate::github::GitHubClient;
 use repo::ReleaseRepo;
 
+pub use files::list_option;
 pub use finish::{FinishOptions, finish};
+pub use publish::{PublishOptions, publish};
 pub use start::{StartOptions, start};
 
 /// Release branches are named `release/<version>`.
@@ -120,6 +126,10 @@ pub enum Status {
     Merged,
     /// The release had been merged back before.
     AlreadyMerged,
+    /// The crates and the release are public.
+    Published,
+    /// Everything was public before.
+    AlreadyPublished,
     /// A dry run got to the point where it would have changed something.
     DryRun,
 }
@@ -143,6 +153,12 @@ pub struct Outcome {
     pub merge_commit: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pull_request: Option<String>,
+    /// Page of the release on GitHub.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub release_url: Option<String>,
+    /// Crates that crates.io didn't have when the command started.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub missing_crates: Option<Vec<String>>,
     #[serde(skip)]
     pub message: String,
 }
@@ -158,6 +174,8 @@ impl Outcome {
             commit: None,
             merge_commit: None,
             pull_request: None,
+            release_url: None,
+            missing_crates: None,
             message: message.into(),
         }
     }
@@ -172,7 +190,15 @@ impl Outcome {
     }
 }
 
-/// Everything both commands need to know about the repository.
+/// The repository on this computer and on GitHub.
+pub struct Access {
+    config: ReleaseConfig,
+    api: GitHubClient,
+    root: PathBuf,
+    token: String,
+}
+
+/// Everything that `start` and `finish` need to know about the repository.
 pub struct Context {
     config: ReleaseConfig,
     api: GitHubClient,
@@ -219,13 +245,9 @@ fn without_credentials(url: &str) -> String {
     }
 }
 
-impl Context {
+impl Access {
     /// Read the configuration and find the repository on GitHub.
-    pub async fn load(
-        config_path: Option<&Path>,
-        repo: Option<String>,
-        pushes: bool,
-    ) -> Result<Self> {
+    pub fn load(config_path: Option<&Path>, repo: Option<String>, pushes: bool) -> Result<Self> {
         let root = crate::git::repo_root()?;
         let config = match config_path {
             Some(path) => Config::load_from(path)?,
@@ -258,7 +280,23 @@ impl Context {
                 Error::Config("GITHUB_TOKEN is required for the release commands".into())
             })?;
         let api = GitHubClient::new(token.clone(), &forge.path)?;
-        Self::new(config.release.unwrap_or_default(), api, root, Some(token)).await
+        Ok(Self {
+            config: config.release.unwrap_or_default(),
+            api,
+            root,
+            token,
+        })
+    }
+}
+
+impl Context {
+    pub async fn load(
+        config_path: Option<&Path>,
+        repo: Option<String>,
+        pushes: bool,
+    ) -> Result<Self> {
+        let access = Access::load(config_path, repo, pushes)?;
+        Self::new(access.config, access.api, access.root, Some(access.token)).await
     }
 
     async fn new(
@@ -322,6 +360,67 @@ struct PublishedRelease {
     source: String,
 }
 
+/// A release that is about to be published, as named on the command line.
+#[derive(Debug, Clone)]
+struct Target {
+    version: String,
+    tag: String,
+    branch: String,
+    /// The tested commit. It gets the tag.
+    commit: String,
+}
+
+impl Target {
+    /// `name` is a version, a tag or a release branch.
+    fn new(config: &ReleaseConfig, name: &str, commit: &str) -> Result<Self> {
+        let version = name
+            .strip_prefix(BRANCH_PREFIX)
+            .filter(|v| is_version(v))
+            .or_else(|| config.version_of_tag(name))
+            .or(Some(name).filter(|v| is_version(v)))
+            .ok_or_else(|| {
+                Error::Config(format!(
+                    "'{name}' is neither a version nor a release tag or branch"
+                ))
+            })?;
+        check_full_hash("the commit", commit)?;
+        Ok(Self {
+            version: version.to_string(),
+            tag: config.tag_for(version),
+            branch: branch_for(version),
+            commit: commit.to_ascii_lowercase(),
+        })
+    }
+
+    fn is_prerelease(&self) -> bool {
+        // Build metadata may have a hyphen too.
+        self.version
+            .split('+')
+            .next()
+            .is_some_and(|v| v.contains('-'))
+    }
+
+    fn outcome(&self, status: Status, message: impl Into<String>) -> Outcome {
+        Outcome {
+            version: Some(self.version.clone()),
+            tag: Some(self.tag.clone()),
+            branch: Some(self.branch.clone()),
+            commit: Some(self.commit.clone()),
+            ..Outcome::new(status, message)
+        }
+    }
+}
+
+/// An empty or a short hash must not turn a check off.
+fn check_full_hash(what: &str, sha: &str) -> Result<()> {
+    if matches!(sha.len(), 40 | 64) && sha.bytes().all(|b| b.is_ascii_hexdigit()) {
+        return Ok(());
+    }
+    Err(Error::Config(format!(
+        "{what} has to be a full commit hash, got '{sha}'"
+    )))
+}
+
 /// A commit hash short enough to read.
 fn short(sha: &str) -> &str {
     sha.get(..10).unwrap_or(sha)
@@ -329,3 +428,6 @@ fn short(sha: &str) -> &str {
 
 #[cfg(test)]
 mod tests;
+
+#[cfg(all(test, unix))]
+mod publish_tests;

@@ -13,6 +13,22 @@ flag() {
   esac
 }
 
+# A list of checksums, or the word none. An empty value more likely comes from a
+# mistyped output of an earlier job, and would leave something out.
+list() {
+  case "$2" in
+  none) args+=("--no-$1") ;;
+  "")
+    echo "::error::$1 is empty. Pass the list of checksums, or none"
+    exit 1
+    ;;
+  *)
+    printf '%s\n' "$2" >"$dir/$1"
+    args+=("--$1" "$dir/$1")
+    ;;
+  esac
+}
+
 command=$1
 args=(--json)
 flag dry-run "${INPUT_DRY_RUN:-}"
@@ -33,6 +49,19 @@ start)
     export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
     export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
   fi
+  ;;
+publish)
+  dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/communique-publish.XXXXXX")
+  list crates "${INPUT_CRATES:-}"
+  list files "${INPUT_FILES:-}"
+  args+=(--commit "$INPUT_COMMIT")
+  if [[ -n ${INPUT_SIGNER:-} ]]; then
+    args+=(--signer "$INPUT_SIGNER")
+  fi
+  if [[ -n ${NOTES_DIR:-} ]]; then
+    args+=(--title "$(cat "$NOTES_DIR/title.txt")" --notes-file "$NOTES_DIR/notes.md")
+  fi
+  args+=(-- "$INPUT_BRANCH")
   ;;
 finish)
   tested=${INPUT_TESTED_COMMIT:-}
@@ -66,4 +95,4 @@ result=$("$COMMUNIQUE" release "$command" "${args[@]}")
 jq -r '
   to_entries[] | "\(.key | gsub("_"; "-"))=\(.value | tostring | gsub("[\r\n]"; " "))"
 ' <<<"$result" >>"$GITHUB_OUTPUT"
-jq -r '"\(.status): \(.tag // "no release") \(.pull_request // "")"' <<<"$result" >>"$GITHUB_STEP_SUMMARY"
+jq -r '"\(.status): \(.tag // "no release") \(.release_url // .pull_request // "")"' <<<"$result" >>"$GITHUB_STEP_SUMMARY"

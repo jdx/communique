@@ -52,6 +52,36 @@ pub struct HeadRepo {
     pub full_name: String,
 }
 
+/// A GitHub release with everything that is compared before it goes public.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReleaseInfo {
+    pub id: u64,
+    pub tag_name: String,
+    pub draft: bool,
+    pub target_commitish: String,
+    pub html_url: String,
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Asset {
+    pub id: u64,
+    pub name: String,
+    /// `uploaded` once it is complete.
+    pub state: String,
+    /// GitHub's own checksum, such as `sha256:...`.
+    pub digest: Option<String>,
+}
+
+/// What to set when a draft goes public. Without a title or notes, the
+/// draft keeps its own.
+#[derive(Debug, Default)]
+pub struct ReleaseText {
+    pub title: Option<String>,
+    pub notes: Option<String>,
+}
+
 pub enum Merge {
     Merged(String),
     Refused(String),
@@ -346,5 +376,136 @@ impl GitHubClient {
             .flatten()
             .filter_map(|p| p["sha"].as_str().map(String::from))
             .collect())
+    }
+
+    /// Commit of a branch right now.
+    pub async fn branch_head(&self, branch: &str) -> Result<Option<String>> {
+        Ok(self
+            .git_ref(&format!("heads/{branch}"))
+            .await?
+            .and_then(|r| r["object"]["sha"].as_str().map(String::from)))
+    }
+
+    /// Commit of a tag right now, also of an annotated one.
+    pub async fn tag_head(&self, tag: &str) -> Result<Option<String>> {
+        match self.git_ref(&format!("tags/{tag}")).await? {
+            Some(_) => self.tag_commit(tag).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn git_ref(&self, name: &str) -> Result<Option<Value>> {
+        let path = format!("/git/ref/{}", encode_path(name, true));
+        let (status, body) = self.request(Method::GET, &path, None).await?;
+        match status {
+            StatusCode::NOT_FOUND => Ok(None),
+            _ if status.is_success() => Ok(Some(body)),
+            _ => Err(failure(&format!("could not read {name}"), status, &body)),
+        }
+    }
+
+    /// All releases of a tag, with drafts. GitHub only finds public ones by
+    /// their tag, so this reads the whole list.
+    pub async fn releases_for(&self, tag: &str) -> Result<Vec<ReleaseInfo>> {
+        let mut found = Vec::new();
+        for release in self.get_all("/releases", None).await? {
+            if release["tag_name"] == tag {
+                found.push(serde_json::from_value(release)?);
+            }
+        }
+        Ok(found)
+    }
+
+    pub async fn release(&self, id: u64) -> Result<ReleaseInfo> {
+        Ok(serde_json::from_value(
+            self.get(&format!("/releases/{id}")).await?,
+        )?)
+    }
+
+    pub async fn create_draft(
+        &self,
+        tag: &str,
+        commit: &str,
+        text: &ReleaseText,
+    ) -> Result<ReleaseInfo> {
+        let payload = json!({
+            "tag_name": tag,
+            "target_commitish": commit,
+            "name": text.title.as_deref().unwrap_or(tag),
+            "body": text.notes.as_deref().unwrap_or("Not published yet"),
+            "draft": true,
+        });
+        let (status, body) = self
+            .request(Method::POST, "/releases", Some(&payload))
+            .await?;
+        if !status.is_success() {
+            return Err(failure(
+                &format!("could not make a draft for {tag}"),
+                status,
+                &body,
+            ));
+        }
+        Ok(serde_json::from_value(body)?)
+    }
+
+    /// Make a draft public. GitHub makes the tag in the same request.
+    pub async fn publish_draft_release(
+        &self,
+        draft: &ReleaseInfo,
+        commit: &str,
+        prerelease: bool,
+        text: &ReleaseText,
+    ) -> Result<ReleaseInfo> {
+        let mut payload = json!({
+            // A draft loses its tag when a request leaves it out.
+            "tag_name": draft.tag_name,
+            "target_commitish": commit,
+            "draft": false,
+            "prerelease": prerelease,
+            // "legacy" compares versions, so a fix for an old version doesn't
+            // become the latest release.
+            "make_latest": if prerelease { "false" } else { "legacy" },
+        });
+        if let Some(title) = &text.title {
+            payload["name"] = json!(title);
+        }
+        if let Some(notes) = &text.notes {
+            payload["body"] = json!(notes);
+        }
+        let path = format!("/releases/{}", draft.id);
+        let (status, body) = self.request(Method::PATCH, &path, Some(&payload)).await?;
+        if status.is_success() {
+            return Ok(serde_json::from_value(body)?);
+        }
+        // The first attempt may have gone through although its answer got lost.
+        if let Ok(release) = self.release(draft.id).await
+            && !release.draft
+        {
+            return Ok(release);
+        }
+        Err(failure(
+            &format!("could not publish the draft of {}", draft.tag_name),
+            status,
+            &body,
+        ))
+    }
+
+    pub async fn download_asset(&self, asset: &Asset) -> Result<Vec<u8>> {
+        let url = self.api_url(&format!("/releases/assets/{}", asset.id));
+        let response = crate::retry::retry_request("GitHub API", || {
+            self.authorized(Method::GET, &url)
+                .header("Accept", "application/octet-stream")
+                .send()
+        })
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(failure(
+                &format!("could not download {}", asset.name),
+                status,
+                &Value::Null,
+            ));
+        }
+        Ok(response.bytes().await?.to_vec())
     }
 }

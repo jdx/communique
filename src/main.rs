@@ -129,6 +129,20 @@ async fn release(
             };
             (release::start(&ctx, &options).await?, args.json)
         }
+        cli::ReleaseCommand::Publish(args) => {
+            let access = release::Access::load(config, args.repo, false).into_diagnostic()?;
+            let options = release::PublishOptions {
+                release: args.release,
+                commit: args.commit,
+                crates: release::list_option("crates", args.crates, args.no_crates)?,
+                files: release::list_option("files", args.files, args.no_files)?,
+                signer: args.signer,
+                title: args.title,
+                notes_file: args.notes_file,
+                dry_run: args.dry_run,
+            };
+            (release::publish(&access, &options).await?, args.json)
+        }
         cli::ReleaseCommand::Finish(args) => {
             let ctx = release::Context::load(config, args.repo, false)
                 .await
