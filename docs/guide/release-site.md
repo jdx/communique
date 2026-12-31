@@ -403,7 +403,7 @@ show reports.
 | `ACCOUNTS` | GitHub accounts whose repositories count, separated by commas |
 | `APP_ID` | The number of the GitHub App |
 | `ENVIRONMENTS` | Environments that wait for you, separated by commas. Default: `release` |
-| `REPORTERS` | Which `workflows` and `refs` of each repository may state releases and send reports, as JSON. A ref can end in `/*`, such as `refs/heads/release/*`. If one workflow calls another, list both files |
+| `REPORTERS` | Which `workflows` and `refs` of each repository may state releases and send reports, as JSON. A ref can end in `/*`, such as `refs/heads/release/*`. If one workflow calls another, list both files. Both have to come from the same repository, branch or tag, and commit, so a shared workflow of another repository can't send anything |
 | `BACK_URL` | Optional link to another page of yours |
 | `APP_KEY` | Secret. The private key of the App, as in step 3 |
 | `WEBHOOK_SECRET` | Secret. At least 32 characters |
@@ -430,6 +430,8 @@ show reports.
   off its environment. Whoever is signed in as the owner of the GitHub App may be able to
   create a new key for it. Protect these accounts with passkeys too.
 - Dependencies are only compared for `Cargo.lock`. Other lock files are listed as changed.
+  If a folder is a Cargo workspace of its own without a `Cargo.lock`, but there is one further
+  up, the site doesn't notice that its dependencies are missing.
 
 ## Update it
 
