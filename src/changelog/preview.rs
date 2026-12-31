@@ -64,6 +64,9 @@ pub struct Preview {
     pub left_out: Vec<LeftOut>,
     pub removals_due: Vec<DueRemoval>,
     pub problems: Vec<String>,
+    /// Commits that were undone before a release.
+    #[serde(skip)]
+    reverted: HashSet<String>,
 }
 
 /// What a commit says about itself.
@@ -221,6 +224,7 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
         left_out: Vec::new(),
         removals_due: Vec::new(),
         problems: Vec::new(),
+        reverted: HashSet::new(),
     };
     let date = history::commit_date(root, &head)?;
     preview.collect(root, &changes)?;
@@ -278,7 +282,7 @@ impl Preview {
                 }
                 // The section speaks for the commits that this one merged, unless they
                 // have one of their own.
-                let merged = history::merged_commits(root, &change.commit.sha)?;
+                let merged = history::merged_commits(root, &change.commit.sha, None)?;
                 for (j, other) in changes.iter().enumerate().skip(i + 1) {
                     let silent = || {
                         matches!(
@@ -295,29 +299,40 @@ impl Preview {
 
             if change.is_revert() {
                 let message = &change.commit.message;
-                let numbers = REVERTED_NUMBER
-                    .captures_iter(message)
-                    .map(|c| by_number.get(&c[1].parse().unwrap_or(0)).copied());
+                // The commit says more than the number, so it comes first.
                 let commits = REVERTED_COMMIT
                     .captures_iter(message)
-                    .map(|c| find_commit(&c[1]));
-                let targets: Vec<Option<usize>> = numbers.chain(commits).collect();
+                    .map(|c| (find_commit(&c[1]), c.get(2).map(|parent| parent.as_str())));
+                let numbers = REVERTED_NUMBER
+                    .captures_iter(message)
+                    .map(|c| (by_number.get(&c[1].parse().unwrap_or(0)).copied(), None));
+                let targets: Vec<(Option<usize>, Option<&str>)> = commits.chain(numbers).collect();
                 let reason = format!("{} reverted it before a release", change.name());
-                for target in targets.iter().flatten().filter(|target| **target > i) {
-                    gone.insert(*target, reason.clone());
+                let mut seen = HashSet::new();
+                for (target, parent) in &targets {
+                    let Some(target) = target.filter(|target| *target > i && seen.insert(*target))
+                    else {
+                        continue;
+                    };
+                    let mut undone = HashSet::from([target]);
                     // What a merge brought in is gone with it.
-                    if changes[*target].commit.is_merge {
-                        let sha = &changes[*target].commit.sha;
-                        let merged = history::merged_commits(root, sha)?;
-                        for (j, other) in changes.iter().enumerate().skip(*target + 1) {
-                            if merged.contains(&other.commit.sha) {
-                                gone.insert(j, reason.clone());
-                            }
-                        }
+                    if changes[target].commit.is_merge {
+                        let sha = &changes[target].commit.sha;
+                        let merged = history::merged_commits(root, sha, *parent)?;
+                        let commits = changes.iter().enumerate().skip(target + 1);
+                        undone.extend(
+                            commits
+                                .filter(|(_, other)| merged.contains(&other.commit.sha))
+                                .map(|(j, _)| j),
+                        );
+                    }
+                    for j in undone {
+                        gone.insert(j, reason.clone());
+                        self.reverted.insert(changes[j].commit.sha.clone());
                     }
                 }
                 // A release contains nothing of either.
-                if !written && !targets.is_empty() && targets.iter().all(Option::is_some) {
+                if !written && !targets.is_empty() && targets.iter().all(|(t, _)| t.is_some()) {
                     self.left_out
                         .push(change.left_out("it reverts a change that was never released"));
                     continue;
@@ -409,12 +424,11 @@ impl Preview {
     fn find_due_removals(&mut self, root: &Path, head: &str, date: &str) -> Result<()> {
         let last = self.version.as_deref();
         let last = last.or_else(|| self.from.as_deref().and_then(history::version));
-        let reverted: HashSet<String> = self.left_out.iter().map(|l| l.commit.clone()).collect();
         let mut removed = HashSet::new();
         for commit in history::commits_with_line(root, head, "^[[:space:]]*[-*+] Removed.*#[0-9]")?
         {
             // A removal that was undone doesn't count.
-            if !reverted.contains(&commit.sha)
+            if !self.reverted.contains(&commit.sha)
                 && let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit)
             {
                 removed.extend(section.entries.iter().filter_map(|e| e.announced_in));
@@ -426,7 +440,7 @@ impl Preview {
             let Some(number) = change.number else {
                 continue;
             };
-            if removed.contains(&number) || reverted.contains(&commit.sha) {
+            if removed.contains(&number) || self.reverted.contains(&commit.sha) {
                 continue;
             }
             let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit) else {

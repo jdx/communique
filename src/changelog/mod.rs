@@ -214,7 +214,13 @@ static MAJOR_UPDATE: LazyLock<Regex> =
 static REVERTED_NUMBER: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?m)^\s*Reverts (?:[\w.-]+/[\w.-]+)?#([0-9]+)").unwrap());
 static REVERTED_COMMIT: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"This reverts commit ([0-9a-f]{7,64})").unwrap());
+    // For a merge, git also names the parent that stays.
+    LazyLock::new(|| {
+        Regex::new(
+            r"This reverts commit ([0-9a-f]{7,64})(?:,\s+reversing\s+changes\s+made\s+to\s+([0-9a-f]{7,64}))?",
+        )
+        .unwrap()
+    });
 /// Phrases that seldom appear unless users have to act.
 static SIGNS: LazyLock<Regex> = LazyLock::new(|| {
     Regex::new(

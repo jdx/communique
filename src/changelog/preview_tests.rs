@@ -283,6 +283,30 @@ fn a_merge_speaks_for_its_commits_only_with_a_section() {
 }
 
 #[test]
+fn a_reverted_merge_keeps_the_parent_that_git_names() {
+    for (kept, expected) in [("HEAD^1", "Main"), ("HEAD^2", "Branch")] {
+        let repo = repo();
+        git(&repo, &["branch", "-M", "main"]);
+        git(&repo, &["switch", "-c", "other"]);
+        commit(&repo, "feat: branch (#1)");
+        git(&repo, &["switch", "main"]);
+        commit(&repo, "feat: main work (#2)");
+        git(&repo, &["merge", "--no-ff", "-m", "Merge other", "other"]);
+        let sha = |name: &str| crate::git::verify_ref(repo.path(), name).unwrap();
+        let message = format!(
+            "Revert \"Merge other\"\n\nThis reverts commit {}, reversing\nchanges made to {}.",
+            sha("HEAD"),
+            sha(kept)
+        );
+        commit(&repo, &message);
+        let preview = next(&repo);
+        let text = body(&preview);
+        assert_eq!(preview.entries.len(), 1, "{text}");
+        assert!(text.contains(expected), "{text}");
+    }
+}
+
+#[test]
 fn removals_are_due_when_a_release_reached_them() {
     let repo = repo();
     let deprecated = |number: u64, removal: &str| {
@@ -324,6 +348,13 @@ fn removals_are_due_when_a_release_reached_them() {
     assert_eq!(due(&repo), [2, 4, 6, 9]);
     commit(&repo, "Revert \"feat: x\" (#12)\n\nReverts #11");
     assert_eq!(due(&repo), [1, 2, 4, 6, 9]);
+    // A change that is left out for another reason isn't undone.
+    commit(
+        &repo,
+        "feat: x (#13)\n\n## Changelog\n\n- Removed #1: Gone.\n- Part of #99\n",
+    );
+    assert_eq!(due(&repo), [2, 4, 6, 9]);
+    commit(&repo, "Revert \"feat: x\" (#14)\n\nReverts #13");
     commit(
         &repo,
         "feat: x (#8)\n\n## Changelog\n\n- Removed #2: Gone.\n",

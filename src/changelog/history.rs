@@ -125,9 +125,12 @@ pub fn commits_with_line(root: &Path, head: &str, pattern: &str) -> Result<Vec<C
     log(root, &["-E", "-i", &pattern, head, "--"])
 }
 
-/// The commits that a merge brought in.
-pub fn merged_commits(root: &Path, merge: &str) -> Result<HashSet<String>> {
-    let without = format!("^{merge}^1");
+/// The commits that a merge brought into one of its parents, which is the first one
+/// unless `parent` names another.
+pub fn merged_commits(root: &Path, merge: &str, parent: Option<&str>) -> Result<HashSet<String>> {
+    let parents = git(root, &["rev-parse", &format!("{merge}^@")], None)?;
+    let named = parent.and_then(|parent| parents.lines().find(|p| p.starts_with(parent)));
+    let without = format!("^{}", named.or(parents.lines().next()).unwrap_or(merge));
     let commits = git(root, &["rev-list", merge, &without, "--"], None)?;
     Ok(commits.lines().map(String::from).collect())
 }
