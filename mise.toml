@@ -46,6 +46,12 @@ description = "Test the passkey check of the release site"
 dir = "release-site"
 run = "cargo test --locked"
 
+[tasks.test-site-rules]
+description = "Test what the release site lets through, and what it reads"
+dir = "release-site"
+tools = { node = "24" }
+run = "node --test test/gate.test.mjs test/read.test.mjs test/oidc.test.mjs"
+
 # rust is managed by rustup, not mise
 [tools]
 mr-boxington = { version = "latest", minimum_release_age = "0s" }

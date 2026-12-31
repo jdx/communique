@@ -1,0 +1,94 @@
+import { test } from "node:test";
+import assert from "node:assert/strict";
+import { care } from "../worker/care.js";
+import { CRATES_IO, changed, packages, unique } from "../worker/lockfile.js";
+import { report, statement } from "../worker/reports.js";
+import { environments, reporters, wrong } from "../worker/settings.js";
+
+test("files that deserve care are found by their names", () => {
+  for (const [path, expected] of Object.entries({
+    "src/main.rs": [], "docs/index.md": [], "src/promise.rs": [], "src/clock.rs": [], "src/lock.rs": [],
+    "src/blocks/list.json": [], "docs/locking.md": [],
+    ".github/workflows/ci.yml": ["workflows"], ".GitHub/Workflows/ci.yml": ["workflows"],
+    "tools/setup/action.yml": ["workflows"], ".github/workflows/release.yml": ["workflows", "release"],
+    "scripts/publish.sh": ["release"], "crates/widget/build.rs": ["release"],
+    "Cargo.lock": ["dependencies"], "web/package-lock.json": ["dependencies"], "web/yarn.lock": ["dependencies"],
+    "mise.toml": ["dependencies"], ".mise.toml": ["dependencies"], ".cargo/config.toml": ["dependencies"],
+    "requirements_lock.txt": ["dependencies"], "infra/.terraform.lock.hcl": ["dependencies"],
+  })) assert.deepEqual(care(path), expected, path);
+});
+
+const entry = (name, version, more = `source = "${CRATES_IO}"\nchecksum = "${"0".repeat(64)}"`) =>
+  `[[package]]\nname = "${name}"\nversion = "${version}"\n${more}\n`;
+const lock = (...entries) => `# Cargo writes this\nversion = 4\n\n${entries.join("\n")}`;
+
+test("the packages of a lock file are read", () => {
+  const found = packages(lock(entry("alpha", "1.0.0"), entry("widget", "2.0.0", 'dependencies = [\n "alpha",\n "beta 1.0.0",\n]')));
+  assert.deepEqual(found, [
+    { name: "alpha", version: "1.0.0", source: CRATES_IO, checksum: "0".repeat(64) },
+    { name: "widget", version: "2.0.0", source: null, checksum: null },
+  ]);
+  assert.equal(unique([...found, ...found]).length, 2);
+});
+
+test("a lock file that Cargo wouldn't write is refused", () => {
+  for (const text of [
+    lock('[[package]]\nname = "a"\n'), lock(entry("a", "1.0.0", 'checksum = "x"')),
+    lock(entry("a", "1.0.0", 'name = "b"')), lock(entry("a", "1.0.0", "dependencies = [")),
+    lock("package = [{ name = 'hidden' }]"), "<<<<<<< HEAD\n", lock(" [[package]]"),
+  ]) assert.throws(() => packages(text), text);
+});
+
+test("new packages are told apart from updated ones", () => {
+  const before = packages(lock(entry("alpha", "1.0.0"), entry("gone", "1.0.0"), entry("widget", "1.0.0", "")));
+  const after = packages(lock(entry("alpha", "1.1.0"), entry("fresh", "0.1.0"), entry("widget", "2.0.0", "")));
+  const { added, updated, removed } = changed(before, after);
+  assert.deepEqual(added.map(({ name }) => name), ["fresh"]);
+  assert.deepEqual(updated.map(({ name, version, before }) => [name, version, before]), [["alpha", "1.1.0", ["1.0.0"]]]);
+  assert.deepEqual(removed, ["gone"]);
+  // The same version from somewhere else, or with other contents, is a change too.
+  const fork = packages(lock(entry("gone", "1.0.0", 'source = "git+https://example.org/gone#1234"')));
+  assert.equal(changed(before, fork).updated.length, 1);
+});
+
+const commit = "a".repeat(40);
+
+test("a statement names a complete commit and ref", () => {
+  assert.deepEqual(statement({ commit, ref: "refs/heads/release/1.2.3" }), { commit, ref: "refs/heads/release/1.2.3" });
+  for (const wrong of [null, [], {}, { commit }, { commit: "abc", ref: "refs/heads/main" }, { commit, ref: "main" },
+    { commit, ref: "refs/heads/../../x" }, { commit, ref: "refs/heads/a?b" }, { commit, ref: "refs/pull/1/merge" },
+    { commit, ref: "refs/heads/main", version: "1" }]) assert.throws(() => statement(wrong), JSON.stringify(wrong));
+});
+
+test("a report has a fixed form", () => {
+  const review = { kind: "review", commit, state: "done", summary: "Nothing found",
+    findings: [{ severity: "low", text: "Look at this", path: "src/main.rs", line: 3 }], read: ["src/"],
+    packages: [{ name: "alpha", version: "1.0.0", checksum: "0".repeat(64) }] };
+  assert.equal(report(review).findings[0].line, 3);
+  assert.equal(report({ kind: "notes", commit, state: "running" }).text, null);
+  assert.equal(report({ kind: "notes", commit, state: "done", text: "Changes" }).text, "Changes");
+  for (const change of [{ kind: "approval" }, { state: "confirmed" }, { state: undefined }, { commit: "main" }, { summary: "" },
+    { summary: undefined }, { approve: true }, { findings: {} }, { findings: [{ severity: "none", text: "x" }] },
+    { findings: [{ severity: "low", text: "x", line: "3" }] }, { summary: "x".repeat(200_001) },
+    { packages: [{ name: "alpha", version: "1", checksum: "x" }] }]) {
+    assert.throws(() => report({ ...review, ...change }), JSON.stringify(change).slice(0, 80));
+  }
+  for (const wrong of [null, "review", []]) assert.throws(() => report(wrong));
+});
+
+test("the settings say what is wrong without quoting it", () => {
+  assert.deepEqual(environments({}), ["release"]);
+  assert.deepEqual(environments({ ENVIRONMENTS: "release, production" }), ["release", "production"]);
+  const good = { "example/widget": { workflows: ["release.yml"], refs: ["refs/heads/main", "refs/heads/release/*"] } };
+  assert.deepEqual(reporters({ REPORTERS: JSON.stringify(good) }), good);
+  assert.deepEqual(reporters({}), {});
+  for (const bad of ["{", "[]", '{"widget":{"workflows":["a.yml"],"refs":["refs/heads/main"]}}',
+    '{"example/widget":{"workflows":["../a.yml"],"refs":["refs/heads/main"]}}', '{"example/widget":{"workflows":["a.yml"],"refs":["*"]}}',
+    '{"example/widget":{"workflows":["a.yml"],"refs":["refs/heads/*x"]}}', '{"example/widget":{"workflows":[],"refs":["refs/heads/main"]}}',
+    '{"example/widget":{"workflows":["a.yml"]}}', '{"example/widget":{"workflows":["a.yml"],"refs":["refs/heads/main"],"branches":[]}}']) {
+    assert.throws(() => reporters({ REPORTERS: bad }), bad);
+  }
+  const problems = wrong({ APP_ID: "secret-looking", WEBHOOK_SECRET: "short", REPORTERS: "{" });
+  assert.deepEqual(problems.map(({ name }) => name), ["APP_ID", "APP_KEY", "WEBHOOK_SECRET", "ACCOUNTS", "PASSKEY", "REPORTERS"]);
+  assert.doesNotMatch(JSON.stringify(problems), /secret-looking|short/);
+});

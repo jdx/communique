@@ -1,0 +1,69 @@
+// Reads the packages of a Cargo.lock, and compares two of them.
+
+import { must } from "./problem.js";
+
+export const CRATES_IO = "registry+https://github.com/rust-lang/crates.io-index";
+
+/**
+ * Cargo writes this file itself, always in the same form. Anything else is an error, so
+ * that nothing is left out silently.
+ */
+export function packages(text) {
+  const all = [];
+  let current = null;
+  let list = false;
+  for (const line of text.split(/\r?\n/)) {
+    if (list) {
+      if (line === "]") list = false;
+      else must(/^ "[^"\\]+",$/.test(line), "Cargo.lock has an unexpected form");
+      continue;
+    }
+    if (line === "" || line.startsWith("#")) continue;
+    if (line === "[[package]]") {
+      all.push(current = {});
+    } else if (/^\[\[?[\w.]+\]?\]$/.test(line)) {
+      // `[metadata]` and `[[patch.unused]]` contain nothing that is built.
+      current = {};
+    } else if (/^[\w-]+ = \[$/.test(line)) {
+      list = true;
+    } else {
+      const [, key, value] = /^("[^"\\]+"|[\w-]+) = ("[^"\\]*"|\d+|\[\])$/.exec(line) ?? [];
+      must(key && (current || key === "version"), "Cargo.lock has an unexpected form");
+      if (current) {
+        must(!Object.hasOwn(current, key), "Cargo.lock has an unexpected form");
+        current[key] = value.replace(/^"|"$/g, "");
+      }
+    }
+  }
+  must(!list, "Cargo.lock ends too early");
+  return all.map(({ name, version, source = null, checksum = null }) => {
+    must(name && version, "Cargo.lock has a package without a name or a version");
+    must(checksum === null || /^[0-9a-f]{64}$/.test(checksum), "Cargo.lock has an unexpected checksum");
+    return { name, version, source, checksum };
+  });
+}
+
+const idOf = ({ name, version, source, checksum }) => JSON.stringify([name, version, source, checksum]);
+
+/** Each package once, in the order of its name. */
+export function unique(all) {
+  const found = new Map(all.map((one) => [idOf(one), one]));
+  return [...found.values()].sort((a, b) =>
+    a.name < b.name ? -1 : a.name > b.name ? 1 : a.version < b.version ? -1 : a.version > b.version ? 1 : 0);
+}
+
+/** What `after` has that `before` hasn't. Packages of the repository itself don't count. */
+export function changed(before, after) {
+  const foreign = (all) => all.filter(({ source }) => source);
+  const ids = new Set(foreign(before).map(idOf));
+  const names = new Map();
+  for (const { name, version } of foreign(before)) names.set(name, [...names.get(name) ?? [], version]);
+  const added = [], updated = [];
+  for (const one of foreign(after)) {
+    if (ids.has(idOf(one))) continue;
+    if (names.has(one.name)) updated.push({ ...one, before: names.get(one.name) });
+    else added.push(one);
+  }
+  const kept = new Set(foreign(after).map(({ name }) => name));
+  return { added, updated, removed: [...names.keys()].filter((name) => !kept.has(name)) };
+}
