@@ -1886,6 +1886,14 @@ async fn start_sets_the_version_after_the_last_tag() {
     let outcome = f.start_with(options()).await.unwrap();
     assert_eq!(outcome.status, Status::Nothing, "{}", outcome.message);
 
+    // This says what the title of a commit doesn't.
+    std::fs::create_dir(work.join("changes")).unwrap();
+    let entry = "- Breaking: x is gone.\n  Upgrade: Use y.\n";
+    change(&f, "changes/x.md", Some(entry), "docs: say it").await;
+    let outcome = f.start_with(options()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("2.0.0"));
+    change(&f, "changes/x.md", None, "docs: it isn't").await;
+
     change(&f, "action.yml", Some("x"), "feat: add x").await;
     f.accept_new_pr().await;
     let outcome = f.start_with(StartOptions::default()).await.unwrap();

@@ -132,10 +132,7 @@ impl ReleaseConfig {
         }
         for template in &self.moving_tags {
             let name = self.moving_tag(template, "1.2.3")?;
-            if name.is_empty()
-                || name.contains(['{', '}', ' ', '~', '^', ':', '?', '*', '[', '\\'])
-                || self.version_of_tag(&name).is_some()
-            {
+            if !is_tag_name(&name) || self.version_of_tag(&name).is_some() {
                 return Err(Error::Config(format!(
                     "release.moving_tags: '{template}' has to be a tag such as `{}`, and not one \
                      of a release",
@@ -229,6 +226,19 @@ impl ReleaseConfig {
         let version = tag.strip_prefix(prefix)?.strip_suffix(suffix)?;
         is_version(version).then_some(version)
     }
+}
+
+/// Whether git allows a tag of this name, and no command takes it for an option. Braces
+/// are left over from something that isn't known.
+fn is_tag_name(name: &str) -> bool {
+    let is_part =
+        |part: &str| !part.is_empty() && !part.starts_with('.') && !part.ends_with(".lock");
+    name.split('/').all(is_part)
+        && !name.starts_with('-')
+        && !name.ends_with('.')
+        && !name.contains("..")
+        && name != "@"
+        && !name.contains(|c: char| c.is_control() || " ~^:?*[\\{}".contains(c))
 }
 
 /// Accepts versions such as `1.2.3`, `2026.12.22` and `2.0.0-beta.1`. The

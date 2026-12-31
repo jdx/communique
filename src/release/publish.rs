@@ -243,7 +243,7 @@ async fn move_tags(access: &Access, target: &Target, moving: &[(&str, String)]) 
     if moving.is_empty() {
         return Ok(String::new());
     }
-    let (api, config) = (&access.api, &access.config);
+    let api = &access.api;
     let failed = |err: Error| {
         Error::Publish(format!(
             "{err}\n{} is public, but the tags in release.moving_tags may not follow it yet. Once \
@@ -251,32 +251,59 @@ async fn move_tags(access: &Access, target: &Target, moving: &[(&str, String)]) 
             target.tag
         ))
     };
-    let this = semver::Version::parse(&target.version).ok();
-    let tags = api.tag_names().await.map_err(failed)?;
-    let newer: Vec<_> = tags
-        .iter()
-        .filter_map(|tag| config.version_of_tag(tag))
-        .filter(|version| {
-            let version = semver::Version::parse(version).ok();
-            version.is_some_and(|v| v.pre.is_empty() && Some(v) > this)
-        })
-        .collect();
     let mut message = String::new();
     for (template, name) in moving {
-        let mut has_newer = false;
-        for version in &newer {
-            has_newer |= config.moving_tag(template, version)? == *name;
-        }
-        if has_newer {
-            message += &format!("\nThe tag {name} stays at a newer release");
-            continue;
-        }
-        if api.tag_head(name).await.map_err(failed)?.as_deref() != Some(&target.commit) {
-            api.move_tag(name, &target.commit).await.map_err(failed)?;
-        }
-        message += &format!("\nThe tag {name} is at {}", target.tag);
+        let mut moved = false;
+        // Another release can come out while this one moves the tag. Then look again.
+        let newest = loop {
+            let newest = newest_with(access, target, template, name)
+                .await
+                .map_err(failed)?;
+            // A newer release has moved it already, unless this one took it back.
+            if newest != target.tag && !moved {
+                break newest;
+            }
+            let commit = if newest == target.tag {
+                target.commit.clone()
+            } else {
+                api.tag_commit(&newest).await.map_err(failed)?
+            };
+            if api.tag_head(name).await.map_err(failed)?.as_deref() == Some(&commit) {
+                break newest;
+            }
+            api.move_tag(name, &commit).await.map_err(failed)?;
+            moved = true;
+        };
+        message += &if newest == target.tag {
+            format!("\nThe tag {name} is at {newest}")
+        } else {
+            format!("\nThe tag {name} stays at a newer release, {newest}")
+        };
     }
     Ok(message)
+}
+
+/// The highest finished release that a moving tag stands for, at least this one.
+async fn newest_with(
+    access: &Access,
+    target: &Target,
+    template: &str,
+    name: &str,
+) -> Result<String> {
+    let parse = |version: &str| {
+        let version = semver::Version::parse(version).ok();
+        version.filter(|v| v.pre.is_empty())
+    };
+    let mut newest = (parse(&target.version), target.tag.clone());
+    for tag in access.api.tag_names().await? {
+        let Some(version) = access.config.version_of_tag(&tag) else {
+            continue;
+        };
+        if access.config.moving_tag(template, version)? == name && parse(version) > newest.0 {
+            newest = (parse(version), tag);
+        }
+    }
+    Ok(newest.1)
 }
 
 /// Once the tag exists, a ref that stays behind doesn't matter to anything.

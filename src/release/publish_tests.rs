@@ -54,6 +54,8 @@ pub(super) struct State {
     tag_meanwhile: bool,
     /// Somebody publishes the draft by hand once a crate is out.
     publish_meanwhile: bool,
+    /// Version 1.2.0 comes out right before a tag moves.
+    newer_release_meanwhile: bool,
     /// Publishes the release, but the answer breaks off.
     cut_the_answer: bool,
     /// Refuses to publish the release and to show it afterwards.
@@ -115,6 +117,9 @@ impl Respond for Responder {
             let body: Value = request.body_json().unwrap();
             let sha = body["sha"].as_str().unwrap().to_string();
             state.writes.push(format!("{method} {path}"));
+            if std::mem::take(&mut state.newer_release_meanwhile) {
+                state.tags.insert("v1.2.0".into(), "d".repeat(40));
+            }
             *state.tags.get_mut(name).unwrap() = sha;
             return answer(200, body);
         }
@@ -612,6 +617,14 @@ async fn moving_tags_follow_the_newest_release() {
     f.publish().await.unwrap();
     assert_eq!(f.state().writes, ["PATCH /git/refs/tags/v1"]);
 
+    // A newer release that comes out at the same time gets the tag in the end.
+    f.state().writes.clear();
+    f.state().tags.insert("v1".into(), old.clone());
+    f.state().newer_release_meanwhile = true;
+    f.publish().await.unwrap();
+    assert_eq!(f.state().writes, ["PATCH /git/refs/tags/v1"; 2]);
+    assert_eq!(f.state().tags["v1"], "d".repeat(40));
+
     // After a newer release, repeating this one doesn't take the tags back.
     f.state().writes.clear();
     f.state().tags.insert("v1".into(), old.clone());
@@ -630,7 +643,18 @@ fn moving_tags_are_checked() {
         config.validate()
     };
     check(&["v{major}", "latest"]).unwrap();
-    for wrong in ["", "v{version}", "v{major}.2", "v{major}.{minor}", "a b"] {
+    for wrong in [
+        "",
+        "v{version}",
+        "v{major}.2",
+        "v{major}.{minor}",
+        "a b",
+        "v{major}.lock",
+        "v..{major}",
+        "-v{major}",
+        "x//{major}",
+        "v{major}.",
+    ] {
         assert!(check(&[wrong]).is_err(), "{wrong}");
     }
 }

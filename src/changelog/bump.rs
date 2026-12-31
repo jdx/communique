@@ -58,9 +58,11 @@ pub fn is_for_users(message: &str) -> bool {
 
 /// The biggest change since `from` among the commits for which `counts` is true, or
 /// nothing if there is no such commit. It gets the message and the changed files.
+/// With `every_entry`, a breaking entry in `changes/` counts whatever it is about.
 pub fn bump(
     root: &Path,
     from: &str,
+    every_entry: bool,
     counts: impl Fn(&str, &[String]) -> bool,
 ) -> Result<Option<Bump>> {
     let commits = history::commits(root, Some(from), "HEAD")?;
@@ -84,7 +86,7 @@ pub fn bump(
 
     let counted_commits = commits.iter().filter(|c| counted.contains(c.sha.as_str()));
     let biggest = counted_commits.map(|c| Bump::of(&c.message)).max();
-    if biggest.is_none_or(|bump| bump == Bump::Breaking) {
+    if biggest == Some(Bump::Breaking) || biggest.is_none() && !every_entry {
         return Ok(biggest);
     }
     // An entry in `changes/` can say that a change breaks something after all.
@@ -92,7 +94,8 @@ pub fn bump(
         if item.entry.kind != Kind::Breaking || item.entry.experimental {
             continue;
         }
-        let mut is_counted = item.commits.iter().any(|c| counted.contains(c.as_str()));
+        let mut is_counted =
+            every_entry || item.commits.iter().any(|c| counted.contains(c.as_str()));
         if !is_counted && item.file.is_some() {
             // Nothing says what an entry is about if it was added on its own.
             for commit in &item.commits {
