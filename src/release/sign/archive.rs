@@ -70,6 +70,8 @@ impl Archive {
 
     fn parse(tar: Vec<u8>) -> std::io::Result<Self> {
         let mut entries = Vec::new();
+        // Attributes for all files that follow.
+        let mut global_size = false;
         for entry in tar::Archive::new(tar.as_slice()).entries()? {
             let mut entry = entry?;
             let data = entry.raw_file_position() as usize;
@@ -89,12 +91,12 @@ impl Archive {
             if data < BLOCK || end.is_none_or(|end| end > tar.len()) {
                 return Err(std::io::Error::other("the archive is cut off"));
             }
-            let mut replaceable = !sparse;
+            if kind == EntryType::XGlobalHeader {
+                global_size |= sets_size(tar::PaxExtensions::new(&tar[data..data + size]))?;
+            }
+            let mut replaceable = !sparse && !global_size;
             if let Some(extensions) = entry.pax_extensions()? {
-                for extension in extensions {
-                    let key = extension?.key_bytes().to_vec();
-                    replaceable &= key != b"size" && !key.starts_with(b"GNU.sparse.");
-                }
+                replaceable &= !sets_size(extensions)?;
             }
             entries.push(Entry {
                 path: String::from_utf8_lossy(&entry.path_bytes()).into_owned(),
@@ -220,6 +222,16 @@ impl Archive {
         }
         Ok(())
     }
+}
+
+/// Whether attributes in front of a file say how large it is, instead of its header.
+fn sets_size(extensions: tar::PaxExtensions) -> std::io::Result<bool> {
+    let mut found = false;
+    for extension in extensions {
+        let key = extension?.key_bytes();
+        found |= key == b"size" || key.starts_with(b"GNU.sparse.");
+    }
+    Ok(found)
 }
 
 fn without_dot(path: &str) -> &str {

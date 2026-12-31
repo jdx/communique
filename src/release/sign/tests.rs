@@ -81,6 +81,7 @@ impl Fixture {
             tools: Tools {
                 dir: bin,
                 pause: std::time::Duration::ZERO,
+                deletion_timeout: std::time::Duration::from_secs(10),
             },
             dir,
         };
@@ -373,6 +374,52 @@ async fn changes_archives_back_if_a_later_one_cannot_be_replaced() {
     f.assert_clean();
 }
 
+#[test]
+fn keeps_the_old_archive_if_it_cannot_be_changed_back() {
+    let f = Fixture::new();
+    let one = f.archive("one.tar.gz", &[("tool", MACHO)]);
+    let before = std::fs::read(&one).unwrap();
+    let two = f.path("missing");
+    // Makes the first archive impossible to restore, just before the second fails.
+    let files = [&one, &two].into_iter().map(|path| {
+        if path == &two {
+            std::fs::remove_file(&one).unwrap();
+            std::fs::create_dir(&one).unwrap();
+        }
+        (path.as_path(), temporary_file_beside(&one).unwrap())
+    });
+    let err = replace_all(files).unwrap_err().to_string();
+    let copy = err.split("The unsigned archive is in ").nth(1).unwrap();
+    assert_eq!(std::fs::read(copy).unwrap(), before);
+}
+
+#[tokio::test]
+async fn replaces_the_archive_behind_a_symlink() {
+    let f = Fixture::new();
+    let archive = f.archive("tool.tar.gz", &[("tool", MACHO)]);
+    let link = f.path("link.tar.gz");
+    std::os::unix::fs::symlink(&archive, &link).unwrap();
+    let signed = f.sign(&f.options(&[&link])).await.unwrap();
+    assert_eq!(signed.archives[0].path, link);
+    assert_eq!(std::fs::read_link(&link).unwrap(), archive);
+    assert_ne!(contents(&archive, "tool"), MACHO);
+}
+
+#[tokio::test]
+async fn does_not_wait_forever_for_the_keychain() {
+    let mut f = Fixture::new();
+    let archive = f.archive("tool.tar.gz", &[("tool", MACHO)]);
+    f.tool(
+        "security",
+        &format!("{SECURITY}\n").replace(r#"rm "$2""#, "exec sleep 60"),
+    );
+    f.tools.deletion_timeout = std::time::Duration::from_millis(200);
+    let start = std::time::Instant::now();
+    f.sign(&f.options(&[&archive])).await.unwrap();
+    assert!(start.elapsed().as_secs() < 30);
+    f.assert_clean();
+}
+
 #[tokio::test]
 async fn shows_apples_log_for_a_rejection() {
     let f = Fixture::new();
@@ -525,6 +572,18 @@ async fn keeps_attributes_and_refuses_what_it_cannot_change() {
     std::fs::write(&archive, gzip(&with("size", size.as_bytes()))).unwrap();
     let err = f.sign(&f.options(&[&archive])).await.unwrap_err();
     assert!(err.contains("cannot be changed"), "{err}");
+
+    // The same for all files that follow.
+    for (key, works) in [("size", false), ("comment", true)] {
+        let mut tar = with(key, size.as_bytes());
+        tar[156] = b'g';
+        tar[148..156].fill(b' ');
+        let sum: u32 = tar[..512].iter().map(|byte| u32::from(*byte)).sum();
+        tar[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
+        std::fs::write(&archive, gzip(&tar)).unwrap();
+        let result = f.sign(&f.options(&[&archive])).await;
+        assert_eq!(result.is_ok(), works, "{key}: {result:?}");
+    }
 
     let tar = tar(&[("tool", &[1; 2048])]);
     std::fs::write(&archive, gzip(&tar[..1024])).unwrap();

@@ -133,6 +133,8 @@ struct Program {
 
 struct Input<'a> {
     path: &'a Path,
+    /// The same without symlinks, so that the archive is replaced and not a link.
+    real: PathBuf,
     archive: Archive,
     programs: Vec<Program>,
 }
@@ -189,7 +191,7 @@ async fn sign_with(options: &SignOptions, keys: &Keys, tools: &Tools) -> Result<
     };
 
     let (files, checksums): (Vec<_>, Vec<_>) = finished.into_iter().unzip();
-    replace_all(inputs.iter().map(|input| input.path).zip(files))?;
+    replace_all(inputs.iter().map(|input| input.real.as_path()).zip(files))?;
     let mut archives = Vec::new();
     for (input, sha256) in inputs.into_iter().zip(checksums) {
         archives.push(SignedArchive {
@@ -227,9 +229,16 @@ fn replace_all<'a>(files: impl Iterator<Item = (&'a Path, tempfile::NamedTempFil
                 for (path, old) in replaced {
                     if let Err(err) = old.persist(path) {
                         message.push_str(&format!(
-                            "\nThe signed {} could not be changed back: {err}",
-                            path.display()
+                            "\nThe signed {} could not be changed back: {}",
+                            path.display(),
+                            err.error
                         ));
+                        if let Ok((_, copy)) = err.file.keep() {
+                            message.push_str(&format!(
+                                ". The unsigned archive is in {}",
+                                copy.display()
+                            ));
+                        }
                     }
                 }
                 return Err(Error::Sign(message));
@@ -301,7 +310,7 @@ fn take_out<'a>(options: &'a SignOptions, programs: &Path) -> Result<Vec<Input<'
             .canonicalize()
             .map_err(|err| wrong(format!("cannot open it: {err}")))?;
         for earlier in &inputs {
-            if earlier.path.canonicalize()? == real {
+            if earlier.real == real {
                 return Err(wrong("the archive is named twice".into()));
             }
         }
@@ -357,6 +366,7 @@ fn take_out<'a>(options: &'a SignOptions, programs: &Path) -> Result<Vec<Input<'
         }
         inputs.push(Input {
             path,
+            real,
             archive,
             programs: found,
         });
@@ -399,7 +409,7 @@ async fn pack(
         changes.insert(program.index, std::fs::read(&program.file)?);
     }
     let packed = input.archive.replace(&changes)?;
-    let mut file = temporary_file_beside(input.path)?;
+    let mut file = temporary_file_beside(&input.real)?;
     file.write_all(&packed)?;
     file.as_file().sync_all()?;
     file.as_file()

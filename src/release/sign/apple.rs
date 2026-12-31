@@ -101,6 +101,8 @@ pub struct Tools {
     pub dir: PathBuf,
     /// The first pause before asking again for a timestamp.
     pub pause: Duration,
+    /// How long deleting the keychain may take before only its file is removed.
+    pub deletion_timeout: Duration,
 }
 
 impl Default for Tools {
@@ -108,6 +110,7 @@ impl Default for Tools {
         Self {
             dir: "/usr/bin".into(),
             pause: Duration::from_secs(5),
+            deletion_timeout: Duration::from_secs(30),
         }
     }
 }
@@ -463,15 +466,25 @@ pub struct Keychain<'a> {
 impl Drop for Keychain<'_> {
     fn drop(&mut self) {
         // This also takes it off the list of keychains.
-        let deleted = std::process::Command::new(self.tools.dir.join("security"))
+        let deletion = std::process::Command::new(self.tools.dir.join("security"))
             .arg("delete-keychain")
             .arg(&self.path)
             .stdin(Stdio::null())
-            .output();
-        if self.path.exists() {
-            if let Ok(output) = deleted {
-                eprintln!("{}", String::from_utf8_lossy(&output.stderr).trim());
+            .stdout(Stdio::null())
+            .stderr(Stdio::null())
+            .spawn();
+        if let Ok(mut deletion) = deletion {
+            let start = std::time::Instant::now();
+            while matches!(deletion.try_wait(), Ok(None)) {
+                if start.elapsed() > self.tools.deletion_timeout {
+                    let _ = deletion.kill();
+                    let _ = deletion.wait();
+                    break;
+                }
+                std::thread::sleep(Duration::from_millis(10));
             }
+        }
+        if self.path.exists() {
             eprintln!(
                 "warning: cannot delete the temporary keychain, removing its file {}",
                 self.path.display()
