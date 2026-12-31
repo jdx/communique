@@ -42,20 +42,10 @@ built, run or written to your disk. Two things are reported without the model:
 - a crate whose content doesn't match the checksum
 - a version whose checksum changed, which never happens on crates.io
 
-A dependency only counts as read if all of its files were read. So a crate with an image or a
+A dependency only counts as read if all of its files were read, also its tests and examples,
+because malware has been hidden there before. So a crate with an image, binary test data or a
 compiled library is always in "Not read", with the names of those files. Its other files are
 still read.
-
-Two things in a crate are left out, because Cargo doesn't use them in a dependency, and the
-report says so:
-
-- its `Cargo.lock`, if Cargo made it
-- its folders `tests`, `benches` and `examples`
-
-Such files have hidden malware before, so the review reads them as soon as the crate could use
-them: if it has a build script, is a procedural macro, has its library outside of `src`, or its
-code has anything that could include another file, apart from plain names such as
-`include_str!("../README.md")`.
 
 ## The report
 
