@@ -267,13 +267,16 @@ versions:
 {
   "name": "1.2.3",
   "commit": "1111111111111111111111111111111111111111",
-  "base": { "name": "1.2.2", "commit": "2222222222222222222222222222222222222222" },
+  "base": { "name": "1.2.2", "commit": "2222222222222222222222222222222222222222", "kind": "confirmed" },
   "complete": true,
   "packages": [
     { "name": "left-padding", "version": "0.1.0", "checksum": "<SHA-256 from Cargo.lock>" }
   ]
 }
 ```
+
+`kind` is `confirmed` if you confirmed that release here. If it is `published`, the site only
+knows it from the tag of the newest release on GitHub, which somebody could have moved.
 
 If `complete` isn't `true`, the site couldn't read every `Cargo.lock` of this commit, because
 one has an unexpected form or there are more than 30. Then a dependency that is missing in

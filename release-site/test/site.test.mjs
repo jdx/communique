@@ -536,7 +536,7 @@ test("a job that GitHub doesn't list by environment is still found", async () =>
 test("a confirmed review puts versions on the list, and the next one skips them", async () => {
   await state();
   const before = await site.job(`/api/v1/releases/${R}`);
-  assert.deepEqual(before, { status: 200, name: "1.2.3", commit: R, base: { name: "1.2.2", commit: LAST },
+  assert.deepEqual(before, { status: 200, name: "1.2.3", commit: R, base: { name: "1.2.2", commit: LAST, kind: "published" },
     complete: true, packages: [{ name: "alpha", version: "1.1.0", checksum: checksum("alpha", "1.1.0") }] });
   assert.equal((await site.job(`/api/v1/releases/${OTHER}`)).status, 403);
   // A version that isn't in the release doesn't get on the list, whatever the report says.
@@ -549,7 +549,7 @@ test("a confirmed review puts versions on the list, and the next one skips them"
   await site.hub((hub) => { hub.repositories[0].refs["heads/release/1.2.4"] = OTHER; });
   await state({ run_id: "8" }, { commit: OTHER, ref: "refs/heads/release/1.2.4" });
   const next = await site.job(`/api/v1/releases/${OTHER}`, undefined, { run_id: "8" });
-  assert.deepEqual(next.base, { name: "1.2.3", commit: R });
+  assert.deepEqual(next.base, { name: "1.2.3", commit: R, kind: "confirmed" });
   assert.deepEqual(next.packages.map(({ name }) => name), ["fresh"]);
   // Taken off, it has to be read again, and the page names the releases with it.
   await site.post("/vetted/take-off", { name: "alpha", version: "1.1.0", checksum: checksum("alpha", "1.1.0") });
