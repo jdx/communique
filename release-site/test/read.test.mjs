@@ -2,7 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { care } from "../worker/care.js";
 import { CRATES_IO, changed, packages, unique } from "../worker/lockfile.js";
-import { closely, published } from "../worker/release.js";
+import { closely, details, lockedAt, published } from "../worker/release.js";
 import { report, statement } from "../worker/reports.js";
 import { environments, reporters, wrong } from "../worker/settings.js";
 
@@ -36,7 +36,7 @@ test("a lock file that Cargo wouldn't write is refused", () => {
   for (const text of [
     lock('[[package]]\nname = "a"\n'), lock(entry("a", "1.0.0", 'checksum = "x"')),
     lock(entry("a", "1.0.0", 'name = "b"')), lock(entry("a", "1.0.0", "dependencies = [")),
-    lock("package = [{ name = 'hidden' }]"), "<<<<<<< HEAD\n", lock(" [[package]]"),
+    lock("package = [{ name = 'hidden' }]"), "<<<<<<< HEAD\n", "", "# Only a comment\n", 'version = 4\n\n[[packag]]\nname = "a"\nversion = "1.0.0"\n', lock(" [[package]]"),
   ]) assert.throws(() => packages(text), text);
 });
 
@@ -69,6 +69,24 @@ test("a release stands out if something in it needs a look", () => {
     { files: { ...calm.files, dependencies: [{ path: "mise.toml" }] } }, { files: { ...calm.files, dependencies: [{ path: ".cargo/config.toml" }] } },
     { packages: { added: file, updated: [] } }, { packages: { added: [], updated: [{ name: "alpha", moved: true }] } },
   ]) assert.equal(closely({ ...calm, ...change }), true, JSON.stringify(change));
+});
+
+test("an incomplete answer isn't taken for an empty one", async () => {
+  const base = "1".repeat(40);
+  const github = (text, object) => ({
+    read: async (_, path) => {
+      if (path.startsWith("git/trees")) return { truncated: false, tree: [{ type: "blob", mode: "100644", path: "Cargo.lock", sha: "2".repeat(40) }] };
+      if (path.startsWith("git/blobs")) return { encoding: "base64", content: btoa(text) };
+      return { status: "ahead", total_commits: 1, commits: [{ sha: commit }], files: [] };
+    },
+    query: async () => ({ repository: { c0: object } }),
+  });
+  const good = lock(entry("alpha", "1.0.0")), one = { name: "example/widget", id: 1 };
+  const about = { commit, program: commit, name: "1.0.0" }, from = { commit: base, kind: "confirmed" };
+  assert.equal((await lockedAt(github(good), one, commit)).length, 1);
+  await assert.rejects(lockedAt(github("broken"), one, commit), /unexpected form/);
+  assert.equal(closely(await details(github(good, { associatedPullRequests: { nodes: [] } }), one, about, from)), false);
+  await assert.rejects(details(github(good, null), one, about, from), /doesn't tell the pull requests/);
 });
 
 test("the last release is found behind many others", async () => {
