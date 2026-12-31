@@ -355,6 +355,25 @@ fn signs_in_a_sentence_are_text() {
     }
 }
 
+#[test]
+fn long_words_decide_where_a_line_ends() {
+    let code = format!("Read ```{}```.", "a".repeat(80));
+    assert_eq!(section(&format!("- Fixed: {code}")).entries[0].text, code);
+    let rule = format!(
+        "- Deprecated: {} --- {}.\n  Upgrade: Use new.\n  Removal: 3.0.0",
+        "a".repeat(55),
+        "b".repeat(69)
+    );
+    assert!(problems(&rule).contains("starts with `---`"));
+    for space in ["\t", "   "] {
+        let entry = format!(
+            "- Fixed: {} - Added{space}(experimental): y",
+            "a".repeat(63)
+        );
+        assert!(problems(&entry).contains("starts with `- Added (experimental): y`"));
+    }
+}
+
 /// An accepted description has to mean the same in the commit. This tries many
 /// combinations of signs that have a meaning at the start of a line.
 #[test]
