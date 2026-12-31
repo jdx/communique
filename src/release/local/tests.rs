@@ -261,3 +261,15 @@ fn a_crate_can_name_its_workspace() {
         }
     }
 }
+
+#[test]
+fn paths_in_manifests_are_read_alike() {
+    for (folder, path, expected) in [
+        ("crates/lib", "../..", ""),
+        ("crates/lib", r"..\..", ""),
+        ("", "./crates/*", "crates/*"),
+        ("app/", "../lib", "lib"),
+    ] {
+        assert_eq!(cargo_path(folder, path), expected);
+    }
+}

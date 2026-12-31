@@ -22,6 +22,11 @@ pub struct Checkout {
     pub settings: Settings,
 }
 
+/// A path in a manifest, from the top of the repository. Windows also allows `\`.
+fn cargo_path(folder: &str, path: &str) -> String {
+    plain_path(&format!("{folder}/{}", path.replace('\\', "/")))
+}
+
 fn git(root: &Path, args: &[&str]) -> Result<Option<String>> {
     let output = std::process::Command::new("git")
         .args(args)
@@ -191,7 +196,7 @@ impl Checkout {
                 list.into_iter()
                     .flatten()
                     .filter_map(|path| path.as_str())
-                    .map(|path| plain_path(&format!("{root}{path}")))
+                    .map(|path| cargo_path(root, path))
                     .collect()
             };
             let members = list("members");
@@ -228,7 +233,7 @@ impl Checkout {
             // `version.workspace = true` takes it from the workspace above, or
             // from the one that the crate names.
             let named = package.get("workspace").and_then(|path| path.as_str());
-            let named = named.map(|path| plain_path(&format!("{}/{path}", folder.display())));
+            let named = named.map(|path| cargo_path(&folder.to_string_lossy(), path));
             let inherited = |key: &str| {
                 let value = package.get(key)?;
                 if value.get("workspace").is_none() {
