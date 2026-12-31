@@ -3,6 +3,7 @@
 //! Everything read from the remote goes to `refs/communique/`, so stale local
 //! branches and tags can't influence a release, and none of them are changed.
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output, Stdio};
 
@@ -256,6 +257,40 @@ impl ReleaseRepo {
             (!parents.is_empty() && !parents.contains(' ') && parents == recorded)
                 .then(|| parents.to_string()),
         )
+    }
+
+    /// The base commit that a published commit was released from. The release
+    /// commit can be an earlier one: some releases add another commit before the
+    /// tag, for example with the checksums of what they built. `None` when none
+    /// of the commits next to `base` was made by `release start`.
+    pub fn published_source(&self, commit: &str, base: &str) -> Result<Option<String>> {
+        let base = self.base_ref(base);
+        // Once merged back, all of them are part of the base. Then only the
+        // base branch's own commits tell where the release branch began.
+        let own: HashSet<String> = if self.is_ancestor(commit, &base)? {
+            let out = self.read(&["rev-list", "--first-parent", &base])?;
+            out.lines().map(String::from).collect()
+        } else {
+            HashSet::new()
+        };
+        let mut args = vec!["rev-list", "--first-parent", commit];
+        let not_base = format!("^{base}");
+        if own.is_empty() {
+            args.push(&not_base);
+        }
+        for commit in self.read(&args)?.lines() {
+            if own.contains(commit) {
+                break;
+            }
+            // A later commit may name its own parent, which isn't in the base.
+            if let Some(source) = self.release_source(commit)?
+                && (own.is_empty() || own.contains(&source))
+                && self.is_ancestor(&source, &base)?
+            {
+                return Ok(Some(source));
+            }
+        }
+        Ok(None)
     }
 
     /// Merge two commits in memory. Returns the files that conflict.
