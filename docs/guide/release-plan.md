@@ -4,6 +4,8 @@
 This is `format = 0`. The settings, the output and their meaning can change in any
 version. So far communiqué only checks these settings and shows what a release
 would do. No command builds, packs, signs or publishes anything from them.
+
+It needs a communiqué newer than 1.15.0.
 :::
 
 `communique.toml` can say what a release contains: what is built, how it is packed,
