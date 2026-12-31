@@ -369,7 +369,7 @@ publishes:
 
 The action checks out the commit with its whole history, so the job needs no
 `actions/checkout`. It would replace the files of an earlier checkout. The artifact holds
-`title.txt` and `notes.md` for 14 days. The run's summary shows the notes, and which
+`title.txt` and `notes.md` for 35 days. The run's summary shows the notes, and which
 commits they leave out.
 
 **Keep this job for the notes alone.** With `id-token: write`, everything that runs in it
