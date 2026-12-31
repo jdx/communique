@@ -66,13 +66,28 @@ test("only repositories where something happened are searched", async () => {
 test("a job is found by its statement, or by a webhook that failed", async () => {
   await site.hub((hub) => { hub.repositories[0].silent = true; });
   assert.equal((await site.look()).releases.length, 0);
-  await site.hub((hub) => { hub.lost = [{ event: "deployment_protection_rule", repository_id: 1 }, { event: "ping", repository_id: null }]; });
+  const others = Array(100).fill({ event: "ping", repository_id: null, status_code: 200 });
+  await site.hub((hub) => { hub.deliveries = [...others, { event: "deployment_protection_rule", repository_id: 1, status_code: 502 }]; });
   assert.equal((await site.look()).releases.length, 1);
   await site.test("sql", ["DELETE FROM waits"]);
-  await site.hub((hub) => { hub.lost = []; });
+  // No answer at all isn't a failure for GitHub, so it is only found while it is new.
+  await site.hub((hub) => { hub.deliveries = [...others, { event: "deployment_protection_rule", repository_id: 1, status_code: 0 }]; });
+  assert.equal((await site.look()).releases.length, 0);
+  await site.hub((hub) => { hub.deliveries.shift(); });
+  assert.equal((await site.look()).releases.length, 1);
+  await site.test("sql", ["DELETE FROM waits"]);
+  await site.hub((hub) => { hub.deliveries = []; });
   assert.equal((await site.look()).releases.length, 0);
   await state();
   assert.equal((await site.look()).releases.length, 1);
+});
+
+test("what is known is shown if GitHub doesn't list the webhooks", async () => {
+  await state();
+  await site.hub((hub) => { hub.forgetful = true; });
+  const { html, releases } = await site.look();
+  assert.equal(releases.length, 1);
+  assert.match(html, /Something may be missing here.*Lost webhooks: GitHub answered 503/s);
 });
 
 test("one confirmation lets further jobs of the commit through, and repeated ones", async () => {

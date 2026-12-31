@@ -138,7 +138,8 @@ export class GitHub {
   /**
    * The numbers of the repositories that asked for a confirmation lately, also if the
    * webhook didn't arrive. The failed ones are read on their own, because the App can be
-   * public, and strangers could fill the list of all.
+   * public, and strangers could fill the list of all. GitHub only counts answers from 400
+   * to 599 as failed: one that got no answer at all has to be among the newest.
    */
   async asked() {
     const login = await this.login();

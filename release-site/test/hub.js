@@ -36,9 +36,10 @@ export async function answer(hub, address, options = {}) {
   }
   if (path === "/app/hook/deliveries") {
     // GitHub sends one for each waiting job, whether it arrives or not.
-    const failed = url.searchParams.get("status") === "failure";
-    return page(failed ? hub.lost ?? [] : hub.repositories.filter(({ runs, silent }) => runs.length && !silent)
-      .map(({ id }) => ({ event: "deployment_protection_rule", repository_id: id })));
+    if (hub.forgetful) return json({ message: "Unavailable" }, 503);
+    const all = [...hub.deliveries ?? [], ...hub.repositories.filter(({ runs, silent }) => runs.length && !silent)
+      .map(({ id }) => ({ event: "deployment_protection_rule", repository_id: id, status_code: 202 }))];
+    return page(url.searchParams.get("status") === "failure" ? all.filter(({ status_code: code }) => code >= 400 && code <= 599) : all);
   }
   let [, id] = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path) ?? [];
   if (id) {
