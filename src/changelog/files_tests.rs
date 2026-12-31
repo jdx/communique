@@ -883,14 +883,7 @@ fn a_reverted_correction_is_not_in_the_preview() {
     repo.write_file("changes/1.md", "None\n");
     commit_files(&repo, "docs: b (#2)");
     assert_eq!(body(&next(&repo)), "_No changes that users notice._\n");
-    // The revert can leave the file, or delete it and be the release itself.
-    commit(&repo, "Revert \"docs: b\" (#3)\n\nReverts #2");
-    let left = next(&repo);
-    assert_eq!(body(&left), "### Added\n\n- One. (#1)\n");
-    assert_eq!(left.problems.len(), 1, "{:?}", left.problems);
-    assert!(left.problems[0].contains("the change that added it was reverted"));
-
-    git(repo.path(), &["reset", "-q", "--hard", "HEAD~1"], None).unwrap();
+    // The revert can delete the file and be the release itself.
     git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
     commit_files(&repo, "Revert \"docs: b\" (#3)\n\nReverts #2");
     repo.tag("v1.1.0");
@@ -920,4 +913,32 @@ fn a_file_that_is_not_committed_is_new() {
         "### Added\n\n- Name of a release.\n- Name of a reverted one.\n- Second try. (#2)\n"
     );
     assert!(preview.problems.is_empty(), "{:?}", preview.problems);
+}
+
+#[test]
+fn a_correction_that_a_revert_leaves_still_counts() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/1.md", "- Added: First.\n");
+    commit(&repo, "docs: b (#2)");
+    commit(&repo, "Revert \"docs: b\" (#3)\n\nReverts #2");
+    assert_eq!(body(&next(&repo)), "### Added\n\n- First. (#1)\n");
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.1.0\n";
+    repo.write_file("changes/1.md", text);
+    commit_files(&repo, "docs: c (#4)");
+    let edited = next(&repo);
+    assert_eq!(edited.entries[0].entry.text, "Old.");
+    assert!(edited.problems.is_empty(), "{:?}", edited.problems);
+    // The check and the reminders agree after the release, also once the file is gone.
+    repo.tag("v1.1.0");
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit_files(&repo, "chore: clean up (#5)");
+    assert_eq!(next(&repo).removals_due.len(), 1);
+    let report = run(
+        &repo,
+        "HEAD",
+        "feat: x",
+        "## Changelog\n\n- Removed #1: Gone.\n",
+    );
+    assert_eq!(report.status, Status::Ok, "{report:?}");
 }

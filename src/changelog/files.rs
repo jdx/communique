@@ -198,15 +198,28 @@ pub fn released_entries(root: &Path, number: u64, commit: &Commit) -> Result<Vec
         .collect();
     // The release says nothing about what was reverted before it.
     let mut shas = vec![commit.sha.as_str()];
-    shas.extend(files.iter().map(|(_, added_in)| added_in.as_str()));
+    let named = files.iter().filter(|(file, _)| file.number.is_none());
+    shas.extend(named.map(|(_, added_in)| added_in.as_str()));
     let undone = preview::undone(root, &release, &shas)?;
+    let corrections = files.iter().filter(|(file, _)| file.number.is_some());
+    let corrections: Vec<(&str, &str)> = corrections
+        .map(|(file, added_in)| (file.path.as_str(), added_in.as_str()))
+        .collect();
+    let withdrawn = match corrections.is_empty() {
+        true => HashSet::new(),
+        false => preview::withdrawn(root, &release, &corrections)?,
+    };
     if undone.contains(&commit.sha) {
         return Ok(Vec::new());
     }
     let mut corrected = None;
     let mut entries = Vec::new();
     for (file, added_in) in files {
-        if undone.contains(&added_in) {
+        let is_gone = match file.number {
+            Some(_) => withdrawn.contains(&file.path),
+            None => undone.contains(&added_in),
+        };
+        if is_gone {
             continue;
         }
         let Ok(section) = file.section else {

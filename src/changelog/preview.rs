@@ -424,6 +424,29 @@ fn owner(root: &Path, changes: &[Change<'_>], commit: &str, head: &str) -> Resul
     Ok(Some(own))
 }
 
+/// Leave out corrections that were taken back. The original entries count then.
+fn drop_withdrawn(
+    root: &Path,
+    head: &str,
+    corrections: &mut HashMap<usize, File>,
+    is_new: impl Fn(&File) -> bool,
+) -> Result<()> {
+    if corrections.values().all(&is_new) {
+        return Ok(());
+    }
+    let added = files::added(root, &format!("{head}\n"))?;
+    let committed = corrections.values().filter(|file| !is_new(file));
+    let committed: Vec<(&str, &str)> = committed
+        .filter_map(|file| {
+            let added = added.iter().find(|added| added.path == file.path)?;
+            Some((added.path.as_str(), added.commit.as_str()))
+        })
+        .collect();
+    let withdrawn = withdrawn(root, head, &committed)?;
+    corrections.retain(|_, file| !withdrawn.contains(&file.path));
+    Ok(())
+}
+
 /// Where an entry comes from.
 #[derive(Clone)]
 enum Belongs {
@@ -443,6 +466,42 @@ pub fn undone(root: &Path, head: &str, shas: &[&str]) -> Result<HashSet<String>>
         }
     }
     Ok(undone)
+}
+
+/// The corrections whose own commit was reverted, by the path and that commit.
+pub fn withdrawn(root: &Path, head: &str, added: &[(&str, &str)]) -> Result<HashSet<String>> {
+    let commits = history::commits(root, None, head)?;
+    let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
+    let reverts = Reverts::find(root, &changes)?;
+    let mut withdrawn = HashSet::new();
+    for (path, sha) in added {
+        if is_withdrawn_in(root, &changes, &reverts, path, sha, head)? {
+            withdrawn.insert(path.to_string());
+        }
+    }
+    Ok(withdrawn)
+}
+
+/// A revert that leaves the file doesn't withdraw the correction.
+fn is_withdrawn_in(
+    root: &Path,
+    changes: &[Change<'_>],
+    reverts: &Reverts,
+    path: &str,
+    commit: &str,
+    head: &str,
+) -> Result<bool> {
+    let own = changes.iter().position(|c| c.commit.sha == commit);
+    let owner = owner(root, changes, commit, head)?;
+    for change in own.iter().chain(&owner) {
+        if let Some(revert) = reverts.undone.get(change) {
+            let left = files::names(root, &changes[*revert].commit.sha)?;
+            if !left.iter().any(|name| name == path) {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
 }
 
 fn is_undone_in(
@@ -549,40 +608,8 @@ impl Preview {
                 found.added.entry(owner).or_default().push(file);
             }
         }
-        self.drop_reverted(root, head, &mut found.corrections, is_new)?;
+        drop_withdrawn(root, head, &mut found.corrections, is_new)?;
         Ok(found)
-    }
-
-    /// Leave out corrections whose own commit was reverted. The original entries count then.
-    fn drop_reverted(
-        &mut self,
-        root: &Path,
-        head: &str,
-        corrections: &mut HashMap<usize, File>,
-        is_new: impl Fn(&File) -> bool,
-    ) -> Result<()> {
-        if corrections.values().all(&is_new) {
-            return Ok(());
-        }
-        let added = files::added(root, &format!("{head}\n"))?;
-        let added_in = |file: &File| {
-            let added = added.iter().filter(|_| !is_new(file));
-            let mut added = added.filter(|added| added.path == file.path);
-            added.next().map(|added| added.commit.as_str())
-        };
-        let shas: Vec<&str> = corrections.values().filter_map(added_in).collect();
-        let undone = undone(root, head, &shas)?;
-        corrections.retain(|_, file| {
-            let is_undone = added_in(file).is_some_and(|sha| undone.contains(sha));
-            if is_undone && !file.is_deleted {
-                self.problems.push(format!(
-                    "`{}` can be deleted, because the change that added it was reverted.",
-                    file.path
-                ));
-            }
-            !is_undone
-        });
-        Ok(())
     }
 
     /// `changes` starts with the newest one.
@@ -894,9 +921,10 @@ impl Preview {
             let Some(own) = by_number.get(&number) else {
                 continue;
             };
+            let path = format!("{}{number}.md", files::DIR);
             if let Some((own, added_in)) =
-                published(&changes[*own].commit.sha, &|f| f.number == Some(number))?
-                && !is_undone_in(root, &changes, &reverts, &added_in, head)?
+                published(&changes[*own].commit.sha, &|f| f.path == path)?
+                && !is_withdrawn_in(root, &changes, &reverts, &path, &added_in, head)?
             {
                 messages.retain(|(n, ..)| *n != Some(number));
                 entries.extend(own.into_iter().map(|e| (Belongs::Number(number), e)));
