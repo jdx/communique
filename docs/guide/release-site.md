@@ -161,7 +161,9 @@ backed up; if you lose it, run these two commands again.
 3. Under **Deployment protection rules**, enable your App.
 4. Turn off **Allow administrators to bypass configured protection rules**. Otherwise a
    stolen admin login can skip the site with one click.
-5. Limit **Deployment branches and tags** to those that publish.
+5. Limit **Deployment branches and tags** to those that your workflows run from. GitHub
+   compares the branch of the run, and not what you type into its inputs: a workflow that
+   you start on `main` to publish `release/1.2.3` needs `main` here.
 6. Move the secrets for publishing from the repository into this environment. With trusted
    publishing, require the environment `release` at the registry.
 
@@ -272,6 +274,10 @@ versions:
 }
 ```
 
+Dependencies without a checksum, such as those from Git, can't be on the list of vetted
+versions, and they aren't in this answer either. A review has to look for them in
+`Cargo.lock`. The site shows them on the page of the release.
+
 ### Notes
 
 ```json
@@ -361,9 +367,11 @@ entry is the name, version and checksum of a crate.
 ## Show it on another page
 
 Set the secret `STATUS_KEY` to what `openssl rand -hex 32` prints. A key needs at least 32
-characters, and only letters, digits and `-._~+/=`. Another page can then ask what waits:
+characters, and only letters, digits and `-._~+/=`. Another page can then ask what waits.
+To try it, paste the same key after the first command:
 
 ```bash
+read -rs STATUS_KEY
 curl -H "Authorization: Bearer $STATUS_KEY" https://releases.example.org/api/v1/waiting
 ```
 
