@@ -50,8 +50,13 @@ export class ReleaseDesk extends Desk {
         settings = { ...settings, ...value };
         this.env = { ...this.env, ...value };
         this.github.env = this.env;
-        this.github.known = undefined;
+        this.github.known = this.github.listing = undefined;
+        this.rows("DELETE FROM lists");
         return null;
+      // As if this object had just started. Only what is stored is left.
+      case "forget": this.github.known = this.github.listing = undefined; return null;
+      // Wait until the list of repositories was read behind the scenes.
+      case "listed": await this.github.listing; await new Promise((resolve) => setTimeout(resolve, 0)); return null;
       // Wait until what a webhook started is done.
       case "idle": while (this.looks.size) await Promise.allSettled([...this.looks.values()]); return null;
     }

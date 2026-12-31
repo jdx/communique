@@ -12,6 +12,7 @@ const time = (at) => html`<time datetime="${new Date(at).toISOString()}">${new D
 /** For attributes that the page's script sends back. Hidden characters have to survive. */
 const encoded = encodeURIComponent;
 const linkTo = (key) => "/release?key=" + encoded(key);
+const startOf = (name) => "/vetted/start/" + name.split("/").map(encoded).join("/");
 const ownWorkflow = ({ about }) => about.program === about.commit;
 const nameOf = (one) => html`${one.repository.name} ${one.about.name}`;
 const commitLink = (repository, commit) =>
@@ -222,6 +223,9 @@ function vettedSection({ vetted: { known, unknown } }) {
       <span class="path">${name} ${version}</span> <span class="${removed ? "careful" : "meta"}">${removed ? html`taken off ${time(removed)}` : !checksum && "no checksum, so it can't be on it"}</span></li>`)}</ul>`)}</section>`;
 }
 
+/** Whether a starting point would spare a review anything. */
+const canBegin = ({ found, vetted, begun }) => found?.base && !begun && vetted.unknown.some(({ checksum }) => checksum);
+
 export function releasePage(env, { page, release: one }) {
   const { about, repository, waits, active, found } = one;
   return textOf(html`<div><h1>${nameOf(one)}</h1>
@@ -229,6 +233,8 @@ export function releasePage(env, { page, release: one }) {
     <p>${size(one)}</p>
     ${active && html`<p>You have confirmed this. Further jobs go on by themselves until 24 hours after that.</p>`}
     <div class="warnings">${warnings(one)}</div>
+    ${canBegin(one) && html`<p class="note">This repository has no starting point yet, so a review reads all of its dependencies.
+      <a href="${startOf(repository.name)}">Mark those of its newest release as known</a>, and later reviews skip them.</p>`}
     <p class="links">${compareLink(repository, found, about)}</p>
     ${reviewSection(one)}
     ${found && changes(one)}
@@ -245,9 +251,10 @@ export function releasePage(env, { page, release: one }) {
 
 const STATES = { reviewed: "reviewed", baseline: "starting point, not reviewed", removed: "taken off" };
 
-export function vettedPage({ versions, count, repositories }, search) {
+export function vettedPage({ versions, count }, search) {
   return textOf(html`<div><h1>${many(count, "vetted version")}</h1>
     <p>A review doesn't read these again. A version gets here when you confirm a release whose review has read it.</p>
+    <p class="buttons"><a class="button" href="/vetted/start">Add a starting point</a></p>
     <form class="search" action="/vetted"><label>Name<input type="search" name="search" value="${search}"></label><button>Search</button></form>
     <ul class="rows">${versions.map(({ name, version, checksum, state, origin, at, releases }) => html`<li class="vetted"><div>
       <span class="path">${name} ${version}</span> <span class="${state === "removed" ? "careful" : "meta"}">${STATES[state]} ${time(at)}, ${origin}</span>
@@ -255,10 +262,40 @@ export function vettedPage({ versions, count, repositories }, search) {
       ${state !== "removed" && html`<button data-take-off="${encoded(JSON.stringify({ name, version, checksum }))}">Take off</button>`}</li>`)}</ul>
     ${versions.length === 300 && html`<p class="note">Only the first 300 are shown. Search for a name.</p>`}
     ${!versions.length && html`<p>There is none${search && " with this name"}.</p>`}
-    <section><h2>Starting point</h2><p>You can add what the newest release of a repository contains, so that the first review doesn't read everything. These versions are marked as not reviewed.</p>
-      <form id="baseline"><label>Repository<select>${repositories.map(({ id, name }) => html`<option value="${id}">${name}</option>`)}</select></label>
-      <button>Add its versions</button></form></section>
     <p class="meta" id="said" role="status"></p></div>`);
+}
+
+const starting = html`<p>A starting point adds what the newest release of a repository contains to your vetted versions, so that
+  the first review doesn't read everything. These versions are marked as not reviewed.</p>`;
+
+/** The browser completes names from the list itself if the page's script doesn't run. */
+const chooser = (names, value = "") => html`<form id="choose" action="/vetted/start"><div class="choice"><label for="repository">Repository</label>
+    <input type="search" id="repository" name="repository" list="names" value="${value}" placeholder="Any part of owner/name" required
+      autocomplete="off" autocapitalize="none" spellcheck="false" autofocus></div><button>Open</button></form>
+  <p class="meta" id="said" role="status">${many(names.length, "repository", "repositories")}</p>
+  <ul id="matches" role="listbox" aria-label="Repositories" hidden></ul>
+  <datalist id="names">${names.map((name) => html`<option value="${name}"></option>`)}</datalist>`;
+
+/** `name` is what a link or the form says. It is only shown if there is no such repository. */
+export function startPage({ names, repository, release, count, versions, removed, problem }, name) {
+  if (!repository) {
+    return textOf(html`<div><h1>Starting point</h1>${name ? html`<div class="doubt"><b>There is no repository “<bdi>${name}</bdi>” here</b>
+      <p>Either the App isn't installed in it, or its account isn't in <code>ACCOUNTS</code>. If you have just installed it, try again in a minute. Nothing was changed.</p></div>` : starting}
+      ${chooser(names, name)}</div>`);
+  }
+  const other = html`<p class="links"><a href="/vetted/start">Choose another repository</a></p>`;
+  const title = html`<h1>Starting point for <a href="${github}${repository.name}">${repository.name}</a></h1>`;
+  if (problem) return textOf(html`<div>${title}<p class="careful">There can't be one: ${problem}.</p>${other}</div>`);
+  const known = count - versions.length - removed;
+  return textOf(html`<div>${title}
+    <p>Newest release: <b>${release.name}</b>, commit ${commitLink(repository, release.commit)}</p>
+    ${versions.length ? html`<p>This adds <b>${many(versions.length, "version")}</b> to your vetted versions.</p>`
+      : html`<p>There is nothing to add.</p>`}
+    ${known > 0 && html`<p class="meta">${many(known, "version is", "versions are")} on your list already.</p>`}
+    ${removed > 0 && html`<p class="careful">You took off ${many(removed, "version")} of this release. That stays so.</p>`}
+    ${versions.length > 0 && html`<p class="note">The next reviews skip them, although no review has read them. They are marked as not reviewed.</p>`}
+    ${versions.length > 0 && html`<p class="buttons"><button class="main" data-start="${String(repository.id)}" data-name="${repository.name}" data-commit="${release.commit}">Add ${many(versions.length, "version")}</button></p>`}
+    <p class="meta" id="said" role="status"></p>${other}</div>`);
 }
 
 export const enrollPage = (env) => whole(env, "Add a passkey", html`<div id="enroll"><h1>Add a passkey</h1>

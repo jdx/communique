@@ -68,8 +68,13 @@ summary { cursor: pointer; color: var(--act); }
 .vetted button { flex: none; }
 form { display: flex; flex-wrap: wrap; align-items: end; gap: .6rem; margin: 1rem 0; }
 label { font-weight: 500; }
-form label { flex: 1 1 14rem; }
-input[type=search], select, textarea { font: inherit; display: block; width: 100%; min-height: 2.75rem; margin-top: .3rem; padding: .5rem .7rem; border: 1px solid var(--soft); border-radius: 6px; background: var(--raised); color: var(--ink); }
+form label, .choice { flex: 1 1 14rem; }
+#matches { max-height: 24rem; overflow: auto; margin-top: .4rem; border: 1px solid var(--line); border-radius: 6px; background: var(--raised); }
+#matches li { padding: .75rem .7rem; cursor: pointer; }
+#matches li + li { border-top: 1px solid var(--line); }
+#matches [aria-selected=true] { box-shadow: inset 4px 0 var(--act); background: var(--page); }
+#matches mark { background: none; color: var(--act); font-weight: 700; }
+input[type=search], textarea { font: inherit; display: block; width: 100%; min-height: 2.75rem; margin-top: .3rem; padding: .5rem .7rem; border: 1px solid var(--soft); border-radius: 6px; background: var(--raised); color: var(--ink); }
 #enroll ol { padding-left: 1.4rem; }
 #enroll li { margin: 1.5rem 0; }
 #enroll h2 { border: 0; }

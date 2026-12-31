@@ -21,15 +21,14 @@
   }
 
   /** Ask for the passkey. Returns what the site did. */
-  async function confirm(body, agree = async () => {}) {
+  async function confirm(body) {
     say("Asking the site…");
-    const { id, options, covers } = await send("/confirm/start", body);
-    await agree(covers);
+    const { id, options } = await send("/confirm/start", body);
     say("Waiting for your passkey…");
     const key = await navigator.credentials.get({
       publicKey: PublicKeyCredential.parseRequestOptionsFromJSON(options.publicKey),
     });
-    say("Telling GitHub…");
+    say("Telling the site…");
     try {
       return await send("/confirm/finish", { id, credential: key.toJSON() });
     } catch (error) {
@@ -129,20 +128,99 @@
     }));
   }
 
-  const baseline = document.getElementById("baseline");
-  baseline?.addEventListener("submit", (event) => {
-    event.preventDefault();
-    work(async () => {
-      const repository = Number(baseline.querySelector("select").value);
-      const { added } = await confirm({ action: "baseline", repository }, (covers) => new Promise((resolve, reject) => {
-        const yes = make("button", "main", "Add them"), no = make("button", "", "Cancel");
-        yes.type = no.type = "button";
-        said.replaceChildren(`${covers}. `, make("span", "buttons", yes, no));
-        yes.addEventListener("click", resolve);
-        no.addEventListener("click", () => reject(new Error("You cancelled it")));
+  const number = (n) => n.toLocaleString("en");
+  const go = (name) => { location.href = "/vetted/start/" + name.split("/").map(encodeURIComponent).join("/"); };
+
+  for (const button of all("[data-start]")) {
+    button.addEventListener("click", () => work(async () => {
+      const { start, name, commit } = button.dataset;
+      const { added } = await confirm({ action: "baseline", repository: Number(start), commit });
+      const next = make("a", "button main", "Choose another repository"), list = make("a", "button", "See the vetted versions");
+      next.href = "/vetted/start";
+      list.href = "/vetted";
+      document.querySelector("main").replaceChildren(
+        make("h1", "", "Starting point added"),
+        make("p", "", `${number(added)} version${added === 1 ? "" : "s"} from `, make("b", "", name), ` ${added === 1 ? "is" : "are"} on your list now, marked as not reviewed.`),
+        make("p", "buttons", next, list));
+      scrollTo(0, 0);
+    }));
+  }
+
+  const choose = document.getElementById("choose");
+  if (choose) {
+    const MOST = 50, FULL = /^[\w-]+\/[\w.-]+$/;
+    const box = choose.querySelector("input"), list = document.getElementById("matches");
+    const names = all("#names option").map((option) => option.value);
+    const text = said.textContent;
+    let active = -1;
+    // The browser's own list looks for names in its own way, and not at all on some phones.
+    box.removeAttribute("list");
+    for (const [name, value] of Object.entries({ role: "combobox", "aria-controls": "matches", "aria-autocomplete": "list" })) box.setAttribute(name, value);
+
+    /** The best ones first: the whole name, then the beginning of the repository's or owner's. */
+    const rank = (name, part) => name === part || name.endsWith("/" + part) ? 0 : name.includes("/" + part) ? 1 : name.startsWith(part) ? 2 : 3;
+
+    function mark(i) {
+      active = i;
+      [...list.children].forEach((option, j) => option.setAttribute("aria-selected", String(i === j)));
+      box.setAttribute("aria-expanded", String(!list.hidden));
+      if (i < 0) return box.removeAttribute("aria-activedescendant");
+      box.setAttribute("aria-activedescendant", list.children[i].id);
+      list.children[i].scrollIntoView({ block: "nearest" });
+    }
+
+    function complete() {
+      const part = box.value.trim().toLowerCase();
+      const found = part ? names.filter((name) => name.toLowerCase().includes(part)) : [];
+      // The order stays the same otherwise.
+      found.sort((a, b) => rank(a.toLowerCase(), part) - rank(b.toLowerCase(), part));
+      const options = found.slice(0, MOST).map((name) => {
+        const at = name.toLowerCase().indexOf(part);
+        return [name, name.slice(0, at), make("mark", "", name.slice(at, at + part.length)), name.slice(at + part.length)];
+      });
+      // A complete name can be one that was added since. The site has just looked for the one
+      // that it filled in itself.
+      const typed = box.value.trim();
+      const look = FULL.test(typed) && typed !== box.defaultValue && !names.some((name) => name.toLowerCase() === part);
+      if (look) options.unshift([typed, "Look for ", make("mark", "", typed), " on GitHub"]);
+      list.replaceChildren(...options.map(([name, ...content], i) => {
+        const option = make("li", "path", ...content);
+        option.id = `match-${i}`;
+        option.dataset.name = name;
+        option.setAttribute("role", "option");
+        option.addEventListener("click", () => go(name));
+        return option;
       }));
-      say(`${added} versions are on the list now.`);
-      setTimeout(() => location.reload(), 1500);
+      list.hidden = !options.length;
+      list.scrollTop = 0;
+      // It can also be the beginning of a name, so a match comes before looking for it.
+      mark(look && found.length ? 1 : options.length ? 0 : -1);
+      if (!part || (!found.length && box.value === box.defaultValue)) say(text);
+      else if (!found.length) say("No repository has this in its name.", true);
+      else say(`${number(found.length)} of ${number(names.length)} repositories${found.length > MOST ? `. The first ${MOST} are shown` : ""}`);
+    }
+
+    box.addEventListener("input", complete);
+    box.addEventListener("keydown", (event) => {
+      if (list.hidden || event.isComposing) return;
+      const step = { ArrowDown: 1, ArrowUp: -1 }[event.key];
+      if (step) mark((active + step + list.children.length) % list.children.length);
+      else if (event.key === "Escape") {
+        list.hidden = true;
+        mark(-1);
+      } else return;
+      event.preventDefault();
     });
-  });
+    choose.addEventListener("submit", (event) => {
+      event.preventDefault();
+      const typed = box.value.trim();
+      if (active >= 0) go(list.children[active].dataset.name);
+      // The list was closed, or the site has looked for this name before.
+      else if (FULL.test(typed)) go(typed);
+      else say("No repository has this in its name. Nothing was changed.", true);
+    });
+    // Going back can bring a name along.
+    addEventListener("pageshow", complete);
+    complete();
+  }
 })();

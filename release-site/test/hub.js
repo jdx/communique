@@ -32,6 +32,7 @@ export async function answer(hub, address, options = {}) {
   };
 
   if (path === "/app/installations") {
+    hub.lists = (hub.lists ?? 0) + 1;
     return page(hub.installations.map(({ id, login, app = 8 }) => ({ id, app_id: app, account: { login } })));
   }
   if (path === "/app/hook/deliveries") {

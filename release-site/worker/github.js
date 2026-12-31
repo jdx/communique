@@ -11,6 +11,7 @@ const encode = (value) => base64url(new TextEncoder().encode(JSON.stringify(valu
 
 const READ = { actions: "read", contents: "read", metadata: "read", pull_requests: "read" };
 const MINUTE = 60_000;
+const DAY = 24 * 60 * MINUTE;
 
 /** GitHub said no, or nothing. `status` is 0 if there was no answer. */
 export class GitHubError extends Problem {
@@ -55,9 +56,11 @@ async function send(what, path, token, body) {
 const isId = (value) => Number.isSafeInteger(value) && value > 0;
 
 export class GitHub {
-  constructor(env, now = Date.now) {
+  /** `store` keeps the list of repositories, because this object is often gone after a minute. */
+  constructor(env, now = Date.now, store = { load: () => null, save() {}, later() {} }) {
     this.env = env;
     this.now = now;
+    this.store = store;
     this.tokens = new Map();
   }
 
@@ -80,11 +83,67 @@ export class GitHub {
   }
 
   /**
+   * The same as `repositories`, but up to a day old, so that a page doesn't wait for it. It is
+   * read again behind the scenes, and at once if one of `ids` is missing. This is only for
+   * finding a repository: whether the App may still use it, GitHub says with each token.
+   */
+  async listed(ids = []) {
+    this.known ??= this.stored();
+    const missing = () => ids.filter((id) => !this.known.repositories.has(id) && !this.known.strangers.has(id));
+    if (this.known && this.now() - this.known.at < DAY && !missing().length) {
+      if (this.now() - this.known.at >= MINUTE) this.store.later(this.repositories().catch(() => {}));
+      return this.known.repositories;
+    }
+    const asked = this.now();
+    const repositories = await this.repositories();
+    // Others can install a public App too. Theirs aren't looked for each time, but a list from
+    // before the question doesn't say that it is one of theirs.
+    const strangers = missing();
+    if (strangers.length && this.known.at >= asked) {
+      for (const id of strangers) this.known.strangers.add(id);
+      this.keep();
+    }
+    return repositories;
+  }
+
+  /** What the stored list depends on. With other settings, it doesn't count. */
+  listedFor() {
+    return JSON.stringify([this.env.APP_ID, accounts(this.env)]);
+  }
+
+  stored() {
+    const found = this.store.load(this.listedFor());
+    if (!found) return undefined;
+    const { at, repositories, strangers } = JSON.parse(found);
+    return { at, repositories: new Map(repositories.map((one) => [one.id, one])), strangers: new Set(strangers) };
+  }
+
+  keep() {
+    const { at, repositories, strangers } = this.known;
+    this.store.save(this.listedFor(), JSON.stringify({ at, repositories: [...repositories.values()], strangers: [...strangers] }));
+  }
+
+  /**
    * Every repository where the App is installed in one of the listed accounts, by its number.
-   * `branch` is its default branch.
+   * `branch` is its default branch. This is at most a minute old.
    */
   async repositories() {
     if (this.known && this.now() - this.known.at < MINUTE) return this.known.repositories;
+    // What is asked for at the same time is only read once.
+    const reading = this.listing ??= this.readRepositories();
+    try {
+      const known = await reading;
+      if (this.listing === reading) {
+        this.known = known;
+        this.keep();
+      }
+      return known.repositories;
+    } finally {
+      if (this.listing === reading) this.listing = undefined;
+    }
+  }
+
+  async readRepositories() {
     // What is installed while this reads may be missing.
     const at = this.now();
     const login = await this.login();
@@ -106,8 +165,8 @@ export class GitHub {
         repositories.set(one.id, { id: one.id, name: one.full_name, branch: one.default_branch, installation: id });
       }
     }));
-    this.known = { at, repositories };
-    return repositories;
+    const strangers = [...this.known?.strangers ?? []].filter((id) => !repositories.has(id));
+    return { at, repositories, strangers: new Set(strangers) };
   }
 
   async pages(what, path, token, read) {
