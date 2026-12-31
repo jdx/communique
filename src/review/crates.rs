@@ -314,8 +314,12 @@ fn uses_all_files(files: &BTreeMap<String, Vec<u8>>) -> bool {
         )
         .unwrap()
     });
-    static ANY: LazyLock<Regex> =
-        LazyLock::new(|| Regex::new(r"\binclude(_str|_bytes)?\b|\bpath\s*=[^=]").unwrap());
+    /// Everything else that could reach other files. A macro of another crate
+    /// could include what it gets, so paths and put together texts count too.
+    /// Comments count, because only a parser could tell them from code.
+    static ANY: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(r"\binclude(_str|_bytes)?\b|\bpath\s*(=[^=]|/[*/])|\bconcat!|\.\./").unwrap()
+    });
 
     let manifest = files
         .get("Cargo.toml")
@@ -346,12 +350,7 @@ fn uses_all_files(files: &BTreeMap<String, Vec<u8>>) -> bool {
         .iter()
         .filter(|(path, _)| path.ends_with(".rs") && !is_not_built(path))
         .any(|(_, text)| {
-            let text = String::from_utf8_lossy(text);
-            let code: Vec<&str> = text
-                .lines()
-                .filter(|line| !line.trim_start().starts_with("//"))
-                .collect();
-            let code = code.join("\n");
+            let code = String::from_utf8_lossy(text);
             let rest = PLAIN.replace_all(&code, |found: &regex::Captures<'_>| {
                 let path = found
                     .get(1)

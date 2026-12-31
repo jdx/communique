@@ -320,7 +320,7 @@ async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
     let list = "[[test]]\nname = \"data\"\npath = \"tests/data.rs\"\n";
     for code in [
         "fn a() {}\n",
-        "// This doesn't include tests/data.rs\n",
+        "// This has nothing to do with tests/data.rs\n",
         "#![doc = include_str!(\"../README.md\")]\n#[path = \"unix.rs\"]\nmod os;\n",
         "if path == other {}\n",
     ] {
@@ -335,6 +335,10 @@ async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
         "use core::include as x;\n",
         "#[path = \"../tests/data.rs\"]\nmod x;\n",
         "include_str!(\"../Cargo.lock\");\n",
+        "/*\n// */ include!(\"../tests/data.rs\");\n",
+        "#[path/**/= \"../tests/data.rs\"]\nmod x;\n",
+        "other::add!(\"../tests/data.rs\");\n",
+        "other::add!(concat!(\"../te\", \"sts/data.rs\"));\n",
     ] {
         assert_eq!(read(list, code).await, 3, "{code}");
     }
