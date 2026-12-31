@@ -532,6 +532,38 @@ async fn start_never_replaces_a_release_whose_crates_are_going_out() {
 }
 
 #[tokio::test]
+async fn start_notices_that_the_base_branch_was_rewritten() {
+    let f = Fixture::new().await;
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    let release = f.start(BUMP).await.unwrap().commit.unwrap();
+    f.open_pr("release/1.1.0", &release).await;
+
+    let work = f.work();
+    git(&work, &["reset", "-q", "--hard", "v1.0.0"]);
+    git(&work, &["push", "-q", "--force", "origin", "main"]);
+    let other = f.merge("b.txt", "b");
+    f.check(&other, Some("success")).await;
+
+    let outcome = f.start(BUMP).await.unwrap();
+    assert_eq!(outcome.status, Status::Exists);
+    assert_eq!(outcome.source, Some(source));
+    assert_eq!(outcome.commit, Some(release.clone()));
+    let err = f
+        .start_with(StartOptions {
+            version_command: Some(BUMP.into()),
+            replace: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap_err()
+        .to_string();
+    assert!(err.contains("made from the newer"), "{err}");
+    assert_eq!(f.remote("refs/heads/release/1.1.0"), release);
+}
+
+#[tokio::test]
 async fn start_replaces_a_release_that_has_a_later_commit() {
     let f = Fixture::new().await;
     let head =

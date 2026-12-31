@@ -135,7 +135,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
     // Checks can fail later on, for example when somebody repeats them. The
     // release must not lose commits because of that.
     let previous_source = match &existing {
-        Some(open) => ctx.repo.published_source(&open.pr.head.sha, &ctx.base)?,
+        Some(open) => ctx.repo.open_source(&open.pr.head.sha, &ctx.base)?,
         None => None,
     };
     if let (Some(open), Some(previous)) = (&existing, &previous_source)
@@ -292,7 +292,7 @@ fn going_out(version: &str) -> Error {
 
 fn existing_outcome(ctx: &Context, open: &OpenRelease, state: &str) -> Result<Outcome> {
     let head = &open.pr.head.sha;
-    let source = ctx.repo.published_source(head, &ctx.base)?;
+    let source = ctx.repo.open_source(head, &ctx.base)?;
     // Not a later one, for example with the checksums of the files.
     let is_release_commit = source.is_some() && ctx.repo.release_source(head)? == source;
     Ok(Outcome {

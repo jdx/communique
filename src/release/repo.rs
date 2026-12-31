@@ -341,6 +341,16 @@ impl ReleaseRepo {
         Ok(None)
     }
 
+    /// The base commit that an open release was made from. Unlike a published
+    /// release, it also counts when the base branch was rewritten since then:
+    /// otherwise nothing would notice that a new release lacks that commit.
+    pub fn open_source(&self, head: &str, base: &str) -> Result<Option<String>> {
+        match self.published_source(head, base)? {
+            Some(source) => Ok(Some(source)),
+            None => self.release_source(head),
+        }
+    }
+
     /// Merge two commits in memory. Returns the files that conflict.
     pub fn conflicts(&self, ours: &str, theirs: &str) -> Result<Vec<String>> {
         let args = [
