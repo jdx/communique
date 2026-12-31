@@ -156,7 +156,8 @@ answer that the model could give, so with less than about $1 larger parts aren't
 
 With a subscription, the limit counts at the prices of the API. The review can go over it there
 by a few answers, because `claude` asks the model again if one doesn't have the right format.
-That counts too, and no further part starts once the limit is reached.
+That counts too, and no further part starts once the limit is reached. Only what the plan's own
+limit interrupts isn't counted.
 
 If you use both ways to pay, the second takes over when credits or a limit are used up. Parts
 that are finished aren't read again. Any other error ends the review.
