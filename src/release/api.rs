@@ -422,6 +422,9 @@ impl GitHubClient {
         )?)
     }
 
+    /// Make the draft of a tag that has none. GitHub allows several drafts with
+    /// the same tag, so this asks only once, and looks for the draft if the
+    /// answer got lost.
     pub async fn create_draft(
         &self,
         tag: &str,
@@ -435,17 +438,37 @@ impl GitHubClient {
             "body": text.notes.as_deref().unwrap_or("Not published yet"),
             "draft": true,
         });
-        let (status, body) = self
-            .request(Method::POST, "/releases", Some(&payload))
-            .await?;
-        if !status.is_success() {
-            return Err(failure(
-                &format!("could not make a draft for {tag}"),
-                status,
-                &body,
-            ));
+        let what = format!("could not make a draft for {tag}");
+        let url = self.api_url("/releases");
+        let sent = self
+            .authorized(Method::POST, &url)
+            .header("Accept", "application/vnd.github+json")
+            .json(&payload)
+            .send()
+            .await;
+        let err = match sent {
+            Ok(response) => {
+                let status = response.status();
+                let body = response.json::<Value>().await;
+                match body {
+                    Ok(body) if status.is_success() => return Ok(serde_json::from_value(body)?),
+                    Err(err) if status.is_success() => Error::GitHub(format!("{what}: {err}")),
+                    body => {
+                        let err = failure(&what, status, &body.unwrap_or(Value::Null));
+                        if !status.is_server_error() {
+                            return Err(err);
+                        }
+                        err
+                    }
+                }
+            }
+            Err(err) => Error::GitHub(format!("{what}: {err}")),
+        };
+        let mut found = self.releases_for(tag).await?;
+        if found.len() == 1 && found[0].draft && found[0].target_commitish == commit {
+            return Ok(found.remove(0));
         }
-        Ok(serde_json::from_value(body)?)
+        Err(err)
     }
 
     /// Make a draft public. GitHub makes the tag in the same request.

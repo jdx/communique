@@ -62,13 +62,13 @@ pub async fn check_branch(api: &GitHubClient, target: &Target) -> Result<()> {
     match api.branch_head(&target.branch).await? {
         Some(head) if head == target.commit => Ok(()),
         Some(head) => Err(Error::Git(format!(
-            "{} is now at {}, not at the tested commit {}. Nothing was published",
+            "{} is now at {}, not at the tested commit {}. This run published nothing",
             target.branch,
             short(&head),
             short(&target.commit)
         ))),
         None => Err(Error::Git(format!(
-            "the branch {} doesn't exist. Nothing was published",
+            "the branch {} doesn't exist. This run published nothing",
             target.branch
         ))),
     }

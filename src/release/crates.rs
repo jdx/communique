@@ -266,8 +266,7 @@ impl Cargo {
             .cloned()
             .collect();
         Err(Error::Config(format!(
-            "{}. Missing on crates.io: {}.{} The GitHub release isn't public. Repeat the command \
-             to go on from here",
+            "{}. Missing on crates.io: {}.{} Repeat the command to go on from here",
             match result {
                 Err(err) => err.to_string(),
                 Ok(()) => "cargo publish finished, but not all crates arrived".into(),

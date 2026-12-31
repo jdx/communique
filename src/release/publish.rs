@@ -135,7 +135,10 @@ pub(super) async fn publish_with(
         // fails while nothing is public.
         State::Nothing => Some(api.create_draft(&target.tag, &target.commit, &text).await?),
     };
-    cargo.publish(&missing).await?;
+    cargo.publish(&missing).await.map_err(|err| match &draft {
+        Some(_) => Error::Config(format!("{err}. The GitHub release isn't public yet")),
+        None => err,
+    })?;
     if let Some(draft) = draft {
         // The crates took a while. The packslip needs no second look, because
         // the checksums cover it.
@@ -180,6 +183,12 @@ pub(super) async fn publish_with(
 }
 
 fn check_draft(release: &ReleaseInfo, files: &FileList, target: &Target) -> Result<()> {
+    if release.tag_name != target.tag {
+        return Err(Error::GitHub(format!(
+            "the draft of {} is now called {}",
+            target.tag, release.tag_name
+        )));
+    }
     if release.target_commitish != target.commit {
         return Err(Error::GitHub(format!(
             "the draft of {} is for {}, not for {}",
