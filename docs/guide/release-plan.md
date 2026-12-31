@@ -154,6 +154,8 @@ and `title` are templates: `tag = "v{{ version }}"` instead of `v{version}`.
 | `if` | A condition instead of `every` and `types`, with `days`, `commits`, `types` and `breaking` |
 
 The plan shows the last three, but doesn't decide whether a release is due.
+[`release start --if-due`](./release-branches.md#release-on-a-schedule) decides by
+`every` and `types`. With `if`, it stops with an error so far.
 
 ### `[build.<name>]`
 

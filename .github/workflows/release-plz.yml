@@ -141,53 +141,17 @@ jobs:
       issues: read
       pull-requests: read
     steps:
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      # The release being made is still a draft, so this installs the one before
+      # it: main has its version until this one is merged back.
+      - uses: $/release-notes
         with:
-          # communique finds the previous release from the earlier tags, so
-          # it needs the full history, not only the release commit.
-          fetch-depth: 0
-          ref: ${{ needs.plan.outputs.commit }}
-          persist-credentials: false
-      # Nothing is compiled in this job: with its token, a dependency's build
-      # script could publish the crate. The release being made is still a draft,
-      # so this is the one before it.
-      - name: Install the released communique
-        id: communique
+          tag: ${{ needs.plan.outputs.tag }}
+          commit: ${{ needs.plan.outputs.commit }}
+          footer: .github/release-footer.md
         env:
-          GH_TOKEN: ${{ github.token }}
-        run: |
-          INPUT_VERSION=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
-          export INPUT_VERSION
-          action/install.sh
-      - name: Write the notes
-        env:
-          COMMUNIQUE: ${{ steps.communique.outputs.path }}
-          GITHUB_TOKEN: ${{ github.token }}
           # The rule only accepts this workflow file on main.
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
-          TAG: ${{ needs.plan.outputs.tag }}
-        run: |
-          "$COMMUNIQUE" generate "$TAG" --draft "$RUNNER_TEMP/draft.json"
-          mkdir notes
-          jq -er .release_title "$RUNNER_TEMP/draft.json" > notes/title.txt
-          jq -er .release_body "$RUNNER_TEMP/draft.json" > "$RUNNER_TEMP/body.md"
-          # The notes of earlier releases are its model, so it may copy this part.
-          perl -0pe 's/\n*##\s+💚?\s*Sponsor communique\b.*\z//s' "$RUNNER_TEMP/body.md" > notes/notes.md
-          cat <<'EOF' >> notes/notes.md
-
-          ## 💚 Sponsor communique
-
-          communique is built and maintained by [@jdx](https://github.com/jdx), an open source developer at [**entire.io**](https://entire.io/), the title sponsor of his open source work.
-
-          If communique drafts your release notes or changelogs, please consider becoming an [individual or company sponsor](https://jdx.dev/sponsors.html). Your support funds ongoing development and helps keep communique fast, free, and independent.
-          EOF
-      - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
-        with:
-          name: notes
-          path: notes/*
-          if-no-files-found: error
-          retention-days: 14
 
   publish:
     name: Publish

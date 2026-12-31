@@ -137,6 +137,7 @@ async fn release(
             let options = release::StartOptions {
                 version_command: args.version_command,
                 replace: args.replace,
+                if_due: args.if_due,
                 dry_run: args.dry_run,
             };
             (release::start(&ctx, &options).await?, args.json)
@@ -148,6 +149,9 @@ async fn release(
             let options = release::FinishOptions {
                 version: args.version,
                 tested_commit: args.tested_commit,
+                wait: args
+                    .wait
+                    .then(|| std::time::Duration::from_secs(args.wait_minutes.saturating_mul(60))),
                 dry_run: args.dry_run,
             };
             (release::finish(&ctx, &options).await?, args.json)

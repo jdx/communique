@@ -154,6 +154,41 @@ impl GitHubClient {
     /// example from two events, all of them count. A commit status doesn't say
     /// which app made it, so it can't stand in for a check of a certain app.
     pub async fn check_state(&self, sha: &str, check: &Check) -> Result<CheckState> {
+        let (mut states, statuses) = self.check_states(sha, check).await?;
+        states.extend(statuses);
+        for state in [CheckState::Failed, CheckState::Pending, CheckState::Skipped] {
+            if states.contains(&state) {
+                return Ok(state);
+            }
+        }
+        Ok(if states.is_empty() {
+            CheckState::Missing
+        } else {
+            CheckState::Passed
+        })
+    }
+
+    /// Like `check_state`, but once all runs have finished, the newest one
+    /// decides. An older one may have been cancelled in favor of it. A commit
+    /// status of the same name has to pass as well.
+    pub async fn newest_check_state(&self, sha: &str, check: &Check) -> Result<CheckState> {
+        let (runs, statuses) = self.check_states(sha, check).await?;
+        if statuses.contains(&CheckState::Failed) {
+            return Ok(CheckState::Failed);
+        }
+        if runs.contains(&CheckState::Pending) || statuses.contains(&CheckState::Pending) {
+            return Ok(CheckState::Pending);
+        }
+        let newest = runs.first().or(statuses.first());
+        Ok(newest.copied().unwrap_or(CheckState::Missing))
+    }
+
+    /// States of all runs of a check, newest first, and of its commit status.
+    async fn check_states(
+        &self,
+        sha: &str,
+        check: &Check,
+    ) -> Result<(Vec<CheckState>, Vec<CheckState>)> {
         let mut path = format!(
             "/commits/{sha}/check-runs?filter=latest&check_name={}",
             encode_path(&check.name, false)
@@ -161,8 +196,10 @@ impl GitHubClient {
         if let Some(app) = check.app {
             path.push_str(&format!("&app_id={app}"));
         }
-        let runs = self.get_all(&path, Some("check_runs")).await?;
-        let mut states: Vec<_> = runs
+        let mut runs = self.get_all(&path, Some("check_runs")).await?;
+        // Ids only grow.
+        runs.sort_by_key(|run| std::cmp::Reverse(run["id"].as_u64()));
+        let runs = runs
             .iter()
             .map(|run| match run["conclusion"].as_str() {
                 None => CheckState::Pending,
@@ -177,26 +214,16 @@ impl GitHubClient {
         } else {
             Vec::new()
         };
-        states.extend(
-            statuses
-                .iter()
-                .filter(|s| s["context"] == check.name.as_str())
-                .map(|status| match status["state"].as_str() {
-                    Some("success") => CheckState::Passed,
-                    Some("pending") => CheckState::Pending,
-                    _ => CheckState::Failed,
-                }),
-        );
-        for state in [CheckState::Failed, CheckState::Pending, CheckState::Skipped] {
-            if states.contains(&state) {
-                return Ok(state);
-            }
-        }
-        Ok(if states.is_empty() {
-            CheckState::Missing
-        } else {
-            CheckState::Passed
-        })
+        let statuses = statuses
+            .iter()
+            .filter(|s| s["context"] == check.name.as_str())
+            .map(|status| match status["state"].as_str() {
+                Some("success") => CheckState::Passed,
+                Some("pending") => CheckState::Pending,
+                _ => CheckState::Failed,
+            })
+            .collect();
+        Ok((runs, statuses))
     }
 
     /// Pull requests from this repository's own branches, never from a fork.

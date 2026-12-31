@@ -180,9 +180,8 @@ workflow and the format.
 
 `communique release start` makes a release on a branch of its own, and
 `communique release finish` merges it back after publishing. The guide "Release
-Branches" describes them. There is an action for each. It installs one exact
-communiqué version and runs the command. You don't need them to generate release
-notes.
+Branches" describes them. There is an action for each, and `release-notes` writes the
+notes in between. Each installs one exact, released communiqué version.
 
 ### `release-start`
 
@@ -204,9 +203,11 @@ concurrency:
 
 jobs:
   start:
+    if: github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
       contents: read
+      actions: write # starts release.yml
     steps:
       - uses: actions/create-github-app-token@v3
         id: app
@@ -217,12 +218,20 @@ jobs:
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/communique/release-start@v1.13.0
+      - uses: jdx/communique/release-start@v1.16.0
         with:
           token: ${{ steps.app.outputs.token }}
+          if-due: ${{ github.event_name == 'schedule' }}
+          publish-workflow: release.yml
 ```
 
-**Token and permissions:** the job itself only needs `contents: read`. The `token`
+Every day this looks whether a release is due, by
+[`every` and `types`](./release-branches.md#release-on-a-schedule) in
+`communique.toml`. Starting it by hand always makes a release. Then it starts
+`release.yml`, which tests and publishes the release branch.
+
+**Token and permissions:** without `publish-workflow`, the job itself only needs
+`contents: read`. The `token`
 has to come from a GitHub App, or be a personal access token. For what the built-in `GITHUB_TOKEN`
 pushes, GitHub
 [starts no workflows](https://docs.github.com/actions/using-workflows/triggering-a-workflow#triggering-a-workflow-from-a-workflow),
@@ -237,10 +246,105 @@ workflows.
 | `version` | Exact communiqué version. The default is the version of the action, so pinning the action pins both |
 | `version-command` | Overrides `release.version_command` |
 | `replace` | `true` replaces an unpublished release even if none of its checks failed |
+| `if-due` | `true` does nothing unless a release is due |
+| `publish-workflow` | File in `.github/workflows` to start for the release branch. Needs `actions: write` |
 | `dry-run` | `true` changes nothing on GitHub |
 
 The outputs are `status`, `version`, `tag`, `branch`, `source`, `commit` and
-`pull-request`. `status` is `started`, `replaced`, `exists`, `nothing` or `dry-run`.
+`pull-request`. `status` is `started`, `replaced`, `exists`, `nothing`, `not-due` or
+`dry-run`.
+
+**The workflow that publishes** needs the trigger `workflow_dispatch` with an input
+called `branch`:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Release branch, such as release/1.3.0
+        required: true
+        type: string
+```
+
+It runs on the branch that the starting workflow runs on, usually `main`. The action uses the
+built-in token for this, so the `token` needs no access to actions. The workflow is started
+
+- when the release was started or replaced
+- when the release exists already, but only if you started the workflow by hand or
+  repeated its run. That continues a release whose publishing never started. The
+  workflow must not publish anything twice.
+
+### `release-notes`
+
+Write the notes before the release is published, and save them for the job that
+publishes:
+
+```yaml
+  notes:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      issues: read
+      pull-requests: read
+      id-token: write # signs in to Claude without a stored key
+    steps:
+      - uses: jdx/communique/release-notes@v1.16.0
+        with:
+          tag: v1.3.0
+          commit: ${{ github.sha }}
+          footer: .github/release-footer.md
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+
+  publish:
+    needs: notes
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/download-artifact@v8
+        with:
+          name: notes
+          path: notes
+      - run: |
+          gh release create "$TAG" --target "$GITHUB_SHA" \
+            --title "$(cat notes/title.txt)" --notes-file notes/notes.md
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          TAG: v1.3.0
+```
+
+The action checks out the commit with its whole history, so the job needs no
+`actions/checkout`. It would replace the files of an earlier checkout. The artifact holds
+`title.txt` and `notes.md` for 14 days. The run's summary shows the notes, and which
+commits they leave out.
+
+**Keep this job for the notes alone.** With `id-token: write`, everything that runs in it
+can sign in as your workflow. The action therefore runs only a released communiqué
+and never compiles anything.
+
+**Signing in:** set the variables of your provider with `env`, as in the
+[list below](#environment-variables). With `ANTHROPIC_API_KEY` or `OPENAI_API_KEY`, leave
+out `id-token: write`.
+
+| Input | Description |
+|-------|-------------|
+| `tag` | Tag of the release. It doesn't have to exist yet. Required |
+| `commit` | Full hash of the release commit. The default is the commit of the workflow run. If the tag exists on another commit, the step fails |
+| `package` | [Package](./configuration.md#package-releases) to write the notes for |
+| `footer` | Markdown file from the release commit to add at the end, such as a note about sponsors. If the model copied it from earlier notes, everything from its first heading on is removed first |
+| `artifact` | Name of the artifact. The default is `notes` |
+| `token` | Token for reading commits, issues and pull requests. The default is the built-in one |
+| `version` | Exact communiqué version. The default is the version of the action |
+
+The outputs are `title`, and `path` for the folder with both files.
+
+Communiqué searches the repository with [ripgrep](https://github.com/BurntSushi/ripgrep).
+Without `rg` on the runner it still writes notes, but the model can't search. Install it
+in a step before the action if you want that.
 
 ### `release-finish`
 
@@ -253,18 +357,21 @@ Merge the release back as the last job of the workflow that publishes it:
     permissions:
       contents: write
       pull-requests: write
+      checks: read # for wait
+      statuses: read # for wait
     steps:
       - uses: actions/checkout@v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      - uses: jdx/communique/release-finish@v1.13.0
+      - uses: jdx/communique/release-finish@v1.16.0
         with:
           token: ${{ github.token }}
+          wait: true
 ```
 
 **Token and permissions:** the `token` needs write access to contents and pull
-requests. The built-in one works with the permissions above. Then the merge starts
+requests. For `wait`, it also needs read access to checks and commit statuses. The built-in one works with the permissions above. Then the merge starts
 no workflows on `main`, so the merge commit gets no checks and `release-start` can't
 release it. Use the other token if nothing else is merged soon.
 
@@ -273,6 +380,8 @@ release it. Use the other token if nothing else is merged soon.
 | `token` | Token for the API. Required |
 | `version` | Exact communiqué version. The default is the version of the action |
 | `tested-commit` | Full hash of the commit whose checks passed. If the release branch is at another one, nothing is merged and the step fails. On a release branch, the default is the commit of the workflow run. Needs a communiqué newer than 1.13.0 |
+| `wait` | `true` waits until the [checks that `main` requires](./release-branches.md#wait-for-the-checks) have finished on the pull request |
+| `wait-minutes` | Give up waiting after this time. The default is 30. Give the job a longer `timeout-minutes` |
 | `release` | Version or tag to merge back. Found by itself when one release is waiting |
 | `dry-run` | `true` changes nothing on GitHub |
 

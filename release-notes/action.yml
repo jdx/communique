@@ -1,0 +1,78 @@
+name: communique release notes
+description: Write the notes of a release with communique, before it is published
+author: jdx
+
+branding:
+  icon: file-text
+  color: purple
+
+inputs:
+  tag:
+    description: Tag of the release. It doesn't have to exist yet
+    required: true
+  commit:
+    description: Full hash of the release commit (default is the commit of the workflow run)
+    default: ${{ github.sha }}
+  package:
+    description: Package from communique.toml to write the notes for, in a repository with several
+    required: false
+  footer:
+    description: Markdown file in the repository to add at the end of the notes
+    required: false
+  artifact:
+    description: Name of the workflow artifact to save the notes in
+    default: notes
+  token:
+    description: Token to read commits, issues and pull requests with
+    default: ${{ github.token }}
+  version:
+    description: Exact communique version to install, such as "1.16.0" (default is the version of this action)
+    required: false
+
+outputs:
+  title:
+    description: Title of the release
+    value: ${{ steps.run.outputs.title }}
+  path:
+    description: Folder with title.txt and notes.md
+    value: ${{ steps.run.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/notes.sh" check'
+      env:
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_COMMIT: ${{ inputs.commit }}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        # The previous release is found in the history.
+        fetch-depth: 0
+        ref: ${{ inputs.commit }}
+        persist-credentials: false
+    # A released version, never one compiled here: this job can sign in to the
+    # model, and a build script of a dependency could use that.
+    - id: install
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/install.sh"'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_VERSION: ${{ inputs.version }}
+    - id: run
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/notes.sh" write'
+      env:
+        COMMUNIQUE: ${{ steps.install.outputs.path }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        INPUT_TAG: ${{ inputs.tag }}
+        INPUT_COMMIT: ${{ inputs.commit }}
+        INPUT_PACKAGE: ${{ inputs.package }}
+        INPUT_FOOTER: ${{ inputs.footer }}
+    - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+      with:
+        name: ${{ inputs.artifact }}
+        path: ${{ steps.run.outputs.path }}/*
+        if-no-files-found: error
+        retention-days: 14
+        overwrite: true

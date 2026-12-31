@@ -930,6 +930,18 @@
                 "effect": "destructive"
               },
               {
+                "name": "if-due",
+                "usage": "--if-due",
+                "help": "Do nothing unless a release is due, by release.every and release.types in communique.toml",
+                "help_first_line": "Do nothing unless a release is due, by release.every and release.types in communique.toml",
+                "short": [],
+                "long": [
+                  "if-due"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
                 "name": "dry-run",
                 "usage": "-n --dry-run",
                 "help": "Run the version command and show the result without pushing anything",
@@ -1041,6 +1053,40 @@
                   "double_dash": "Optional",
                   "hide": false
                 }
+              },
+              {
+                "name": "wait",
+                "usage": "--wait",
+                "help": "Wait until the checks that the base branch requires have finished on the pull request",
+                "help_first_line": "Wait until the checks that the base branch requires have finished on the pull request",
+                "short": [],
+                "long": [
+                  "wait"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "wait-minutes",
+                "usage": "--wait-minutes <WAIT_MINUTES>",
+                "help": "Give up waiting after this many minutes",
+                "help_first_line": "Give up waiting after this many minutes",
+                "short": [],
+                "long": [
+                  "wait-minutes"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "WAIT_MINUTES",
+                  "usage": "<WAIT_MINUTES>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                },
+                "default": [
+                  "30"
+                ]
               },
               {
                 "name": "dry-run",

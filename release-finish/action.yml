@@ -19,6 +19,12 @@ inputs:
   tested-commit:
     description: Full hash of the commit whose checks passed. If the release branch is at another one, nothing is merged (default is the commit of the workflow run, if it runs on a release branch)
     required: false
+  wait:
+    description: Wait until the checks that the base branch requires have finished on the pull request
+    default: "false"
+  wait-minutes:
+    description: Give up waiting after this many minutes
+    default: "30"
   dry-run:
     description: Show what would happen without changing anything on GitHub
     default: "false"
@@ -66,4 +72,6 @@ runs:
         GITHUB_TOKEN: ${{ inputs.token }}
         INPUT_RELEASE: ${{ inputs.release }}
         INPUT_TESTED_COMMIT: ${{ inputs.tested-commit }}
+        INPUT_WAIT: ${{ inputs.wait }}
+        INPUT_WAIT_MINUTES: ${{ inputs.wait-minutes }}
         INPUT_DRY_RUN: ${{ inputs.dry-run }}
