@@ -64,3 +64,45 @@ async fn the_start_is_the_newest_published_release_on_another_commit() {
         ("v2".into(), commits[1].clone())
     );
 }
+
+#[test]
+fn a_dependency_only_counts_when_all_of_it_was_read() {
+    let item = |name: &str, group| changes::Item {
+        name: name.into(),
+        group,
+        note: String::new(),
+        text: String::new(),
+        lines: 0,
+    };
+    let reading = |name: &str, items, incomplete| crates::Reading {
+        package: Package {
+            name: name.into(),
+            version: "1.0.0".into(),
+            checksum: String::new(),
+        },
+        name: format!("crate {name}"),
+        items,
+        incomplete,
+    };
+    let material = Material {
+        items: vec![
+            item("main.rs", Group::Code),
+            item("crate a: x", Group::Package),
+            item("crate b: x", Group::Package),
+            item("crate b: y", Group::Package),
+            item("crate c: x", Group::Package),
+        ],
+        packages: vec![
+            reading("a", 1..2, false),
+            reading("b", 2..4, false),
+            reading("c", 4..5, true),
+        ],
+        ..Material::default()
+    };
+    let missing = [None, None, None, Some("over the cost limit".into()), None];
+    let tally = Tally::new(&material, &missing);
+    assert_eq!(tally.files, 1);
+    assert_eq!(tally.read, ["main.rs", "crate a"]);
+    assert_eq!(tally.unread, ["crate b: y (over the cost limit)"]);
+    assert_eq!(tally.packages.len(), 1);
+}

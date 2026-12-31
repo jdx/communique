@@ -20,6 +20,8 @@ many files, and it can report harmless code. A person has to decide.
 
 - all files that changed between the two commits. Workflows, build and release scripts come
   first
+- the source of new Rust dependencies from crates.io. An update is compared with the version
+  before it, and a new crate is read completely
 - hidden characters, such as those that reverse the direction of text. It finds them without
   the model
 
@@ -28,6 +30,19 @@ count, because anyone who can push could make one. Pass `--base` to start somewh
 if the project isn't on GitHub. Without any release, it reads the whole repository.
 
 You need a clone with the full history and all tags.
+
+### Dependencies
+
+The review looks for new versions in every `Cargo.lock` of the repository. It downloads their
+source from crates.io and compares it with the checksum in the lock file. Nothing in it is
+built, run or written to your disk. Two things are reported without the model:
+
+- a crate whose content doesn't match the checksum
+- a version whose checksum changed, which never happens on crates.io
+
+A dependency only counts as read if all of its files were read. So a crate with an image or a
+compiled library is always in "Not read", with the names of those files. Its other files are
+still read. The `Cargo.lock` inside of a crate is left out, because it has no effect there.
 
 ## The report
 
@@ -38,13 +53,15 @@ Its name decides the format: Markdown for `.md`, otherwise JSON.
 | Summary | How much was read, with which model, how it was paid and about what it cost |
 | Findings | `high`, `medium` or `low`, with file and line |
 | Not read | Everything that the review couldn't read, with the reason |
-| Read | All files that it has read |
+| Read | All files and dependencies that it has read |
 
 **Look at the part "Not read".** It names
 
 - files that aren't text or are too large
 - submodules, and the code of new versions of GitHub actions
-- the packages behind changed lock files. Only the lock file itself is read
+- dependencies that aren't from crates.io, such as those from Git, and the packages of other
+  lock files than `Cargo.lock`
+- crates with more than 2 MB to read
 - files that the model refused to read or left out
 - everything that didn't fit into the cost limit
 

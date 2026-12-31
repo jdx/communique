@@ -11,6 +11,7 @@ use std::sync::LazyLock;
 
 use regex::Regex;
 
+use super::crates::Reading;
 use super::report::{Finding, Severity};
 use super::text;
 use crate::error::{Error, Result};
@@ -26,6 +27,8 @@ pub enum Group {
     /// Workflows, build and release scripts.
     Release,
     Code,
+    /// Source of dependencies.
+    Package,
 }
 
 /// Something to read.
@@ -51,6 +54,10 @@ pub struct Material {
     pub read: Vec<String>,
     pub unread: Vec<String>,
     pub findings: Vec<Finding>,
+    /// Dependencies whose files are among the items.
+    pub packages: Vec<Reading>,
+    /// How many dependencies are new, also those that can't be read.
+    pub dependencies: usize,
 }
 
 pub struct Repo {
@@ -114,6 +121,17 @@ impl Repo {
         }
         let file = self.git(&["cat-file", "blob", &format!("{commit}:{path}")])?;
         Ok(Some(String::from_utf8_lossy(&file).into_owned()))
+    }
+
+    /// The paths of all files with this name in a commit.
+    pub fn files_named(&self, commit: &str, name: &str) -> Result<Vec<String>> {
+        let listed = self.git(&["ls-tree", "-r", "-z", commit])?;
+        Ok(String::from_utf8_lossy(&listed)
+            .split('\0')
+            .filter_map(|line| line.split_once('\t'))
+            .filter(|(meta, path)| meta.starts_with("100") && file_name(path) == name)
+            .map(|(_, path)| path.to_string())
+            .collect())
     }
 
     fn changes(&self, base: Option<&str>, commit: &str) -> Result<Vec<Change>> {
@@ -335,10 +353,26 @@ impl Material {
         if mode(&change.new, EXECUTABLE) && !mode(&change.old, EXECUTABLE) {
             note.push_str(", now executable");
         }
-        let diff = text::diff(old.as_deref(), new.as_deref())?;
+        self.add_text(name, group, note, old.as_deref(), new.as_deref())
+    }
+
+    /// Adds the difference between two contents.
+    pub fn add_text(
+        &mut self,
+        name: String,
+        group: Group,
+        note: String,
+        old: Option<&str>,
+        new: Option<&str>,
+    ) -> Result<()> {
+        let diff = text::diff(old, new)?;
         if let Some((line, c)) = diff.hidden {
             self.findings.push(Finding {
-                severity: Severity::High,
+                severity: match group {
+                    Group::Release | Group::Code => Severity::High,
+                    // Libraries for text have them in their tests.
+                    Group::Package => Severity::Medium,
+                },
                 path: Some(name.clone()),
                 line: Some(line),
                 text: format!(
@@ -363,7 +397,7 @@ impl Material {
     }
 }
 
-fn too_large(name: &str, size: u64) -> String {
+pub fn too_large(name: &str, size: u64) -> String {
     format!("{name} (too large: {:.1} MB)", size as f64 / 1e6)
 }
 
@@ -432,8 +466,7 @@ fn deserves_care(path: &str) -> bool {
 fn is_other_lock_file(path: &str) -> bool {
     matches!(
         file_name(path),
-        "Cargo.lock"
-            | "package-lock.json"
+        "package-lock.json"
             | "npm-shrinkwrap.json"
             | "pnpm-lock.yaml"
             | "yarn.lock"

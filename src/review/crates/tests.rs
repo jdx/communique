@@ -1,0 +1,250 @@
+use wiremock::matchers::{method, path};
+use wiremock::{Mock, MockServer, ResponseTemplate};
+
+use super::*;
+use crate::test_helpers::TempRepo;
+
+const CRATES_IO: &str = "registry+https://github.com/rust-lang/crates.io-index";
+
+/// An archive with entries whose names nothing checks.
+fn archive(entries: &[(&str, tar::EntryType, &[u8])]) -> Vec<u8> {
+    let gzip = flate2::write::GzEncoder::new(Vec::new(), flate2::Compression::fast());
+    let mut builder = tar::Builder::new(gzip);
+    for (name, kind, content) in entries {
+        let mut header = tar::Header::new_gnu();
+        header.as_old_mut().name[..name.len()].copy_from_slice(name.as_bytes());
+        header.set_entry_type(*kind);
+        header.set_size(content.len() as u64);
+        header.set_mode(0o644);
+        header.set_cksum();
+        builder.append(&header, *content).unwrap();
+    }
+    builder.into_inner().unwrap().finish().unwrap()
+}
+
+fn sum(bytes: &[u8]) -> String {
+    Sha256::digest(bytes)
+        .iter()
+        .map(|b| format!("{b:02x}"))
+        .collect()
+}
+
+fn package(name: &str, version: &str, archive: &[u8]) -> Package {
+    Package {
+        name: name.into(),
+        version: version.into(),
+        checksum: sum(archive),
+    }
+}
+
+fn lock(packages: &[(&Package, &str)]) -> String {
+    let mut text = "version = 4\n\n[[package]]\nname = \"own\"\nversion = \"1.0.0\"\n".to_string();
+    for (package, source) in packages {
+        text.push_str(&format!(
+            "\n[[package]]\nname = \"{}\"\nversion = \"{}\"\nsource = \"{source}\"\nchecksum = \"{}\"\n",
+            package.name, package.version, package.checksum
+        ));
+    }
+    text
+}
+
+async fn serve(server: &MockServer, package: &Package, archive: Vec<u8>) {
+    let (name, version) = (&package.name, &package.version);
+    Mock::given(method("GET"))
+        .and(path(format!("/{name}/{name}-{version}.crate")))
+        .respond_with(ResponseTemplate::new(200).set_body_bytes(archive))
+        .mount(server)
+        .await;
+}
+
+/// What a review finds between two lock files.
+async fn review(server: &MockServer, old: &str, new: &str) -> Material {
+    let temp = TempRepo::new();
+    temp.write_file("Cargo.lock", old);
+    temp.commit("one");
+    temp.tag("one");
+    temp.write_file("Cargo.lock", new);
+    temp.write_file("tool/Cargo.lock", new);
+    temp.commit("two");
+    let repo = Repo::new(temp.path());
+    let (one, two) = (repo.commit("one").unwrap(), repo.commit("HEAD").unwrap());
+    let mut material = Material::default();
+    add(&mut material, &repo, Some(&one), &two, &server.uri())
+        .await
+        .unwrap();
+    material
+}
+
+use tar::EntryType::{Regular, Symlink};
+
+#[tokio::test]
+async fn an_update_is_compared_and_a_new_crate_read_completely() {
+    let server = MockServer::start().await;
+    let old = archive(&[
+        ("a-1.2.0/src/lib.rs", Regular, b"one\n"),
+        ("a-1.2.0/src/same.rs", Regular, b"same\n"),
+    ]);
+    let new = archive(&[
+        ("a-1.10.0/src/lib.rs", Regular, b"one\nsteal()\n"),
+        ("a-1.10.0/src/same.rs", Regular, b"same\n"),
+        ("a-1.10.0/Cargo.lock", Regular, LOCK_FILE),
+    ]);
+    let other = archive(&[("b-0.1.0/build.rs", Regular, b"fn main() {}\n")]);
+    let (a1, a2) = (package("a", "1.2.0", &old), package("a", "1.10.0", &new));
+    let b = package("b", "0.1.0", &other);
+    serve(&server, &a1, old).await;
+    serve(&server, &a2, new).await;
+    serve(&server, &b, other).await;
+
+    let found = review(
+        &server,
+        &lock(&[(&a1, CRATES_IO)]),
+        &lock(&[(&a2, CRATES_IO), (&b, CRATES_IO)]),
+    )
+    .await;
+
+    let items: Vec<_> = found
+        .items
+        .iter()
+        .map(|item| (&*item.name, &*item.note, &*item.text))
+        .collect();
+    assert_eq!(
+        items,
+        [
+            (
+                "crate b 0.1.0: build.rs",
+                "a new dependency",
+                "   1 +fn main() {}\n"
+            ),
+            (
+                "crate a 1.10.0: src/lib.rs",
+                "changes since 1.2.0",
+                "   1  one\n   2 +steal()\n"
+            ),
+        ]
+    );
+    assert_eq!(found.packages[1].package, a2);
+    assert_eq!(found.packages[1].items, 1..2);
+    assert!(found.packages.iter().all(|reading| !reading.incomplete));
+    assert!(found.unread.is_empty() && found.findings.is_empty());
+    assert_eq!(found.dependencies, 2);
+}
+
+#[tokio::test]
+async fn a_wrong_checksum_is_a_finding() {
+    let server = MockServer::start().await;
+    let real = archive(&[("a-1.0.0/lib.rs", Regular, b"real\n")]);
+    let a = package("a", "1.0.0", &real);
+    serve(
+        &server,
+        &a,
+        archive(&[("a-1.0.0/lib.rs", Regular, b"other\n")]),
+    )
+    .await;
+    let found = review(&server, &lock(&[]), &lock(&[(&a, CRATES_IO)])).await;
+    assert_eq!(found.unread, ["crate a 1.0.0 (wrong checksum)"]);
+    assert_eq!(found.findings[0].severity, Severity::High);
+    assert!(found.items.is_empty() && found.packages.is_empty());
+}
+
+#[tokio::test]
+async fn another_checksum_for_the_same_version_is_a_finding() {
+    let server = MockServer::start().await;
+    let new = archive(&[("a-1.0.0/lib.rs", Regular, b"new\n")]);
+    let a = package("a", "1.0.0", &new);
+    let before = package("a", "1.0.0", b"something else");
+    serve(&server, &a, new).await;
+    let found = review(
+        &server,
+        &lock(&[(&before, CRATES_IO)]),
+        &lock(&[(&a, CRATES_IO)]),
+    )
+    .await;
+    assert!(found.findings[0].text.contains("another one than before"));
+    // The old one can't be downloaded, so all of the new one is read.
+    assert_eq!(found.items[0].text, "   1 +new\n");
+}
+
+#[tokio::test]
+async fn what_cannot_be_read_is_named() {
+    let server = MockServer::start().await;
+    let missing = package("missing", "1.0.0", b"");
+    let git = package("git", "1.0.0", b"");
+    let odd = archive(&[
+        ("odd-1.0.0/lib.rs", Regular, b"x\n"),
+        ("odd-1.0.0/LIB.rs", Regular, b"y\n"),
+        ("odd-1.0.0/logo.png", Regular, b"\0\0"),
+        ("odd-1.0.0/link", Symlink, b""),
+        ("../outside", Regular, b"z\n"),
+    ]);
+    let broken = b"not an archive".to_vec();
+    let (o, b) = (
+        package("odd", "1.0.0", &odd),
+        package("broken", "1.0.0", &broken),
+    );
+    Mock::given(path("/missing/missing-1.0.0.crate"))
+        .respond_with(ResponseTemplate::new(403))
+        .mount(&server)
+        .await;
+    serve(&server, &o, odd).await;
+    serve(&server, &b, broken).await;
+    let new = lock(&[
+        (&missing, CRATES_IO),
+        (&git, "git+https://example.com/git"),
+        (&o, CRATES_IO),
+        (&b, CRATES_IO),
+    ]);
+    let mut found = review(&server, "not a lock file", &new).await;
+    found.unread.sort();
+    assert_eq!(
+        found.unread,
+        [
+            "crate broken 1.0.0 (a broken or too large archive)",
+            "crate git 1.0.0 (from git+https://example.com/git, not from crates.io with a checksum)",
+            "crate missing 1.0.0 (not on crates.io)",
+            "crate odd 1.0.0: ../outside (outside the folder of the crate)",
+            "crate odd 1.0.0: LIB.rs (twice in the archive)",
+            "crate odd 1.0.0: link (not an ordinary file)",
+            "crate odd 1.0.0: logo.png (not text)",
+        ]
+    );
+    assert!(found.packages[0].incomplete);
+    assert_eq!(found.dependencies, 4);
+}
+
+#[tokio::test]
+async fn large_crates_are_named_and_not_read() {
+    let server = MockServer::start().await;
+    let text = "x\n".repeat(MAX_TEXT / 4);
+    let large = archive(&[("large-1.0.0/lib.rs", Regular, text.as_bytes())]);
+    let l = package("large", "1.0.0", &large);
+    serve(&server, &l, large).await;
+    let found = review(&server, &lock(&[]), &lock(&[(&l, CRATES_IO)])).await;
+    assert!(found.unread[0].contains("too large"), "{:?}", found.unread);
+    assert!(found.items.is_empty() && found.packages[0].incomplete);
+}
+
+#[test]
+fn an_archive_that_unpacks_to_too_much_is_refused() {
+    let zeros = vec![0; MAX_UNPACKED as usize / 2];
+    let bomb = archive(&[
+        ("a-1.0.0/one", Regular, &zeros),
+        ("a-1.0.0/two", Regular, &zeros),
+        ("a-1.0.0/three", Regular, b"x"),
+    ]);
+    let a = package("a", "1.0.0", &bomb);
+    assert!(matches!(unpack(&bomb, &a), Err(Problem::Unreadable(_))));
+}
+
+#[test]
+fn names_from_the_lock_file_cannot_leave_the_address() {
+    let mut locked = Locked {
+        name: "a".into(),
+        version: "1.0.0".into(),
+        source: Some(CRATES_IO.into()),
+        checksum: Some("a".repeat(64)),
+    };
+    assert!(locked.package().is_some());
+    locked.version = "../../x".into();
+    assert!(locked.package().is_none());
+}

@@ -7,6 +7,7 @@
 //! many CI systems.
 
 mod changes;
+mod crates;
 mod parts;
 mod payment;
 mod report;
@@ -25,7 +26,8 @@ use crate::error::{Error, Result};
 use crate::forge::{self, ForgeKind};
 use crate::github::GitHubClient;
 use crate::llm::Question;
-use changes::{Material, Repo};
+use changes::{Group, Material, Repo};
+use crates::Package;
 use parts::Part;
 use payment::Payment;
 use report::{Finding, Report, State};
@@ -123,7 +125,9 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
         ),
     }
     let settings = settings(&options, &repo, base.as_ref())?;
-    let material = repo.material(base.as_ref().map(|base| &*base.commit), &commit)?;
+    let base = base.as_ref().map(|base| &*base.commit);
+    let mut material = repo.material(base, &commit)?;
+    crates::add(&mut material, &repo, base, &commit, crates::CRATES_IO).await?;
     let model = settings.model.as_deref().unwrap_or(DEFAULT_MODEL);
     if options.dry_run {
         print_plan(model, &material);
@@ -347,16 +351,12 @@ async fn review(
             missing[item].get_or_insert(reason.clone());
         }
     }
-    let mut read = Vec::new();
-    let mut unread = Vec::new();
-    for (item, missing) in material.items.iter().zip(&missing) {
-        match missing {
-            None => read.push(item.name.clone()),
-            Some(reason) => unread.push(format!("{} ({reason})", item.name)),
-        }
-    }
-    read.extend(material.read.iter().cloned());
-    unread.extend(material.unread.iter().cloned());
+    let Tally {
+        files,
+        read,
+        unread,
+        packages,
+    } = Tally::new(&material, &missing);
 
     let failure = failure.into_inner().expect("no panics");
     let spent = budget.into_inner().expect("no panics").spent;
@@ -373,10 +373,16 @@ async fn review(
         ));
     }
     summary.push_str(&format!(
-        "Read {} of {} changed files",
-        read.len(),
-        material.names.len()
+        "Read {files} of {} changed files",
+        material.names.len() - material.packages.len()
     ));
+    if material.dependencies > 0 {
+        summary.push_str(&format!(
+            " and all of {} of {} new dependencies",
+            packages.len(),
+            material.dependencies
+        ));
+    }
     let used = payment.used();
     if !used.is_empty() {
         summary.push_str(&format!(
@@ -397,9 +403,51 @@ async fn review(
         findings,
         read,
         unread,
+        packages,
     };
     report.tidy();
     (report, failure)
+}
+
+/// What was read in the end.
+struct Tally {
+    files: usize,
+    read: Vec<String>,
+    unread: Vec<String>,
+    packages: Vec<Package>,
+}
+
+impl Tally {
+    /// `missing` says for each item why it wasn't read.
+    fn new(material: &Material, missing: &[Option<String>]) -> Self {
+        let mut tally = Self {
+            files: material.read.len(),
+            read: Vec::new(),
+            unread: Vec::new(),
+            packages: Vec::new(),
+        };
+        for (item, missing) in material.items.iter().zip(missing) {
+            match missing {
+                // Dependencies are named as a whole.
+                None if item.group == Group::Package => {}
+                None => {
+                    tally.files += 1;
+                    tally.read.push(item.name.clone());
+                }
+                Some(reason) => tally.unread.push(format!("{} ({reason})", item.name)),
+            }
+        }
+        for reading in &material.packages {
+            let complete = missing[reading.items.clone()].iter().all(Option::is_none);
+            if complete && !reading.incomplete {
+                tally.read.push(reading.name.clone());
+                tally.packages.push(reading.package.clone());
+            }
+        }
+        tally.read.extend(material.read.iter().cloned());
+        tally.unread.extend(material.unread.iter().cloned());
+        tally
+    }
 }
 
 async fn ask_part(
