@@ -205,6 +205,7 @@ async fn what_cannot_be_read_is_named() {
         ("odd-1.0.0/logo.png", Regular, b"\0\0"),
         ("odd-1.0.0/link", Symlink, b""),
         ("../outside", Regular, b"z\n"),
+        ("other-1.0.0/lib.rs", Regular, b"z\n"),
     ]);
     let broken = b"not an archive".to_vec();
     let (o, b) = (
@@ -231,10 +232,11 @@ async fn what_cannot_be_read_is_named() {
             "crate broken 1.0.0 (a broken or too large archive)",
             "crate git 1.0.0 (from git+https://example.com/git, not from crates.io with a checksum)",
             "crate missing 1.0.0 (not on crates.io)",
-            "crate odd 1.0.0: ../outside (outside the folder of the crate)",
+            "crate odd 1.0.0: ../outside (an unusual path)",
             "crate odd 1.0.0: LIB.rs (twice in the archive)",
             "crate odd 1.0.0: link (not an ordinary file)",
             "crate odd 1.0.0: logo.png (not text)",
+            "crate odd 1.0.0: other-1.0.0/lib.rs (outside the folder of the crate)",
             "the earlier packages in Cargo.lock (a link, too large, or not a valid lock file)",
         ]
     );
@@ -270,7 +272,26 @@ fn files_that_take_much_memory_are_not_read() {
 
     let empty = (0..MAX_TEXT / 100).map(|n| (format!("{n}"), Vec::new()));
     let found = compare("a", files(empty.collect()), None).unwrap();
-    assert!(size(&found) > MAX_TEXT);
+    assert!(found.items.is_empty() && found.unread.len() == 1);
+    assert!(found.unread[0].starts_with("a (too large"));
+
+    let hidden = |n| (format!("{n}"), "a\u{202E}".into());
+    let found = compare("a", files((0..200).map(hidden).collect()), None).unwrap();
+    assert_eq!((found.items.len(), found.findings.len()), (200, 100));
+    assert!(found.unread[0].contains("more than 100 files with hidden characters"));
+}
+
+#[test]
+fn two_names_for_the_same_file_are_noticed() {
+    let names = ["a-1.0.0/src/lib.rs", "a-1.0.0/src/.//lib.rs"];
+    for (first, second) in [(names[0], names[1]), (names[1], names[0])] {
+        let content = archive(&[(first, Regular, b"x"), (second, Regular, b"y")]);
+        let Ok(files) = unpack(&content, &package("a", "1.0.0", &content)) else {
+            panic!("can't be unpacked");
+        };
+        assert_eq!(files.odd, [("src/lib.rs".into(), "twice in the archive")]);
+        assert_eq!(files.files.len(), 1);
+    }
 }
 
 #[test]
