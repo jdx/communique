@@ -42,6 +42,10 @@ pub(super) struct State {
     crates_io_is_down: bool,
     /// Another job changes a file of the draft once a crate is out.
     replace_a_file_meanwhile: bool,
+    /// Somebody gives the draft another tag once a crate is out.
+    rename_meanwhile: bool,
+    /// Makes the draft, but answers with an error.
+    lose_the_new_draft: bool,
 }
 
 #[derive(Clone, Default)]
@@ -119,6 +123,9 @@ impl Respond for Responder {
             release["assets"] = json!([]);
             release["upload_url"] = json!(format!("{}/upload/{id}{{?name,label}}", state.url));
             state.releases.push(release.clone());
+            if state.lose_the_new_draft {
+                return answer(502, Value::Null);
+            }
             return answer(201, release);
         }
         let id: u64 = path.strip_prefix("/releases/").unwrap().parse().unwrap();
@@ -127,6 +134,9 @@ impl Respond for Responder {
             let crates_are_out = self.registry.join("one-1.1.0").exists();
             if state.replace_a_file_meanwhile && crates_are_out {
                 state.releases[index]["assets"][0]["digest"] = json!("sha256:0");
+            }
+            if state.rename_meanwhile && crates_are_out {
+                state.releases[index]["tag_name"] = json!("v9.9.9");
             }
             return answer(200, state.releases[index].clone());
         }
@@ -478,6 +488,7 @@ async fn a_run_that_stopped_between_two_crates_goes_on_with_the_second() {
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("Missing on crates.io: two 0.3.0"), "{err}");
     assert!(err.contains("Already public: one 1.1.0"), "{err}");
+    assert!(err.contains("The GitHub release isn't public yet"), "{err}");
     assert!(f.state().writes.is_empty(), "the release stays a draft");
 
     std::fs::remove_file(f.dir.path().join("limit")).unwrap();
@@ -509,6 +520,38 @@ async fn a_draft_that_changed_while_the_crates_went_out_stays_a_draft() {
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("has the checksum sha256:0"), "{err}");
     assert!(f.state().writes.is_empty());
+}
+
+#[tokio::test]
+async fn a_draft_that_was_renamed_while_the_crates_went_out_stays_a_draft() {
+    let f = Fixture::ready().await;
+    f.state().rename_meanwhile = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("is now called v9.9.9"), "{err}");
+    assert!(f.state().writes.is_empty());
+}
+
+#[tokio::test]
+async fn missing_crates_of_a_public_release_are_not_blamed_on_the_release() {
+    let f = Fixture::ready().await;
+    f.publish().await.unwrap();
+    std::fs::remove_file(f.dir.path().join("registry/two-0.3.0")).unwrap();
+    f.write("limit", "0");
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("Missing on crates.io: two 0.3.0"), "{err}");
+    assert!(!err.contains("isn't public"), "{err}");
+}
+
+#[tokio::test]
+async fn a_draft_whose_answer_got_lost_is_found_and_not_made_twice() {
+    let mut f = Fixture::new().await;
+    f.options.notes_file = Some(f.write("notes.md", "Text"));
+    f.state().lose_the_new_draft = true;
+    let outcome = f.publish().await.unwrap();
+    assert_eq!(outcome.status, Status::Published);
+    let state = f.state();
+    assert_eq!(state.writes, ["POST /releases", "PATCH /releases/100"]);
+    assert_eq!(state.releases.len(), 1);
 }
 
 #[tokio::test]
