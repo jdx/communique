@@ -14,4 +14,5 @@ Neither command calls a model. Both need GITHUB_TOKEN and only support GitHub.
 
 - [`communique release finish [FLAGS] [VERSION]`](/cli/release/finish.md)
 - [`communique release publish <FLAGS> <RELEASE>`](/cli/release/publish.md)
+- [`communique release stage <FLAGS> <RELEASE>`](/cli/release/stage.md)
 - [`communique release start [FLAGS]`](/cli/release/start.md)

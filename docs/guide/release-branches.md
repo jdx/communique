@@ -117,8 +117,8 @@ How you publish is up to your own workflow. It must
 - do nothing when the tag exists already, because the branch gets another push
   when somebody resolves a conflict on it
 
-`communique release publish`, described below, does the last part of that: it
-publishes the crates and makes a prepared draft public.
+Two commands do the last part of that. `communique release stage` prepares a draft while
+nothing is public, and `communique release publish` publishes the crates and that draft.
 
 [Trusted publishing](https://crates.io/docs/trusted-publishing) on crates.io works
 from a release branch too: it is set up for a repository, a workflow file and an
@@ -126,6 +126,41 @@ optional environment, not for a branch. Keep the name of the workflow file, and
 don't publish on `workflow_run` or `pull_request_target`, which
 [crates.io refuses](https://blog.rust-lang.org/2026/01/21/crates-io-development-update/).
 If you use an environment, its rules have to allow the release branches.
+
+### Prepare the draft
+
+`communique release stage` puts all files of a release into a draft on GitHub.
+Only people who can write to the repository see a draft, so everything can still be checked
+or thrown away.
+
+```sh
+communique release stage release/1.3.0 \
+  --commit "$COMMIT" \
+  --dir dist \
+  --files files.txt \
+  --packslip packslip.sigstore.json \
+  --signer .github/workflows/release.yml@refs/heads/main \
+  --title "v1.3.0: faster builds" \
+  --notes-file notes.md
+```
+
+- `--files` lists the files in `--dir`, with their checksums in the format of
+  `sha256sum`. Make the list in the job that builds the files. If a file is missing,
+  empty, changed or not in the list, nothing is uploaded.
+- `--packslip` is the signed list of the files, made with
+  [packslip](https://packslip.dev). Its signature, signer, commit and files are
+  checked. For a release without one, pass `--no-packslip`.
+- `--dry-run` checks everything and changes nothing. It also works before the packslip
+  is signed.
+- `--json` prints the result with the list of all files in the draft, for `release
+  publish --files`.
+
+After the upload, GitHub's own checksums have to match the list.
+
+**A half-filled draft is never published.** If the command stops halfway, it leaves an
+incomplete draft, which `release publish` refuses. Run `release stage` again: it
+**deletes every draft with this tag** and makes a new one. Once the release is public, it
+changes nothing and fails.
 
 ### Publish crates and a draft
 
@@ -158,7 +193,8 @@ Both lists have the format of `sha256sum`. An empty list is an error.
 
 1. The release branch is still at the commit.
 2. The tag doesn't exist yet.
-3. There is one draft for the tag, made for this commit. It has exactly the listed
+3. There is one draft for the tag, made for this commit, for example by `release
+   stage`. It has exactly the listed
    files, and GitHub's own checksums are the listed ones.
 4. The packslip is valid, has the right signer, and names this commit and these files.
 5. crates.io doesn't have these versions of the crates with other content.

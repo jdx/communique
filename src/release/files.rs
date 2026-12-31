@@ -58,8 +58,28 @@ impl FileList {
             .map(|(name, sum)| (name.as_str(), sum.as_str()))
     }
 
+    /// Add a file that isn't listed yet.
+    pub fn add(&mut self, name: &str, sum: String) -> Result<()> {
+        check_name(name)?;
+        if self.0.insert(name.to_string(), sum).is_some() {
+            return Err(Error::Parse(format!("{name} is listed twice")));
+        }
+        Ok(())
+    }
+
     pub fn len(&self) -> usize {
         self.0.len()
+    }
+}
+
+/// The same text that `sha256sum` writes.
+impl std::fmt::Display for FileList {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        let lines: Vec<_> = self
+            .iter()
+            .map(|(name, sum)| format!("{sum}  {name}"))
+            .collect();
+        f.write_str(&lines.join("\n"))
     }
 }
 
@@ -96,7 +116,7 @@ pub fn list_option(name: &str, path: Option<PathBuf>, none: bool) -> Result<Opti
             "--{name} and --no-{name} can't be used together"
         ))),
         (None, false) => Err(Error::Config(format!(
-            "pass --{name} with a list, or --no-{name}"
+            "pass --{name} with a file, or --no-{name}"
         ))),
     }
 }
@@ -115,6 +135,7 @@ mod tests {
         let list = FileList::parse(&format!("{sum}  a.tar.gz\n{sum} *b.zip\n\n")).unwrap();
         assert_eq!(list.len(), 2);
         assert_eq!(list.get("b.zip"), Some(sum.as_str()));
+        assert_eq!(list.to_string(), format!("{sum}  a.tar.gz\n{sum}  b.zip"));
 
         for bad in [
             format!("{sum}  dist/a"),

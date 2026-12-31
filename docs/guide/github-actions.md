@@ -173,7 +173,8 @@ push to the release PR.
 ## Release branches
 
 `communique release start` makes a release on a branch of its own,
-`communique release publish` publishes its crates and its draft, and
+`communique release stage` prepares its draft, `communique release publish` publishes
+its crates and that draft, and
 `communique release finish` merges it back. The guide "Release
 Branches" describes them. There is an action for each. It installs one exact
 communiqué version and runs the command. You don't need them to generate release
@@ -237,6 +238,83 @@ workflows.
 The outputs are `status`, `version`, `tag`, `branch`, `source`, `commit` and
 `pull-request`. `status` is `started`, `replaced`, `exists`, `nothing` or `dry-run`.
 
+### `release-stage`
+
+Fill the draft and sign the packslip, while nothing is public yet:
+
+```yaml
+  build:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.sums.outputs.sums }}
+    steps:
+      # ... build and pack into dist/ ...
+      - id: sums
+        run: |
+          {
+            echo 'sums<<END'
+            (cd dist && sha256sum -- *)
+            echo END
+          } >> "$GITHUB_OUTPUT"
+      - uses: actions/upload-artifact@v7
+        with:
+          name: files
+          path: dist/*
+
+  stage:
+    needs: [plan, test, build, notes]
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # the draft
+      id-token: write # signs the packslip
+      attestations: write
+    outputs:
+      files: ${{ steps.stage.outputs.files }}
+    steps:
+      - uses: jdx/communique/release-stage@v1.16.0
+        id: stage
+        with:
+          branch: ${{ inputs.branch }}
+          commit: ${{ needs.plan.outputs.commit }}
+          artifacts: files
+          files: ${{ needs.build.outputs.sums }}
+          notes: communique-notes
+          bin: mytool
+          resources: |
+            completion/bash=asset:mytool.bash
+          signer: .github/workflows/release.yml@refs/heads/main
+```
+
+The [packslip](https://packslip.dev) is a signed list of the files, their checksums and
+the programs in them. Installers such as mise check it. The action makes it with
+[`jdx/packslip`](https://github.com/jdx/packslip), and the workflow file that contains
+the job becomes its signer. No code of your repository runs in this action, so don't
+build anything in the same job: whatever runs there could sign too.
+
+| Input | Description |
+|-------|-------------|
+| `branch` | The release branch. Required |
+| `commit` | Full hash of the tested commit. The action checks it out itself. Required |
+| `artifacts` | Name or pattern of the workflow artifacts with the files. Required |
+| `files` | Checksums of exactly these files in the format of `sha256sum`. Required |
+| `notes` | Name of a workflow artifact with `title.txt` and `notes.md`. Without it, `release-publish` needs them |
+| `packslip` | `false` makes no packslip |
+| `signer` | Workflow and branch that must have signed. The default is any workflow of the repository |
+| `archives` | Files with programs in them. The default is `*.tar.gz *.tgz *.tar.xz *.tar.zst *.zip` |
+| `bin`, `resources`, `require`, `manifest`, `variants` | Passed to `jdx/packslip`. In `resources`, `asset:` takes the name of a file in the release |
+| `attest` | `false` skips GitHub's own attestation of the archives, which private repositories may not have |
+| `token` | Token for the draft. The default is the built-in one |
+| `version` | Exact communiqué version. The default is the version of the action |
+| `dry-run` | `true` checks the files and the branch, but signs nothing and makes no draft |
+
+The outputs are `status`, `version`, `tag`, `release-url` and `files`. `files` is the
+list of everything in the draft, with the packslip. Pass it to `release-publish`.
+`status` is `staged` or `dry-run`.
+
+If the step fails, repeat the job. It deletes the incomplete draft and makes a new one.
+
 ### `release-publish`
 
 Publish the crates and then the draft, once everything else is ready. The crates are
@@ -264,7 +342,7 @@ compiled in a job without any secrets:
           } >> "$GITHUB_OUTPUT"
 
   publish:
-    needs: [plan, test, crates, draft]
+    needs: [plan, test, crates, stage]
     # Shared with release-start, so that this release isn't replaced meanwhile.
     concurrency:
       group: release-branch
@@ -280,12 +358,12 @@ compiled in a job without any secrets:
           branch: ${{ inputs.branch }}
           commit: ${{ needs.plan.outputs.commit }}
           crates: ${{ needs.crates.outputs.sums }}
-          files: ${{ needs.draft.outputs.files }}
+          files: ${{ needs.stage.outputs.files }}
           signer: .github/workflows/release.yml@refs/heads/main
 ```
 
-`plan`, `test` and `draft` stand for jobs of your own: they give out the full hash of the
-release commit, test it, and make the draft with its files. Pass checksums as job
+`plan` and `test` stand for jobs of your own: they give out the full hash of the
+release commit, and test it. `stage` is the job from above. Pass checksums as job
 outputs, as here. A file that was replaced later is noticed that way.
 
 **Token and permissions:** the `token` needs write access to contents. It makes the

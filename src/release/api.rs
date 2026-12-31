@@ -1,5 +1,7 @@
 //! GitHub API calls for the release commands.
 
+use std::path::Path;
+
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
@@ -9,6 +11,9 @@ use crate::forge::encode_path;
 use crate::github::GitHubClient;
 
 const PAGE: usize = 100;
+const UPLOAD_ATTEMPTS: u32 = 4;
+/// Text of a draft that was made without release notes.
+pub const NO_NOTES: &str = "Not published yet";
 
 /// A check that has to pass, and the app that has to report it, if set.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -61,6 +66,11 @@ pub struct ReleaseInfo {
     pub target_commitish: String,
     pub html_url: String,
     #[serde(default)]
+    pub body: Option<String>,
+    /// Where files are uploaded, with a placeholder at the end.
+    #[serde(default)]
+    pub upload_url: String,
+    #[serde(default)]
     pub assets: Vec<Asset>,
 }
 
@@ -80,6 +90,19 @@ pub struct Asset {
 pub struct ReleaseText {
     pub title: Option<String>,
     pub notes: Option<String>,
+}
+
+impl ReleaseText {
+    pub fn read(title: Option<&str>, notes_file: Option<&Path>) -> Result<Self> {
+        let notes = notes_file.map(std::fs::read_to_string).transpose()?;
+        if notes.as_ref().is_some_and(|n| n.trim().is_empty()) {
+            return Err(Error::Config("the release notes are empty".into()));
+        }
+        Ok(Self {
+            title: title.filter(|t| !t.trim().is_empty()).map(String::from),
+            notes,
+        })
+    }
 }
 
 pub enum Merge {
@@ -432,7 +455,7 @@ impl GitHubClient {
             "tag_name": tag,
             "target_commitish": commit,
             "name": text.title.as_deref().unwrap_or(tag),
-            "body": text.notes.as_deref().unwrap_or("Not published yet"),
+            "body": text.notes.as_deref().unwrap_or(NO_NOTES),
             "draft": true,
         });
         let (status, body) = self
@@ -507,5 +530,76 @@ impl GitHubClient {
             ));
         }
         Ok(response.bytes().await?.to_vec())
+    }
+
+    /// Delete a draft, but never a release that became public meanwhile.
+    pub async fn delete_draft(&self, id: u64) -> Result<()> {
+        let release = self.release(id).await?;
+        if !release.draft {
+            return Err(Error::GitHub(format!(
+                "{} isn't a draft anymore",
+                release.html_url
+            )));
+        }
+        self.delete(&format!("/releases/{id}")).await
+    }
+
+    async fn delete(&self, path: &str) -> Result<()> {
+        let (status, body) = self.request(Method::DELETE, path, None).await?;
+        // An earlier attempt may have deleted it although its answer got lost.
+        if status.is_success() || status == StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        Err(failure(&format!("could not delete {path}"), status, &body))
+    }
+
+    /// Upload one file to a draft. A failed attempt can leave a part of the file
+    /// behind, which has to go before the next one.
+    pub async fn upload_asset(
+        &self,
+        release: &ReleaseInfo,
+        name: &str,
+        content: Vec<u8>,
+    ) -> Result<()> {
+        let base = release.upload_url.split('{').next().unwrap_or_default();
+        let url = format!("{base}?name={}", encode_path(name, false));
+        let mut attempt = 1;
+        loop {
+            let sent = self
+                .authorized(Method::POST, &url)
+                .header("Accept", "application/vnd.github+json")
+                .header("Content-Type", "application/octet-stream")
+                .body(content.clone())
+                .send()
+                .await;
+            let error = match sent {
+                Ok(response) if response.status().is_success() => return Ok(()),
+                Ok(response) => {
+                    let status = response.status();
+                    let body = response.json().await.unwrap_or(Value::Null);
+                    let error = failure(&format!("could not upload {name}"), status, &body);
+                    let again = status.is_server_error()
+                        || status == StatusCode::TOO_MANY_REQUESTS
+                        || status == StatusCode::UNPROCESSABLE_ENTITY;
+                    if !again {
+                        return Err(error);
+                    }
+                    error
+                }
+                Err(error) => error.into(),
+            };
+            if attempt == UPLOAD_ATTEMPTS {
+                return Err(error);
+            }
+            log::warn!("{error} (attempt {attempt})");
+            tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
+            attempt += 1;
+            for asset in self.release(release.id).await?.assets {
+                if asset.name == name {
+                    self.delete(&format!("/releases/assets/{}", asset.id))
+                        .await?;
+                }
+            }
+        }
     }
 }

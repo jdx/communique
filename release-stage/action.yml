@@ -1,0 +1,155 @@
+name: communique release stage
+description: Fill the draft of a release and sign its packslip with communique, without publishing anything
+author: jdx
+
+branding:
+  icon: package
+  color: purple
+
+inputs:
+  token:
+    description: Token with write access to contents, which is needed for drafts
+    default: ${{ github.token }}
+  branch:
+    description: Release branch, such as release/1.2.3
+    required: true
+  commit:
+    description: Full hash of the tested commit. If the branch is at another one, no draft is made
+    required: true
+  artifacts:
+    description: Workflow artifacts with the files of the release, as a name or a pattern such as release-*
+    required: true
+  files:
+    description: Exactly these files, with their checksums in the format of `sha256sum`
+    required: true
+  notes:
+    description: Workflow artifact with title.txt and notes.md for the release. Without it, release-publish needs them
+    required: false
+  packslip:
+    description: Sign a packslip, which lets installers check the release. Needs the permission `id-token` with the value `write`
+    default: "true"
+  signer:
+    description: Workflow and branch that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main (default is any workflow of this repository)
+    required: false
+  archives:
+    description: Files that contain programs, as patterns separated by spaces
+    default: "*.tar.gz *.tgz *.tar.xz *.tar.zst *.zip"
+  bin:
+    description: Programs in each archive, separated by spaces. Passed to jdx/packslip
+    required: false
+  resources:
+    description: Other things that ship with the release, one per line, such as completion/bash=asset:mytool.bash. Passed to jdx/packslip
+    required: false
+  require:
+    description: Commands that the programs need, one per line, such as bin:java@17. Passed to jdx/packslip
+    required: false
+  manifest:
+    description: Manifest in the repository for what the other inputs can't say. Passed to jdx/packslip
+    required: false
+  variants:
+    description: Variants of archives for the same platform, as FILENAME=VARIANT. Passed to jdx/packslip
+    required: false
+  attest:
+    description: Also let GitHub attest the archives. Needs the permission `attestations` with the value `write`
+    default: "true"
+  version:
+    description: Exact communique version to install, such as "1.16.0" (default is the version of this action)
+    required: false
+  dry-run:
+    description: Check the files and the release branch, but sign nothing and make no draft
+    default: "false"
+
+outputs:
+  status:
+    description: One of staged or dry-run
+    value: ${{ steps.run.outputs.status || steps.check.outputs.status }}
+  version:
+    description: Version of the release
+    value: ${{ steps.check.outputs.version }}
+  tag:
+    description: Tag that the release will get
+    value: ${{ steps.check.outputs.tag }}
+  files:
+    description: All files of the draft with their checksums, for the input of the same name of release-publish
+    value: ${{ steps.run.outputs.files }}
+  release-url:
+    description: Page of the draft on GitHub
+    value: ${{ steps.run.outputs.release-url }}
+
+runs:
+  using: composite
+  steps:
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        ref: ${{ inputs.commit }}
+        persist-credentials: false
+    - id: install
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/install.sh"'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_VERSION: ${{ inputs.version }}
+    - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        pattern: ${{ inputs.artifacts }}
+        path: ${{ runner.temp }}/communique-files
+        merge-multiple: true
+    - if: inputs.notes != ''
+      uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
+      with:
+        name: ${{ inputs.notes }}
+        path: ${{ runner.temp }}/communique-notes
+    - id: packslip-inputs
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/packslip-inputs.sh"'
+      env:
+        FILES_DIR: ${{ runner.temp }}/communique-files
+        IN_ARCHIVES: ${{ inputs.archives }}
+        IN_PACKSLIP: ${{ inputs.packslip }}
+        IN_RESOURCES: ${{ inputs.resources }}
+    # What is signed ends up in a public log, so everything else is checked first.
+    - id: check
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/run.sh" stage'
+      env:
+        COMMUNIQUE: ${{ steps.install.outputs.path }}
+        FILES_DIR: ${{ runner.temp }}/communique-files
+        GITHUB_TOKEN: ${{ inputs.token }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_COMMIT: ${{ inputs.commit }}
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_DRY_RUN: "true"
+        NOTES_DIR: ${{ inputs.notes != '' && format('{0}/communique-notes', runner.temp) || '' }}
+    # Doesn't touch the release. The next step uploads the packslip with the rest.
+    - id: packslip
+      if: inputs.dry-run != 'true' && inputs.packslip == 'true'
+      uses: jdx/packslip@a7e9e3f5f813570fac1f36705974c97199b21c0e # v1.13.0
+      with:
+        version: ${{ steps.check.outputs.version }}
+        tag: ${{ steps.check.outputs.tag }}
+        commit: ${{ inputs.commit }}
+        artifacts: ${{ steps.packslip-inputs.outputs.artifacts }}
+        bin: ${{ inputs.bin }}
+        resources: ${{ steps.packslip-inputs.outputs.resources }}
+        require: ${{ inputs.require }}
+        manifest: ${{ inputs.manifest }}
+        variants: ${{ inputs.variants }}
+        attest: ${{ inputs.attest }}
+        out: ${{ runner.temp }}/communique-packslip
+        upload: "false"
+    - id: run
+      if: inputs.dry-run != 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/run.sh" stage'
+      env:
+        COMMUNIQUE: ${{ steps.install.outputs.path }}
+        FILES_DIR: ${{ runner.temp }}/communique-files
+        GITHUB_TOKEN: ${{ inputs.token }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_COMMIT: ${{ inputs.commit }}
+        INPUT_FILES: ${{ inputs.files }}
+        INPUT_PACKSLIP: ${{ inputs.packslip }}
+        INPUT_SIGNER: ${{ inputs.signer }}
+        INPUT_DRY_RUN: ${{ inputs.dry-run }}
+        NOTES_DIR: ${{ inputs.notes != '' && format('{0}/communique-notes', runner.temp) || '' }}
+        PACKSLIP: ${{ steps.packslip.outputs.bundle }}

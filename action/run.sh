@@ -29,6 +29,12 @@ list() {
   esac
 }
 
+notes() {
+  if [[ -n ${NOTES_DIR:-} ]]; then
+    args+=(--title "$(cat "$NOTES_DIR/title.txt")" --notes-file "$NOTES_DIR/notes.md")
+  fi
+}
+
 command=$1
 args=(--json)
 flag dry-run "${INPUT_DRY_RUN:-}"
@@ -50,6 +56,25 @@ start)
     export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
   fi
   ;;
+stage)
+  dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/communique-stage.XXXXXX")
+  if [[ -z ${INPUT_FILES:-} || $INPUT_FILES == none ]]; then
+    echo "::error::files is empty. Pass the list of checksums. A release without files needs no draft, release-publish makes it"
+    exit 1
+  fi
+  list files "$INPUT_FILES"
+  args+=(--dir "$FILES_DIR" --commit "$INPUT_COMMIT")
+  if [[ -n ${PACKSLIP:-} ]]; then
+    args+=(--packslip "$PACKSLIP")
+    if [[ -n ${INPUT_SIGNER:-} ]]; then
+      args+=(--signer "$INPUT_SIGNER")
+    fi
+  elif [[ ${INPUT_PACKSLIP:-} == false ]]; then
+    args+=(--no-packslip)
+  fi
+  notes
+  args+=(-- "$INPUT_BRANCH")
+  ;;
 publish)
   dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/communique-publish.XXXXXX")
   list crates "${INPUT_CRATES:-}"
@@ -58,9 +83,7 @@ publish)
   if [[ -n ${INPUT_SIGNER:-} ]]; then
     args+=(--signer "$INPUT_SIGNER")
   fi
-  if [[ -n ${NOTES_DIR:-} ]]; then
-    args+=(--title "$(cat "$NOTES_DIR/title.txt")" --notes-file "$NOTES_DIR/notes.md")
-  fi
+  notes
   args+=(-- "$INPUT_BRANCH")
   ;;
 finish)
@@ -92,7 +115,9 @@ esac
 unset BUILT_IN_TOKEN
 
 result=$("$COMMUNIQUE" release "$command" "${args[@]}")
-jq -r '
-  to_entries[] | "\(.key | gsub("_"; "-"))=\(.value | tostring | gsub("[\r\n]"; " "))"
+# A value with several lines, such as a list of files, ends at a random word.
+jq -r --arg end "end-$RANDOM$RANDOM$RANDOM" '
+  to_entries[] | (.key | gsub("_"; "-")) as $key | (.value | tostring | gsub("\r"; " ")) as $value |
+  if $value | contains("\n") then "\($key)<<\($end)\n\($value)\n\($end)" else "\($key)=\($value)" end
 ' <<<"$result" >>"$GITHUB_OUTPUT"
 jq -r '"\(.status): \(.tag // "no release") \(.release_url // .pull_request // "")"' <<<"$result" >>"$GITHUB_STEP_SUMMARY"
