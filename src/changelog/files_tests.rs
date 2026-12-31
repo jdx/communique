@@ -665,3 +665,40 @@ fn a_name_that_is_used_again_belongs_to_another_file() {
         );
     }
 }
+
+#[test]
+fn a_correction_after_the_release_changes_nothing() {
+    let repo = repo();
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.2.0\n";
+    commit(&repo, "feat: a (#1)");
+    commit(&repo, "feat: b (#2)");
+    repo.write_file("changes/1.md", text);
+    commit_files(&repo, "docs: c (#3)");
+    repo.tag("v1.1.0");
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit_files(&repo, "chore: clean up (#4)");
+    repo.tag("v1.2.0");
+
+    let is_due = |repo: &TempRepo| {
+        let due: Vec<u64> = next(repo).removals_due.iter().map(|r| r.change).collect();
+        assert_eq!(due, [1]);
+        for (number, status) in [(1, Status::Ok), (2, Status::Failed)] {
+            let section = format!("## Changelog\n\n- Removed #{number}: Gone.\n");
+            assert_eq!(
+                run(repo, "HEAD", "feat: x", &section).status,
+                status,
+                "{number}"
+            );
+        }
+    };
+    is_due(&repo);
+    repo.write_file("changes/2.md", text);
+    for late in ["- Foo: x\n", "- Added: One.\n"] {
+        repo.write_file("changes/1.md", late);
+        commit_files(&repo, "docs: too late (#5)");
+        is_due(&repo);
+    }
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit_files(&repo, "Revert \"docs: too late\" (#6)\n\nReverts #5");
+    is_due(&repo);
+}
