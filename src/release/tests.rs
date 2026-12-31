@@ -692,6 +692,22 @@ async fn a_scheduled_release_waits_for_running_checks() {
 }
 
 #[tokio::test]
+async fn a_scheduled_release_only_fails_once_no_check_is_running() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["feat".into()]);
+    let broken = f.merge("a.txt", "a");
+    f.check(&broken, Some("failure")).await;
+    // The fix for it may still pass, so the next run looks again.
+    let fix = f.merge("b.txt", "b");
+    check_runs(&f, &fix, 1, json!([{"id": 1, "conclusion": null}])).await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::NotDue);
+
+    f.check(&fix, Some("failure")).await;
+    let error = start_if_due(&f).await.unwrap_err().to_string();
+    assert!(error.contains("none of the 2 commits"), "{error}");
+}
+
+#[tokio::test]
 async fn a_release_is_never_due_without_a_rule() {
     let f = Fixture::new().await;
     f.merge("a.txt", "a");
