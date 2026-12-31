@@ -20,6 +20,7 @@ pub mod settings;
 mod sign;
 mod stage;
 mod start;
+mod version;
 
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
@@ -58,6 +59,8 @@ pub struct ReleaseConfig {
     /// Condition instead of `every` and `types`.
     #[serde(rename = "if")]
     pub condition: Option<String>,
+    /// Lets communique choose and set the version, instead of `version_command`.
+    pub version: Option<VersionRule>,
     /// Shell command that updates the version, changelog and generated files.
     pub version_command: Option<String>,
     /// Branch that releases start from and are merged back into.
@@ -77,8 +80,23 @@ pub struct ReleaseConfig {
     pub types: Option<Vec<String>>,
 }
 
+/// How `release start` gets the next version without a command.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum VersionRule {
+    /// From the commits that change the crate, for `Cargo.toml` and `Cargo.lock`.
+    Cargo,
+}
+
 impl ReleaseConfig {
     pub fn validate(&self) -> Result<()> {
+        if self.version.is_some() && self.version_command.is_some() {
+            return Err(Error::Config(
+                "release.version and release.version_command can't be used together. Keep one of \
+                 them"
+                    .into(),
+            ));
+        }
         if self.format.is_none() && self.condition.is_some() {
             return Err(Error::Config(
                 "release.if needs `format = 0` under [release]".into(),
@@ -313,6 +331,7 @@ pub struct Access {
     api: GitHubClient,
     root: PathBuf,
     token: String,
+    forge: forge::Repo,
 }
 
 /// Everything that `start` and `finish` need to know about the repository.
@@ -321,6 +340,8 @@ pub struct Context {
     api: GitHubClient,
     repo: ReleaseRepo,
     base: String,
+    /// The repository that the changelog links to.
+    links: Option<forge::Repo>,
 }
 
 /// The API and git have to work on the same repository. Git can fetch from one
@@ -402,6 +423,7 @@ impl Access {
             api,
             root,
             token,
+            forge,
         })
     }
 }
@@ -413,7 +435,10 @@ impl Context {
         pushes: bool,
     ) -> Result<Self> {
         let access = Access::load(config_path, repo, pushes)?;
-        Self::new(access.config, access.api, access.root, Some(access.token)).await
+        let mut context =
+            Self::new(access.config, access.api, access.root, Some(access.token)).await?;
+        context.links = Some(access.forge);
+        Ok(context)
     }
 
     async fn new(
@@ -438,6 +463,7 @@ impl Context {
             api,
             repo: ReleaseRepo::new(root, token),
             base,
+            links: None,
         })
     }
 

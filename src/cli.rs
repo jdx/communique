@@ -268,7 +268,7 @@ pub enum ReleaseCommand {
 #[derive(Debug, Args)]
 #[usage(effect = "write")]
 pub struct ReleaseStart {
-    /// Shell command that updates the version and changelog (default: release.version_command in communique.toml)
+    /// Shell command that updates the version and changelog, instead of release.version or release.version_command in communique.toml
     #[usage(long)]
     pub version_command: Option<String>,
 

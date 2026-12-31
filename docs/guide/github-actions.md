@@ -247,7 +247,7 @@ workflows.
 |-------|-------------|
 | `token` | Token for the API and for pushing. Required |
 | `version` | Exact communiqué version. The default is the version of the action, so pinning the action pins both |
-| `version-command` | Overrides `release.version_command` |
+| `version-command` | Overrides `release.version` and `release.version_command` |
 | `replace` | `true` replaces an unpublished release even if none of its checks failed |
 | `if-due` | `true` does nothing unless a release is due |
 | `publish-workflow` | File in `.github/workflows` to start for the release branch. Needs `actions: write` |

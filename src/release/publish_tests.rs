@@ -477,6 +477,7 @@ done
 
     pub(super) fn access(&self) -> Access {
         Access {
+            forge: forge::Repo::github("o/r"),
             config: ReleaseConfig::default(),
             api: GitHubClient::with_base_url("t".into(), "o/r", self.server.uri()).unwrap(),
             root: self.dir.path().join("work"),

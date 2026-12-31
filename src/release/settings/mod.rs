@@ -429,7 +429,7 @@ fn read_release(section: &Section) -> Result<ReleaseRule> {
         }
         None => return Err(section.wrong_type("format", "a number", format)),
     }
-    for key in ["version_command", "base"] {
+    for key in ["version", "version_command", "base"] {
         section.str(key)?;
     }
     for key in ["labels", "checks"] {

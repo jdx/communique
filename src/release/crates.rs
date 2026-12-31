@@ -53,6 +53,14 @@ impl std::fmt::Display for Crate {
     }
 }
 
+/// A package of the workspace.
+#[derive(Debug, Deserialize)]
+pub struct Package {
+    pub name: String,
+    pub version: String,
+    pub manifest_path: PathBuf,
+}
+
 pub fn join(crates: &[Crate]) -> String {
     let names: Vec<_> = crates.iter().map(Crate::to_string).collect();
     names.join(", ")
@@ -93,25 +101,7 @@ impl Cargo {
 
     /// Find the crates of a list such as `mytool-1.2.3.crate` in the workspace.
     pub fn find(&self, list: &FileList) -> Result<Vec<Crate>> {
-        #[derive(Deserialize)]
-        struct Metadata {
-            packages: Vec<Package>,
-        }
-        #[derive(Deserialize)]
-        struct Package {
-            name: String,
-            version: String,
-        }
-        let output = self
-            .command()
-            .args(["metadata", "--no-deps", "--format-version", "1"])
-            .stderr(Stdio::inherit())
-            .output()
-            .map_err(cannot_run)?;
-        if !output.status.success() {
-            return Err(Error::Config("cargo couldn't read the workspace".into()));
-        }
-        let packages = serde_json::from_slice::<Metadata>(&output.stdout)?.packages;
+        let packages = self.packages()?;
         list.iter()
             .map(|(file, sum)| {
                 let package = packages
@@ -134,6 +124,53 @@ impl Cargo {
                 })
             })
             .collect()
+    }
+
+    /// The packages of the workspace.
+    pub fn packages(&self) -> Result<Vec<Package>> {
+        #[derive(Deserialize)]
+        struct Metadata {
+            packages: Vec<Package>,
+        }
+        let output = self
+            .command()
+            .args(["metadata", "--no-deps", "--format-version", "1"])
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(cannot_run)?;
+        if !output.status.success() {
+            return Err(Error::Config("cargo couldn't read the workspace".into()));
+        }
+        Ok(serde_json::from_slice::<Metadata>(&output.stdout)?.packages)
+    }
+
+    /// The files that the package contains.
+    pub fn files(&self) -> Result<Vec<String>> {
+        // Not every repository ignores `target`.
+        let target = tempfile::tempdir()?;
+        let output = self
+            .command()
+            // Cargo may write another Cargo.lock first, and then call that dirty.
+            .args(["package", "--list", "--allow-dirty", "--target-dir"])
+            .arg(target.path())
+            .stderr(Stdio::inherit())
+            .output()
+            .map_err(cannot_run)?;
+        if !output.status.success() {
+            return Err(Error::Config(
+                "cargo couldn't list the files of the crate".into(),
+            ));
+        }
+        let files = String::from_utf8_lossy(&output.stdout);
+        Ok(files.lines().map(|file| file.replace('\\', "/")).collect())
+    }
+
+    /// Write the version from `Cargo.toml` into `Cargo.lock`.
+    pub fn update_lock(&self) -> Result<()> {
+        run(
+            self.command().args(["update", "--workspace", "--quiet"]),
+            "cargo update --workspace",
+        )
     }
 
     /// The crates that crates.io doesn't have yet. A version that it has with
