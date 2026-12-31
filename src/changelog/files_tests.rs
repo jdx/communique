@@ -942,3 +942,48 @@ fn a_correction_that_a_revert_leaves_still_counts() {
     );
     assert_eq!(report.status, Status::Ok, "{report:?}");
 }
+
+#[test]
+fn any_revert_can_take_a_correction_back() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)\n\n## Changelog\n\n- Added: One.\n");
+    repo.write_file("changes/1.md", "None\n");
+    commit_files(&repo, "docs: b (#2)");
+    commit(&repo, "Revert \"docs: b\" (#3)\n\nReverts #2");
+    assert_eq!(body(&next(&repo)), "_No changes that users notice._\n");
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit_files(&repo, "Revert \"docs: b\" (#4)\n\nReverts #2");
+    repo.tag("v1.1.0");
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    assert_eq!(body(&release), "### Added\n\n- One. (#1)\n");
+}
+
+#[test]
+fn merging_a_revert_decides_if_a_correction_is_left() {
+    for is_kept in [true, false] {
+        let repo = repo();
+        let git = |args: &[&str]| git(repo.path(), args, None).unwrap();
+        commit(&repo, "feat: a (#1)\n\n## Changelog\n\n- Added: One.\n");
+        repo.write_file("changes/1.md", "- Added: Two.\n");
+        commit_files(&repo, "docs: b (#2)");
+        let main = git(&["branch", "--show-current"]);
+        // The branch does the opposite of the merge.
+        git(&["switch", "-q", "-c", "revert"]);
+        if is_kept {
+            git(&["rm", "-r", "-q", "changes"]);
+        }
+        commit(&repo, "Revert \"docs: b\"\n\nReverts #2");
+        git(&["switch", "-q", main.trim()]);
+        git(&["merge", "-q", "--no-ff", "--no-commit", "revert"]);
+        if is_kept {
+            repo.write_file("changes/1.md", "- Added: Two.\n");
+        } else {
+            git(&["rm", "-r", "-q", "changes"]);
+        }
+        commit_files(&repo, "Merge pull request #3 from jdx/revert");
+        repo.tag("v1.1.0");
+        let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+        let text = if is_kept { "Two" } else { "One" };
+        assert_eq!(body(&release), format!("### Added\n\n- {text}. (#1)\n"));
+    }
+}

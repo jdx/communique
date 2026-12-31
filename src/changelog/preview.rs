@@ -275,11 +275,18 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
 struct Reverts {
     /// Changes that are undone, and the change that did it.
     undone: HashMap<usize, usize>,
+    /// The same changes with every revert that counts, because there can be several.
+    all: HashMap<usize, Vec<usize>>,
     /// Reverts of nothing but these changes.
     complete: HashSet<usize>,
 }
 
 impl Reverts {
+    fn add(&mut self, target: usize, revert: usize) {
+        self.undone.insert(target, revert);
+        self.all.entry(target).or_default().push(revert);
+    }
+
     /// `changes` starts with the newest one, so a revert that is itself undone is known
     /// before its turn.
     fn find(root: &Path, changes: &[Change<'_>]) -> Result<Self> {
@@ -320,14 +327,14 @@ impl Reverts {
                 if !seen.insert(target) {
                     continue;
                 }
-                reverts.undone.insert(target, i);
+                reverts.add(target, i);
                 // What a merge brought in is gone with it.
                 let commit = changes[target].commit;
                 if commit.is_merge {
                     for sha in history::merged_commits(root, &commit.sha, parent)? {
                         match by_sha.get(sha.as_str()) {
                             Some(merged) => {
-                                reverts.undone.insert(*merged, i);
+                                reverts.add(*merged, i);
                             }
                             None => complete = false,
                         }
@@ -482,7 +489,8 @@ pub fn withdrawn(root: &Path, head: &str, added: &[(&str, &str)]) -> Result<Hash
     Ok(withdrawn)
 }
 
-/// A revert that leaves the file doesn't withdraw the correction.
+/// A revert that leaves the file doesn't withdraw the correction. Merging the revert can
+/// change what it leaves.
 fn is_withdrawn_in(
     root: &Path,
     changes: &[Change<'_>],
@@ -494,8 +502,10 @@ fn is_withdrawn_in(
     let own = changes.iter().position(|c| c.commit.sha == commit);
     let owner = owner(root, changes, commit, head)?;
     for change in own.iter().chain(&owner) {
-        if let Some(revert) = reverts.undone.get(change) {
-            let left = files::names(root, &changes[*revert].commit.sha)?;
+        for revert in reverts.all.get(change).into_iter().flatten() {
+            let revert = &changes[*revert].commit.sha;
+            let merge = history::merged_by(root, revert, head)?;
+            let left = files::names(root, merge.as_ref().unwrap_or(revert))?;
             if !left.iter().any(|name| name == path) {
                 return Ok(true);
             }
