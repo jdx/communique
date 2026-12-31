@@ -1,0 +1,29 @@
+name: Changelog
+
+# Checks the `## Changelog` section of the description. GitHub runs this for an edited
+# description only because of `edited`. There is no `concurrency`: bots edit it several
+# times in a row, and every cancelled run would look like a failed check.
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions: {}
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    permissions:
+      contents: read
+    steps:
+      # The history says what is released already.
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      # A release and not the action in this repository, which installs the version in
+      # Cargo.toml. In a release pull request, that one isn't out yet.
+      - uses: jdx/communique/changelog-check@206250942636a886375d8c8fd3118712f7b6232a # v1.16.0
+        with:
+          warn-only: true

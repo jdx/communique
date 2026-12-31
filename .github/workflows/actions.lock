@@ -3,6 +3,9 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
+    '.github/workflows/changelog.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'jdx/communique@206250942636a886375d8c8fd3118712f7b6232a'
     '.github/workflows/ci-impl.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28'
@@ -24,7 +27,6 @@ workflows:
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333'
         - 'actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9'
-        - 'jdx/communique@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8'
         - 'rust-lang/crates-io-auth-action@3268eb413133e2960fa4ae0e963ca76380c54cd9'
     '.github/workflows/release.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
@@ -36,7 +38,6 @@ workflows:
         - 'taiki-e/upload-rust-binary-action@f0d45ae91ee7b8ee928de7a9d04d893a08bcbec6'
     '.github/workflows/start-release.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
-        - 'jdx/communique@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8'
         - 'jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28'
     '.github/workflows/upgrade-fixup.yml': []
 dependencies:
@@ -104,9 +105,9 @@ dependencies:
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
-    'jdx/communique@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8':
-        ref: 'v1.14.0'
-        commit: 'sha1-dd02d6a4bfed3d703be1490f5b63f1dca68d43b8'
+    'jdx/communique@206250942636a886375d8c8fd3118712f7b6232a':
+        ref: 'v1.16.0'
+        commit: 'sha1-206250942636a886375d8c8fd3118712f7b6232a'
         owner_id: 216188
         repo_id: 1155542902
     'jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7':

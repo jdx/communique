@@ -128,6 +128,16 @@ Part of #123
   them can stand inside an entry.
 - An entry is one paragraph, without lists or empty lines inside.
 
+## Correct it after the merge
+
+Git has the description then, so editing it changes nothing. Before the release, run
+`communique changelog edit 123`, change the entries in `changes/123.md`, and open a pull
+request with that file. After the release, correct the changelog itself.
+
+If the repository keeps its entries in files, add one with a name of your own, such as
+`changes/new-installer.md`, instead of the section. It has the same lines without the
+heading.
+
 ## Check it
 
 Write the description to a file, and check it before you open or edit the pull

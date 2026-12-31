@@ -86,6 +86,9 @@ default message for squash commits. The entries are then in git.
 None
 ```
 
+The entry can also stand in [a file](#entries-in-files) that the pull request adds.
+A pull request that only changes such files needs no entry.
+
 ## Kinds
 
 | Kind | For |
@@ -152,14 +155,49 @@ communique changelog check description.md --title "fix(proxy): keep connections 
 
 `-` reads the description from standard input, and `--json` prints the result as JSON.
 
+## Entries in files
+
+After the merge, git has the description, so editing it on GitHub changes nothing. Until
+the release, correct it with a file:
+
+```sh
+communique changelog edit 123
+```
+
+This creates `changes/123.md` with the present entries of #123, or with its title if it
+has none. If the entries are in a file already, it names that file. Edit the file and commit it. It counts instead of the description, and has the
+same lines without the heading:
+
+```md
+- Changed: The macOS sandbox now blocks the Keychain.
+  Upgrade: To allow it again, set `sandbox_allow_keychain = true`.
+```
+
+`None` in the file takes the change out of the changelog. A file for something that is
+released already is an error. Correct the changelog itself then.
+
+**A file with any other name adds entries,** such as `changes/new-installer.md`. That
+helps in two cases:
+
+- **You merge without squashing,** or your forge doesn't copy the description into the
+  commit. Then each pull request adds such a file. In a merge commit, the file speaks for
+  the whole pull request, so its other commits aren't listed. After a rebase, git doesn't
+  know which commits belonged together. The file only speaks for the commit that adds it,
+  so give the others a `## Changelog` section with `None`.
+- **An entry belongs to no pull request.**
+
+Only Markdown files directly in `changes/` count, and `README.md` doesn't. After a
+release, delete the files that it had. The preview names the ones that are left.
+
 ## See the next release
 
 ```sh
 communique changelog preview
 ```
 
-This collects the entries of all commits since the last release and prints them as they
-would appear in a changelog. It changes no file:
+This collects the entries of all commits since the last release and of the files in
+`changes/`, also of those that aren't committed yet. It prints them as they would appear
+in a changelog, and changes no file:
 
 ```md
 ## [Unreleased](https://github.com/example/app/compare/v1.4.0...HEAD)
