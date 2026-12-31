@@ -353,10 +353,15 @@ impl Plan {
 
 /// Check that the settings fit each other, with a made-up version.
 pub fn check(settings: &Settings) -> Result<()> {
+    let version = "1.2.3";
+    let tag = match &settings.release.tag {
+        Some(tag) => render(&settings.source, tag, &Values::version(version, "", ""))?,
+        None => format!("v{version}"),
+    };
     let release = Release {
         project: String::new(),
-        version: "1.2.3".into(),
-        tag: "v1.2.3".into(),
+        version: version.into(),
+        tag,
         commit: "0".repeat(40),
     };
     Plan::new(settings, &release, &None).map(drop)
@@ -384,7 +389,10 @@ pub fn check_files(settings: &Settings, root: &Path, plan: &mut Plan) -> Result<
             require(path, "the file")?;
         }
     }
-    if let Some(path) = &settings.notes.footer {
+    for path in [&settings.notes.file, &settings.notes.footer]
+        .into_iter()
+        .flatten()
+    {
         require(path, "the file")?;
     }
     for publish in &settings.publishes {
@@ -684,6 +692,14 @@ fn jobs(
         };
         job.name = format!("{}-{place}", job.builds[0]);
     }
+    // One build can lead several jobs on the same runner. Its first target is in
+    // only one of them.
+    let names: Vec<_> = jobs.iter().map(|job| job.name.clone()).collect();
+    for job in &mut jobs {
+        if names.iter().filter(|name| **name == job.name).count() > 1 {
+            job.name = format!("{}-{}", job.name, job.targets[0]);
+        }
+    }
     Ok((jobs, job_of))
 }
 
@@ -731,7 +747,7 @@ fn crates(
                 return Err(source.error(
                     &package.name.span,
                     format!(
-                        "{} has `publish = false` in its Cargo.toml",
+                        "`publish` in the Cargo.toml of {} doesn't allow crates.io",
                         package.name.value
                     ),
                     "Remove it from `packages`, or allow it in the manifest.",
@@ -745,8 +761,20 @@ fn crates(
                     let values =
                         Values::version(version, "", "").set("package", &package.name.value);
                     let rendered = render(source, tag, &values)?;
-                    if rendered == release_tag
-                        || planned.iter().any(|c| c.tag.as_ref() == Some(&rendered))
+                    if rendered == release_tag {
+                        return Err(source.error(
+                            &tag.span,
+                            format!(
+                                "the tag {rendered} of {} looks like one of the release",
+                                package.name.value
+                            ),
+                            "Put the crate's name into it, such as \
+                             \"{{ package }}-v{{ version }}\".",
+                        ));
+                    }
+                    // Only real versions show whether two crates collide.
+                    if manifest.is_some()
+                        && planned.iter().any(|c| c.tag.as_ref() == Some(&rendered))
                     {
                         return Err(source.error(
                             &tag.span,

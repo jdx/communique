@@ -62,7 +62,7 @@ pub fn plan(
         together: Vec::new(),
         names: Vec::new(),
     };
-    let archives = with_defaults(settings);
+    let archives = with_defaults(settings)?;
     let mut packed = Vec::new();
     for archive in &archives {
         pack(settings, values, units, archive, &mut planned, &mut packed)?;
@@ -136,7 +136,7 @@ fn file(name: &str, kind: FileKind, from: &str) -> PlannedFile {
 }
 
 /// The archives of the file, and one for each build that none of them names.
-fn with_defaults(settings: &Settings) -> Vec<Archive> {
+fn with_defaults(settings: &Settings) -> Result<Vec<Archive>> {
     let mut archives = settings.archives.clone();
     for build in &settings.builds {
         let named = settings
@@ -151,6 +151,22 @@ fn with_defaults(settings: &Settings) -> Vec<Archive> {
             .iter()
             .any(|target| !build.bins(&build.for_target(target)).is_empty());
         if !named && has_programs {
+            // `named` leaves only archives of other builds.
+            if let Some(archive) = settings
+                .archives
+                .iter()
+                .find(|archive| archive.name.value == build.name.value)
+            {
+                return Err(settings.source.error(
+                    &archive.name.span,
+                    format!(
+                        "archive.{0} packs other builds, but not the build {0}",
+                        build.name.value
+                    ),
+                    "The archive of a build that isn't in any `builds` gets the build's name. \
+                     Add the build to `builds`, or give this archive another name.",
+                ));
+            }
             archives.push(Archive {
                 name: build.name.clone(),
                 builds: None,
@@ -161,7 +177,7 @@ fn with_defaults(settings: &Settings) -> Vec<Archive> {
             });
         }
     }
-    archives
+    Ok(archives)
 }
 
 fn pack(
@@ -583,17 +599,31 @@ fn publish(settings: &Settings, units: &[Unit], planned: &mut Files) -> Result<(
                 found = true;
             }
         }
-        // A build's own files, such as a library. An archive with the same
-        // name comes first.
+        // A build's own files, such as a library: all of them, or one by its
+        // name. An archive with the same name as the build comes first.
         if !found && kind.is_none() {
-            for unit in units.iter().filter(|u| u.build.name.value == name.value) {
+            for unit in units {
+                let whole = unit.build.name.value == name.value;
                 for result in &unit.files {
+                    if !whole && result.value != name.value {
+                        continue;
+                    }
+                    found = true;
+                    let target = Some(&unit.target.name);
+                    // Named by itself before.
+                    if planned.files.iter().any(|file| {
+                        file.kind == FileKind::Build
+                            && file.name == result.value
+                            && file.from == unit.build.name.value
+                            && file.target.as_ref() == target
+                    }) {
+                        continue;
+                    }
                     planned.files.push(PlannedFile {
                         target: Some(unit.target.name.clone()),
                         published: true,
-                        ..file(result, FileKind::Build, &name.value)
+                        ..file(result, FileKind::Build, &unit.build.name.value)
                     });
-                    found = true;
                 }
             }
         }
@@ -662,6 +692,10 @@ fn check_builds_are_used(
     for build in &settings.builds {
         let name = &build.name.value;
         let mut own = units.iter().filter(|unit| unit.build.name.value == *name);
+        let one_is_published = own
+            .clone()
+            .flat_map(|unit| &unit.files)
+            .any(|file| github.contains(&file.as_str()));
         let in_archive = archives.iter().any(|archive| match &archive.builds {
             Some(builds) => builds.iter().any(|b| b.value == *name),
             None => archive.name.value == *name,
@@ -670,6 +704,7 @@ fn check_builds_are_used(
             && !in_archive
             && !used.contains(name)
             && !github.contains(&name.as_str())
+            && !one_is_published
         {
             return Err(settings.source.error(
                 &build.name.span,

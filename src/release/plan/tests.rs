@@ -289,6 +289,141 @@ files = {files}
 }
 
 #[test]
+fn an_archive_of_other_builds_cannot_take_a_builds_name() {
+    let text = r#"
+[release]
+format = 0
+[build.tool]
+type = "command"
+command = "make tool"
+targets = ["linux-amd64"]
+bins = ["tool"]
+[build.other]
+type = "command"
+command = "make other"
+targets = ["linux-amd64"]
+bins = ["other"]
+[archive.tool]
+builds = ["other"]
+"#;
+    let error = check(&settings(text).unwrap()).unwrap_err().to_string();
+    assert!(error.contains("packs other builds"), "{error}");
+    let both = text.replace("builds = [\"other\"]", "builds = [\"other\", \"tool\"]");
+    check(&settings(&both).unwrap()).unwrap();
+}
+
+#[test]
+fn jobs_led_by_one_build_have_different_names() {
+    let plan = plan(
+        r#"
+[build.tool]
+type = "command"
+command = "make tool"
+targets = ["linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"]
+runner = "ubuntu-latest"
+bins = ["tool"]
+[build.unix]
+type = "command"
+command = "make unix"
+targets = ["linux-amd64", "linux-arm64"]
+runner = "ubuntu-latest"
+jobs = "runner"
+bins = ["unix"]
+[build.win]
+type = "command"
+command = "make win"
+targets = ["windows-amd64", "windows-arm64"]
+runner = "ubuntu-latest"
+jobs = "runner"
+bins = ["win"]
+[archive.tool]
+builds = ["tool", "unix"]
+on.windows.format = "zip"
+[archive.windows]
+builds = ["tool", "win"]
+name = "windows-{{ target }}"
+"#,
+    );
+    let mut names: Vec<_> = plan.matrix.include.iter().map(|job| &job.name).collect();
+    names.dedup();
+    assert_eq!(names.len(), 2, "{names:?}");
+    assert!(
+        names
+            .iter()
+            .all(|name| name.starts_with("tool-ubuntu-latest-")),
+        "{names:?}"
+    );
+}
+
+#[test]
+fn one_file_of_a_build_can_be_published() {
+    let text = |files: &str| {
+        format!(
+            r#"
+[build.lib]
+type = "command"
+command = "make"
+targets = ["linux-amd64"]
+files = ["tool.h", "tool.so"]
+[publish.github]
+files = {files}
+"#
+        )
+    };
+    assert_eq!(names(&plan(&text("[\"tool.h\"]"))), ["tool.h"]);
+    // Naming it twice is no reason to complain.
+    for files in ["[\"tool.h\", \"lib\"]", "[\"lib\", \"tool.h\"]"] {
+        let planned = plan(&text(files));
+        assert_eq!(names(&planned), ["tool.h", "tool.so"], "{files}");
+        assert_eq!(planned.files[0].from, "lib");
+    }
+}
+
+#[test]
+fn tags_of_crates_are_compared_with_the_real_release_tag() {
+    let text = |tag: &str| {
+        format!(
+            r#"
+[release]
+format = 0
+tag = "{tag}"
+[publish]
+github = {{}}
+crates-io.packages = [
+  {{ name = "a", tag = "v{{{{ version }}}}" }},
+  {{ name = "b", tag = "lib-{{{{ version }}}}" }},
+  {{ name = "c", tag = "lib-{{{{ version }}}}" }},
+]
+"#
+        )
+    };
+    // The versions of `b` and `c` aren't known here, so they may differ.
+    check(&settings(&text("tool-{{ version }}")).unwrap()).unwrap();
+    let error = check(&settings(&text("v{{ version }}")).unwrap()).unwrap_err();
+    assert!(error.to_string().contains("looks like one of the release"));
+
+    let manifest = |version: &str| Manifest {
+        version: version.into(),
+        publish: true,
+    };
+    let plan_with = |c: &str| {
+        let manifests = [("a", "1.0.0"), ("b", "1.0.0"), ("c", c)]
+            .map(|(name, version)| (name.to_string(), manifest(version)));
+        let release = Release {
+            project: "tool".into(),
+            version: "1.0.0".into(),
+            tag: "tool-1.0.0".into(),
+            commit: String::new(),
+        };
+        let settings = settings(&text("tool-{{ version }}")).unwrap();
+        Plan::new(&settings, &release, &Some(BTreeMap::from(manifests)))
+    };
+    assert!(plan_with("2.0.0").is_ok());
+    let error = plan_with("1.0.0").unwrap_err().to_string();
+    assert!(error.contains("used twice"), "{error}");
+}
+
+#[test]
 fn two_files_with_one_name_are_an_error() {
     let same = message(
         r#"

@@ -116,6 +116,10 @@ fn unknown_crates_and_files_are_errors() {
     assert!(unknown.contains("no crate named tol"), "{unknown}");
     let footer = error(&format!("{CONFIG}[notes]\nfooter = \"FOOTER.md\"\n"));
     assert!(footer.contains("\"FOOTER.md\" doesn't exist"), "{footer}");
+    let notes = error(&format!(
+        "{CONFIG}[notes]\nsource = \"file\"\nfile = \"NOTES.md\"\n"
+    ));
+    assert!(notes.contains("\"NOTES.md\" doesn't exist"), "{notes}");
 }
 
 #[test]
@@ -125,4 +129,18 @@ fn a_file_without_format_says_what_to_add() {
         error.contains("Add `format = 0` under [release]"),
         "{error}"
     );
+}
+
+#[test]
+fn a_crate_for_another_registry_is_an_error() {
+    for (registries, allowed) in [("\"private\"", false), ("\"private\", \"crates-io\"", true)] {
+        let repo = repo(CONFIG);
+        repo.write_file(
+            "lib/Cargo.toml",
+            &format!("[package]\nname = \"lib\"\nversion = \"1.0.0\"\npublish = [{registries}]\n"),
+        );
+        let checkout = load(&repo);
+        let plan = checkout.plan(&checkout.release(Some("2.0.0")).unwrap());
+        assert_eq!(plan.is_ok(), allowed, "{registries}");
+    }
 }

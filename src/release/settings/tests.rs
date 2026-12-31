@@ -412,6 +412,12 @@ fn other_sections_are_checked() {
             "\"external\"",
         ),
         (
+            "[sign.special]\ntype = \"external\"",
+            "special",
+            "needs `on`",
+            "windows",
+        ),
+        (
             "[notes]\nfile = \"N.md\"",
             "\"N.md\"",
             "isn't used",
@@ -450,7 +456,7 @@ fn other_sections_are_checked() {
         (
             "[publish.crates-io]\npackages = [{ name = \"a\", tag = \"v{{ version }}\" }]",
             "\"v{{ version }}\"",
-            "used twice",
+            "looks like one of the release",
             "{{ package }}",
         ),
         (

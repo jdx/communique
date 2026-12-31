@@ -200,7 +200,9 @@ impl Checkout {
             };
             let publish = match inherited("publish") {
                 Some(toml::Value::Boolean(publish)) => *publish,
-                Some(toml::Value::Array(registries)) => !registries.is_empty(),
+                Some(toml::Value::Array(registries)) => registries
+                    .iter()
+                    .any(|name| name.as_str() == Some("crates-io")),
                 _ => true,
             };
             let version = inherited("version")

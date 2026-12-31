@@ -226,8 +226,8 @@ file name. With `{ run, resource }` the packslip lists the file, too.
 
 `[sign.apple]` signs the macOS programs in archives. `identity` and `identifier` are
 required. `entitlements`, `notarize` (default: `true`), `timeout` and `archives` are
-optional. With `type = "external"`, a job of your own signs: `on` lists its targets and
-`archives` its archives.
+optional. With `type = "external"`, a job of your own signs: `on` lists its targets and is
+required, `archives` lists its archives.
 
 ### `[notes]`
 

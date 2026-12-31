@@ -61,6 +61,8 @@ pub struct Settings {
 /// When a release is due.
 #[derive(Debug, Clone, Default)]
 pub struct ReleaseRule {
+    /// Template of the release tag, when it isn't the usual one.
+    pub tag: Option<At<String>>,
     pub every: Option<At<String>>,
     pub types: Option<Vec<At<String>>>,
     pub condition: Option<At<String>>,
@@ -432,9 +434,10 @@ fn read_release(section: &Section) -> Result<ReleaseRule> {
     for key in ["labels", "checks"] {
         section.strs(key)?;
     }
-    if let Some(tag) = section.str("tag")? {
-        check_text(section, &tag, &["version"])?;
-        if tag_parts(&tag).is_none() {
+    let tag = section.str("tag")?;
+    if let Some(tag) = &tag {
+        check_text(section, tag, &["version"])?;
+        if tag_parts(tag).is_none() {
             return Err(section.error(
                 &tag.span,
                 "`release.tag` must be text with `{{ version }}` in it once",
@@ -455,6 +458,7 @@ fn read_release(section: &Section) -> Result<ReleaseRule> {
         }
     }
     let rule = ReleaseRule {
+        tag,
         every: section.str("every")?,
         types: section.some_strs("types")?,
         condition: section.str("if")?,
@@ -1216,12 +1220,11 @@ fn read_sign(name: At<String>, section: &Section) -> Result<Sign> {
             notarize,
         }));
     } else {
-        if let Some(on) = section.some_strs("on")? {
-            sign.on = on
-                .iter()
-                .map(|key| At::new(Selector::parse(key), key.span.clone()))
-                .collect();
-        }
+        sign.on = section
+            .required(section.some_strs("on")?, "on", "[\"windows\"]")?
+            .iter()
+            .map(|key| At::new(Selector::parse(key), key.span.clone()))
+            .collect();
         const APPLE: &str = "It is only for `type = \"apple\"`. With `external`, a job of your \
                              own signs.";
         section.finish(&[
