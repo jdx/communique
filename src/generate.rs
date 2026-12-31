@@ -912,50 +912,90 @@ fn is_version_like(value: &str) -> bool {
 /// The lines that can be headings, each with its place. What stands in a code block, such
 /// as the old changelog in an example, isn't one.
 fn lines_outside_code(contents: &str) -> Vec<(usize, &str)> {
-    let mut start = 0;
-    let lines: Vec<(usize, &str)> = contents
-        .split_inclusive('\n')
-        .map(|line| {
-            let line = (start, line);
-            start += line.1.len();
-            line
-        })
-        .collect();
+    let lines: Vec<&str> = contents.split_inclusive('\n').collect();
     let mut outside = Vec::with_capacity(lines.len());
+    // Where the text of the list items starts that the line is in.
+    let mut items: Vec<usize> = Vec::new();
+    let mut start = 0;
     let mut i = 0;
     while let Some(line) = lines.get(i) {
-        // One that nobody closed must not hide the rest of the changelog.
-        if let Some(length) = code_block_length(&lines[i..]) {
-            i += length;
-        } else {
-            outside.push(*line);
-            i += 1;
+        let mut length = 1;
+        let mut text = line.trim();
+        if !text.is_empty() {
+            let mut column = indent(line);
+            items.retain(|item| *item <= column);
+            let base = |items: &[usize]| items.last().copied().unwrap_or_default();
+            // More than that makes it a code block without a fence.
+            let mut is_text = column - base(&items) < 4;
+            while is_text && let Some(width) = list_marker(text) {
+                column += width;
+                items.push(column);
+                text = &text[width..];
+            }
+            if is_text && let Some(found) = fenced_lines(text, &lines[i + 1..], base(&items)) {
+                length += found;
+                is_text = false;
+            }
+            if is_text {
+                outside.push((start, *line));
+            }
         }
+        start += lines[i..i + length].iter().map(|l| l.len()).sum::<usize>();
+        i += length;
     }
     outside
 }
 
-/// How many lines the code block has that starts with the first line, if one does.
-fn code_block_length(lines: &[(usize, &str)]) -> Option<usize> {
-    let indent = |line: &str| line.len() - line.trim_start().len();
-    let first = lines.first()?.1;
-    let text = first.trim();
-    let marker = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
-    let info = text.trim_start_matches(marker);
-    let length = text.len() - info.len();
+/// The column where the text of a line starts.
+fn indent(line: &str) -> usize {
+    let spaces = line.chars().take_while(|c| matches!(c, ' ' | '\t'));
+    spaces.fold(0, |column, c| match c {
+        '\t' => column / 4 * 4 + 4,
+        _ => column + 1,
+    })
+}
+
+/// How wide the marker of a list item is, with the spaces after it.
+fn list_marker(text: &str) -> Option<usize> {
+    let rest = match text.strip_prefix(['-', '*', '+']) {
+        Some(rest) => rest,
+        None => text
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .strip_prefix(['.', ')'])
+            .filter(|_| text.starts_with(|c: char| c.is_ascii_digit()))?,
+    };
+    let spaces = rest.len() - rest.trim_start_matches(' ').len();
+    match spaces {
+        0 => None,
+        1..=4 => Some(text.len() - rest.len() + spaces),
+        _ => Some(text.len() - rest.len() + 1),
+    }
+}
+
+/// How many of the lines after `first` belong to the code block that it opens, if it opens
+/// one. `base` is where the text of its list item starts.
+fn fenced_lines(first: &str, rest: &[&str], base: usize) -> Option<usize> {
+    let marker = first.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let info = first.trim_start_matches(marker);
+    let length = first.len() - info.len();
     if length < 3 || marker == '`' && info.contains('`') {
         return None;
     }
-    for (i, (_, line)) in lines.iter().enumerate().skip(1) {
+    for (i, line) in rest.iter().enumerate() {
         let text = line.trim();
-        if text.len() >= length && text.chars().all(|c| c == marker) {
+        if text.is_empty() {
+            continue;
+        }
+        // The end of the list item ends its code block too.
+        if indent(line) < base {
+            return Some(i);
+        }
+        let is_marker = text.len() >= length && text.chars().all(|c| c == marker);
+        if is_marker && indent(line) - base < 4 {
             return Some(i + 1);
         }
-        // The end of a list item ends its code block too.
-        if !text.is_empty() && indent(line) < indent(first).min(2) {
-            return None;
-        }
     }
+    // One that nobody closed must not hide the rest of the changelog.
     None
 }
 
@@ -2037,6 +2077,18 @@ mod tests {
                 false,
             ),
             ("```a``` b\n## 2.0.0\n```", false),
+            // Up to three spaces make no difference, and more of them no fence.
+            ("   ```\n## 2.0.0\n ```", true),
+            ("    ```\n## 2.0.0\n    ```", false),
+            ("\t```\n## 2.0.0\n\t```", false),
+            ("```\n    ```\n## 2.0.0\n```", true),
+            ("    ## 0.1.0\n\n## 2.0.0", false),
+            // In a list, the text of the item is where it starts.
+            ("- ```\n  ## 2.0.0\n  ```", true),
+            ("10. New:\n\n    ```\n    ## 2.0.0\n    ```", true),
+            ("- New:\n  - Sub:\n\n    ```\n    ## 2.0.0\n    ```", true),
+            ("- New:\n  ```\n## 2.0.0", false),
+            ("- New\n\nText.\n\n  ```\n## 2.0.0\n  ```", true),
         ] {
             let text = format!("# Changelog\n\n{block}\n\n## 1.0.0\n\n- Old\n");
             let first = if is_code { "## 1.0.0" } else { "## 2.0.0" };

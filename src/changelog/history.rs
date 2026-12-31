@@ -223,11 +223,10 @@ pub fn touched(
     Ok(commits)
 }
 
-/// The commits on the main line of `head` that changed a file, the newest first. A merge
-/// counts if it brought the change.
+/// The commits of `head` that changed a file, the newest first, without merges.
 pub fn changes_of(root: &Path, base: Option<&str>, head: &str, file: &str) -> Result<Vec<String>> {
     let without = base.map(|base| format!("^{base}"));
-    let mut args = vec!["log", "--first-parent", "--format=%H", head];
+    let mut args = vec!["log", "--topo-order", "--no-merges", "--format=%H", head];
     args.extend(without.as_deref());
     args.extend(["--", file]);
     Ok(git(root, &args, None)?.lines().map(String::from).collect())

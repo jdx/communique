@@ -348,10 +348,15 @@ fn later_commits_dont_hide_the_files_of_a_release() {
     std::fs::remove_file(repo.path().join("changes/9.md")).unwrap();
     repo.commit("docs: fix the changelog");
     // Something that the release never had.
-    repo.write_file("changes/wrong.md", "- Fixed: Wrong.\n");
-    repo.commit("docs: add an entry");
-    std::fs::remove_file(repo.path().join("changes/wrong.md")).unwrap();
-    repo.commit("docs: no such thing");
+    for is_corrected in [false, true] {
+        repo.write_file("changes/wrong.md", "- Fixed: Wrong.\n");
+        repo.commit("docs: add an entry");
+        std::fs::remove_file(repo.path().join("changes/wrong.md")).unwrap();
+        if is_corrected {
+            repo.write_file(CHANGELOG, &changelog(&repo).replace("first one", "one"));
+        }
+        repo.commit("docs: no such thing");
+    }
     repo.tag("v1.1.0");
 
     let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
@@ -391,7 +396,11 @@ fn a_merge_can_bring_the_release() {
     repo.commit("docs: entry (#2)");
     let main = run(&repo, &["branch", "--show-current"]);
     run(&repo, &["switch", "-q", "-c", "release"]);
-    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    // Main never has these.
+    repo.write_file("changes/1.md", "- Added: The first one.\n");
+    repo.write_file("changes/topic.md", "- Fixed: Topic.\n");
+    repo.commit("docs: more entries");
+    write(repo.path(), "1.1.0", None, None).unwrap();
     repo.commit("chore: release v1.1.0");
     run(&repo, &["switch", "-q", main.trim()]);
     commit(&repo, "ci: b (#3)");
@@ -406,10 +415,19 @@ fn a_merge_can_bring_the_release() {
             "release",
         ],
     );
-    commit(&repo, "ci: c (#5)");
-    repo.tag("v1.1.0");
-    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
-    assert_eq!(body(&release.markdown(None)), body(&written.section));
+    for is_later in [false, true] {
+        if is_later {
+            run(&repo, &["tag", "-d", "v1.1.0"]);
+            commit(&repo, "ci: c (#5)");
+        }
+        repo.tag("v1.1.0");
+        let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+        // The entry without a number belongs to the pull request that brought it.
+        assert_eq!(
+            body(&release.markdown(None)),
+            "\n### Added\n\n- The first one. (#1)\n\n### Fixed\n\n- Topic. (#4)\n"
+        );
+    }
 }
 
 #[cfg(unix)]
