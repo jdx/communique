@@ -5,6 +5,7 @@ use std::path::Path;
 
 use serde::{Deserialize, Serialize};
 
+use super::crates::Package;
 use super::text;
 use crate::error::Result;
 
@@ -48,6 +49,9 @@ pub struct Report {
     pub findings: Vec<Finding>,
     pub read: Vec<String>,
     pub unread: Vec<String>,
+    /// Dependencies that were read completely.
+    #[serde(skip_serializing_if = "Vec::is_empty")]
+    pub packages: Vec<Package>,
 }
 
 impl Report {
@@ -174,6 +178,7 @@ mod tests {
             ],
             read: vec!["a_b.rs".into()],
             unread: vec![],
+            packages: vec![],
         }
     }
 
