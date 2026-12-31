@@ -283,7 +283,7 @@ async fn move_tags(access: &Access, target: &Target, moving: &[(&str, String)]) 
     Ok(message)
 }
 
-/// The highest finished release that a moving tag stands for, at least this one.
+/// The highest public release that a moving tag stands for, at least this one.
 async fn newest_with(
     access: &Access,
     target: &Target,
@@ -295,7 +295,7 @@ async fn newest_with(
         version.filter(|v| v.pre.is_empty())
     };
     let mut newest = (parse(&target.version), target.tag.clone());
-    for tag in access.api.tag_names().await? {
+    for tag in access.api.public_tags().await? {
         let Some(version) = access.config.version_of_tag(&tag) else {
             continue;
         };
