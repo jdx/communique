@@ -15,7 +15,7 @@ export function releaseName(ref) {
 }
 
 /** Events without inputs. The commit and the ref of such a run decide everything it does. */
-const FIXED = new Set(["push", "release", "schedule"]);
+export const FIXED = new Set(["push", "release", "schedule"]);
 
 /**
  * What a run publishes. `run` is GitHub's answer, and `stated` is what a job of this run

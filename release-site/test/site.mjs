@@ -118,11 +118,10 @@ function client() {
   async function look(path = "/") {
     const response = await fetch(origin + path);
     const html = await response.text();
-    const unescape = (value) => value.replaceAll("&quot;", '"').replaceAll("&#39;", "'").replaceAll("&amp;", "&");
     return {
       status: response.status, html, page: /data-page="([^"]+)"/.exec(html)?.[1],
       releases: [...html.matchAll(/<input type="checkbox"[^>]* value="([^"]+)"([^>]*)>/g)].map(([, value, rest]) => ({
-        key: unescape(value), reviewed: rest.includes('data-reviewed="true"'), ticked: rest.includes(" checked"),
+        key: decodeURIComponent(value), reviewed: rest.includes('data-reviewed="true"'), ticked: rest.includes(" checked"),
         problem: rest.includes("data-problem"),
       })),
     };

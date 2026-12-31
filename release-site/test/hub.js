@@ -38,6 +38,8 @@ export async function answer(hub, address, options = {}) {
   if (id) {
     const kind = body.permissions.deployments ? "write" : "read";
     if (kind === "write" && body.repository_ids?.length !== 1) return json({}, 422);
+    // Somebody repeats this run just before it gets its answer.
+    if (kind === "write" && hub.repeat) hub.repositories.flatMap(({ runs }) => runs).find((run) => run.id === hub.repeat).run_attempt = 2;
     return json({ token: `${kind}-${id}-${body.repository_ids ?? ""}` }, 201);
   }
   const [kind, installation, only] = token.split("-");

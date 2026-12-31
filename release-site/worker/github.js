@@ -200,11 +200,14 @@ export class GitHub {
     return object?.type === "commit" ? object.sha : null;
   }
 
-  /** Let the waiting jobs of a run go on, or refuse them. */
-  async answer(repository, { run, environment }, state, comment) {
+  /**
+   * Prepare to let the waiting jobs of a run go on, or to refuse them. GitHub's answer has
+   * no room for the attempt, so the caller looks once more before it calls the result.
+   */
+  async answerer(repository, { run, environment }) {
     const token = await this.newToken(repository.installation,
       { repository_ids: [repository.id], permissions: { deployments: "write" } });
-    await send(`run ${run} of ${repository.name}`,
+    return (state, comment) => send(`run ${run} of ${repository.name}`,
       `/repos/${repository.name}/actions/runs/${run}/deployment_protection_rule`, token,
       { environment_name: environment, state, comment });
   }

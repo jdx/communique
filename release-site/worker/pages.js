@@ -2,12 +2,15 @@
 // they are only ever text.
 
 import { html, textOf } from "./html.js";
+import { unlisted } from "./release.js";
 
 const many = (n, one, more = one + "s") => `${n.toLocaleString("en")} ${n === 1 ? one : more}`;
 const short = (commit) => commit.slice(0, 10);
 const github = "https://github.com/";
 const time = (at) => html`<time datetime="${new Date(at).toISOString()}">${new Date(at).toISOString().slice(0, 16).replace("T", " ")} UTC</time>`;
-const linkTo = (key) => "/release?key=" + encodeURIComponent(key);
+/** For attributes that the page's script sends back. Hidden characters have to survive. */
+const encoded = encodeURIComponent;
+const linkTo = (key) => "/release?key=" + encoded(key);
 const nameOf = (one) => html`${one.repository.name} ${one.about.name}`;
 const commitLink = (repository, commit) =>
   html`<a class="path" href="${github}${repository.name}/commit/${commit}">${short(commit)}</a>`;
@@ -49,14 +52,22 @@ const REVIEW = {
   stopped: "The review stopped without a report",
 };
 
-function reviewLine({ review }) {
+function reviewLine({ review, doubts }) {
   if (review.state !== "done") return html`<p class="careful">${REVIEW[review.state]}</p>`;
   const n = review.findings.length;
-  return html`<p class="${n ? "careful" : "meta"}">Review: ${n ? many(n, "finding") : "no findings"}</p>`;
+  const missing = [
+    review.unread.length && many(review.unread.length, "file or folder", "files or folders"),
+    doubts?.unread && many(doubts.unread, "dependency", "dependencies"),
+  ].filter(Boolean);
+  return html`<p class="${n ? "careful" : "meta"}">Review: ${n ? many(n, "finding") : "no findings"}</p>
+    ${missing.length > 0 && html`<p class="careful">The review didn't read ${missing.join(" and ")}</p>`}
+    ${doubts?.elsewhere && html`<p class="careful">The review comes from another commit of the workflow</p>`}`;
 }
 
+const some = (all) => all.slice(0, 8).join(", ") + (all.length > 8 ? ` and ${all.length - 8} more` : "");
+
 /** What deserves a look, in one line each. */
-function warnings({ found, about, vetted, problem, earlier, active }) {
+function warnings({ found, about, vetted, problem, earlier, active, doubts }) {
   const lines = [];
   const say = (text) => lines.push(html`<p class="careful">${text}</p>`);
   if (problem) return [html`<p class="bad">It can't be confirmed: ${problem}.</p>`];
@@ -64,7 +75,8 @@ function warnings({ found, about, vetted, problem, earlier, active }) {
   if (earlier?.state === "rejected") say(html`You rejected this on ${time(earlier.at)}.`);
   if (earlier?.state === "confirmed" && !active) say(html`Your confirmation of ${time(earlier.at)} doesn't cover this job.`);
   if (!found.base) say("There is no earlier release to compare with, so everything is new.");
-  else if (!found.ahead) say(html`It isn't built on top of ${found.base.name}. Something from there can be missing.`);
+  else if (found.base.kind !== "confirmed") say(html`You haven't confirmed a release here yet. This only shows what changed since the published ${found.base.name}`);
+  if (found.base && !found.ahead) say(html`It isn't built on top of ${found.base.name}. Something from there can be missing.`);
   const { files, setup, packages } = found;
   const changes = [
     files.workflows.length && many(files.workflows.length, "workflow file"),
@@ -72,8 +84,12 @@ function warnings({ found, about, vetted, problem, earlier, active }) {
   ].filter(Boolean);
   if (changes.length) say(html`Changes <b>${changes.join(" and ")}</b>`);
   if (setup?.files.length) say(html`The workflow itself comes from another commit, and changed <b>${many(setup.files.length, "file")}</b>`);
-  if (packages.added.length) say(html`New dependencies: <b>${packages.added.slice(0, 8).map(({ name }) => name).join(", ")}</b>${
-    packages.added.length > 8 && ` and ${packages.added.length - 8} more`}`);
+  if (packages.added.length) say(html`New dependencies: <b>${some(packages.added.map(({ name }) => name))}</b>`);
+  const moved = packages.updated.filter((one) => one.moved);
+  if (moved.length) say(html`From another source, or with other contents: <b>${some(moved.map(({ name }) => name))}</b>`);
+  const more = unlisted(found);
+  if (more.length) say(html`Can change dependencies that aren't listed here: <b>${some(more.map(({ path }) => path))}</b>`);
+  if (doubts.calls.length) say(html`Calls <b>${some(doubts.calls)}</b>, which can be something else each time`);
   const removed = vetted.unknown.filter((one) => one.removed);
   if (removed.length) say(html`Contains <b>${removed.map(({ name, version }) => `${name} ${version}`).join(", ")}</b>, which you took off the list of vetted versions`);
   if (found.without.length) say(`${many(found.without.length, "commit")} came without a merged pull request`);
@@ -83,13 +99,13 @@ function warnings({ found, about, vetted, problem, earlier, active }) {
 
 const size = ({ found }) => found && html`<span class="meta">${found.base
   ? `${many(found.commits, "commit")} and ${many(found.pulls.length, "pull request")} since ${found.base.name}, ${
-    found.base.kind === "confirmed" ? "which you confirmed last" : "the newest release. You haven't confirmed any yet"}`
+    found.base.kind === "confirmed" ? "which you confirmed last" : "the newest release"}`
   : many(found.files.count, "file")}</span>`;
 
 function entry(one, i) {
   const { key, about, repository, waits, found } = one;
   const id = `release-${i}`;
-  return html`<li class="pull pick"><input type="checkbox" id="${id}" value="${key}" data-reviewed="${String(one.review.state === "done")}"${
+  return html`<li class="pull pick"><input type="checkbox" id="${id}" value="${encoded(key)}" data-reviewed="${String(one.review.state === "done")}"${
     one.problem && html` data-problem`}${!one.closely && html` checked`}><div>
     <label for="${id}"><span class="what">${nameOf(one)}</span><br>${size(one)}</label>
     ${warnings(one)}
@@ -137,6 +153,7 @@ function reviewSection(one) {
   const { review } = one;
   if (review.state === "none") return html`<section><h2>Review</h2><p>There is none for this commit.</p></section>`;
   return html`<section><h2>Review</h2>${review.state !== "done" && html`<p class="careful">${REVIEW[review.state]}.</p>`}
+    ${one.doubts?.unread > 0 && html`<p class="careful">It didn't read ${many(one.doubts.unread, "dependency", "dependencies")} that aren't on your list of vetted versions.</p>`}
     ${review.summary && html`<pre class="said">${review.summary}</pre>`}
     ${review.findings?.length > 0 && html`<ul class="rows">${review.findings.map(({ severity, text, path, line }) => html`<li>
       <b class="${SEVERITY[severity]}">${severity}</b> ${path && html`<span class="path">${path}${line && `:${line}`}</span>`}<pre class="said">${text}</pre></li>`)}</ul>`}
@@ -201,7 +218,7 @@ export function releasePage(env, { page, release: one }) {
       started by ${event}${actor && ` of ${actor}`} on ${branch}</span><br><span class="meta">Its title says: <bdi>${title}</bdi></span></li>`)}</ul>
       ${!waits.length && html`<p>None waits now.</p>`}</section>
     ${names}
-    <input type="checkbox" value="${one.key}" data-reviewed="${String(one.review.state === "done")}"${one.problem && html` data-problem`}${!waits.length && html` data-over`} checked hidden>
+    <input type="checkbox" value="${encoded(one.key)}" data-reviewed="${String(one.review.state === "done")}"${one.problem && html` data-problem`}${!waits.length && html` data-over`} checked hidden>
     ${(waits.length > 0 || active) && dock(page)}</div>`);
 }
 
@@ -214,7 +231,7 @@ export function vettedPage({ versions, count, repositories }, search) {
     <ul class="rows">${versions.map(({ name, version, checksum, state, origin, at, releases }) => html`<li class="vetted"><div>
       <span class="path">${name} ${version}</span> <span class="${state === "removed" ? "careful" : "meta"}">${STATES[state]} ${time(at)}, ${origin}</span>
       ${state === "removed" && html`<p>${releases.length ? html`Releases that you confirmed with it: <b>${releases.map((one) => `${one.repository} ${one.name}`).join(", ")}</b>` : "No release that you confirmed contains it."}</p>`}</div>
-      ${state !== "removed" && html`<button data-take-off="${JSON.stringify({ name, version, checksum })}">Take off</button>`}</li>`)}</ul>
+      ${state !== "removed" && html`<button data-take-off="${encoded(JSON.stringify({ name, version, checksum }))}">Take off</button>`}</li>`)}</ul>
     ${versions.length === 300 && html`<p class="note">Only the first 300 are shown. Search for a name.</p>`}
     ${!versions.length && html`<p>There is none${search && " with this name"}.</p>`}
     <section><h2>Starting point</h2><p>You can add what the newest release of a repository contains, so that the first review doesn't read everything. These versions are marked as not reviewed.</p>

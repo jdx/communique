@@ -52,16 +52,28 @@ export function unique(all) {
     a.name < b.name ? -1 : a.name > b.name ? 1 : a.version < b.version ? -1 : a.version > b.version ? 1 : 0);
 }
 
-/** What `after` has that `before` hasn't. Packages of the repository itself don't count. */
+/** A source without the part that names a revision. */
+const place = (source) => source.replace(/[?#].*$/, "");
+
+/**
+ * What `after` has that `before` hasn't. Packages of the repository itself don't count.
+ * `moved` marks an updated one that comes from somewhere else now, or has other contents
+ * under the same version.
+ */
 export function changed(before, after) {
   const foreign = (all) => all.filter(({ source }) => source);
   const ids = new Set(foreign(before).map(idOf));
   const names = new Map();
-  for (const { name, version } of foreign(before)) names.set(name, [...names.get(name) ?? [], version]);
+  for (const one of foreign(before)) names.set(one.name, [...names.get(one.name) ?? [], one]);
   const added = [], updated = [];
   for (const one of foreign(after)) {
     if (ids.has(idOf(one))) continue;
-    if (names.has(one.name)) updated.push({ ...one, before: names.get(one.name) });
+    const old = names.get(one.name);
+    if (old) {
+      const same = old.filter(({ source }) => place(source) === place(one.source));
+      updated.push({ ...one, before: old.map(({ version }) => version),
+        moved: !same.length || same.some(({ version }) => version === one.version) });
+    }
     else added.push(one);
   }
   const kept = new Set(foreign(after).map(({ name }) => name));

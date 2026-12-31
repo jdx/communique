@@ -23,6 +23,10 @@ const run = (id, change = {}) => ({ id, head_sha: M, environments: ["release"], 
 const answers = async () => (await site.hub()).answers.map(({ run, state }) => `${run} ${state}`);
 const add = (...runs) => site.hub((hub) => hub.repositories[0].runs.push(...runs));
 const state = (change, body = statement) => site.job("/api/v1/releases", body, change);
+/** As if the owner had confirmed 1.2.2 two days ago. */
+const confirmed = (id = 1, name = "example/widget", sha = LAST, version = "1.2.2") => site.test("sql", ["INSERT INTO decisions " +
+  "(confirmation, state, repository, repository_name, sha, name, program, only, reviewed, waits, at) VALUES ('', 'confirmed', ?, ?, ?, ?, ?, NULL, 1, '[]', ?)",
+id, name, sha, version, M, Date.now() - 2 * DAY]);
 
 test("a job waits until its release is confirmed", async () => {
   assert.equal((await state()).status, 201);
@@ -72,13 +76,11 @@ test("without its webhook, a later job is found by the alarm", async () => {
 test("another commit waits again", async () => {
   await state();
   await site.decide();
-  // The branch was replaced, and the run repeated.
-  await site.hub((hub) => {
-    hub.repositories[0].refs["heads/release/1.2.3"] = OTHER;
-    Object.assign(hub.repositories[0].runs[0], { status: "waiting", run_attempt: 2, environments: ["release"] });
-  });
-  assert.equal((await state({ run_attempt: "2" }, { ...statement, commit: OTHER })).status, 201);
-  await site.webhook(site.asks(7));
+  // The branch was replaced, and a new run started.
+  await site.hub((hub) => { hub.repositories[0].refs["heads/release/1.2.3"] = OTHER; });
+  await add(run(11));
+  assert.equal((await state({ run_id: "11" }, { ...statement, commit: OTHER })).status, 201);
+  await site.webhook(site.asks(11));
   // The same release, started by a changed workflow of main.
   await site.hub((hub) => { hub.repositories[0].refs["heads/release/1.2.3"] = R; });
   await add(run(8, { head_sha: M2 }));
@@ -157,6 +159,127 @@ test("what strangers installed isn't listed or answered", async () => {
   assert.deepEqual(await site.test("sql", ["SELECT * FROM waits WHERE repository = 3"]), []);
 });
 
+test("a repeated run can't state another commit", async () => {
+  await state();
+  await site.decide();
+  // Only the failed jobs are repeated. They still publish what the first attempt has found out.
+  await site.hub((hub) => {
+    hub.repositories[0].refs["heads/release/1.2.3"] = OTHER;
+    Object.assign(hub.repositories[0].runs[0], { status: "waiting", run_attempt: 2, environments: ["release"] });
+  });
+  assert.match((await state({ run_attempt: "2" }, { ...statement, commit: OTHER })).error, /Start a new one/);
+  assert.equal((await state({ run_attempt: "2" }, { commit: LAST, ref: "refs/tags/v1.2.2" })).status, 409);
+});
+
+test("a run that publishes its own commit can't state another one", async () => {
+  await add(run(8, { event: "push", head_sha: M }));
+  assert.equal((await state({ run_id: "8", event_name: "push" })).status, 409);
+  assert.equal((await state({ run_id: "8", event_name: "push" }, { commit: M, ref: "refs/heads/main" })).status, 201);
+});
+
+test("a release that was rejected later isn't what the next one is compared with", async () => {
+  await confirmed();
+  await state();
+  await site.decide();
+  const key = /href="(\/release\?key=[^"]+)"/.exec((await site.look()).html)[1];
+  await add(run(8));
+  await site.hub((hub) => { hub.repositories[0].refs["heads/release/1.2.4"] = OTHER; });
+  await state({ run_id: "8" }, { commit: OTHER, ref: "refs/heads/release/1.2.4" });
+  assert.match((await site.look()).html, /since 1\.2\.3, which you confirmed last/);
+  await site.decide("reject", { shown: await site.look(key) });
+  assert.match((await site.look()).html, /since 1\.2\.2, which you confirmed last/);
+});
+
+test("only a calm release with a complete review is ticked", async () => {
+  await confirmed();
+  await state();
+  const ticked = async (change) => {
+    await site.test("ahead", 1000);
+    await site.job("/api/v1/reports", review(change));
+    const { html, releases } = await site.look();
+    return [releases[0].ticked, html];
+  };
+  assert.equal((await ticked())[0], true);
+  for (const [change, line] of [
+    [{ unread: ["tests/data.bin"] }, /The review didn't read 1 file or folder/],
+    [{ packages: [] }, /The review didn't read 1 dependency/],
+    [{ findings: [{ severity: "low", text: "Look" }] }, /1 finding/],
+  ]) {
+    const [is, html] = await ticked(change);
+    assert.equal(is, false);
+    assert.match(html, line);
+  }
+  await ticked();
+  await site.hub((hub) => { hub.repositories[0].runs[0].referenced_workflows = [
+    { path: "example/widget/.github/workflows/publish.yml@refs/heads/main", sha: M },
+    { path: `example/shared/.github/workflows/a.yml@${OTHER}`, sha: OTHER }]; });
+  assert.equal((await site.look()).releases[0].ticked, true);
+  await site.hub((hub) => { hub.repositories[0].runs[0].referenced_workflows.push({ path: "example/shared/.github/workflows/b.yml@v1", sha: OTHER }); });
+  const shown = await site.look();
+  assert.equal(shown.releases[0].ticked, false);
+  assert.match(shown.html, /Calls <b>example\/shared\/\.github\/workflows\/b\.yml@v1<\/b>/);
+  await site.hub((hub) => { hub.repositories[0].runs[0].referenced_workflows = []; });
+  // A review from a workflow that isn't the one that waits.
+  await site.test("sql", ["UPDATE reports SET origin = json_set(origin, '$.program', ?)", OTHER]);
+  const other = await site.look();
+  assert.equal(other.releases[0].ticked, false);
+  assert.match(other.html, /comes from another commit of the workflow/);
+});
+
+test("a review that arrives during the passkey prompt stops the confirmation", async () => {
+  await state();
+  const finish = async (action) => {
+    const question = await (await site.start(await site.look(), action)).json();
+    await site.test("ahead", 1000);
+    await site.job("/api/v1/reports", review({ summary: "Something else" }));
+    return (await site.post("/confirm/finish", { id: question.id, credential: credential(question.options) })).json();
+  };
+  assert.match((await finish("confirm-unreviewed")).error, /review has changed/);
+  assert.match((await finish("confirm")).error, /review has changed/);
+  assert.deepEqual(await site.test("sql", ["SELECT * FROM decisions"]), []);
+  assert.deepEqual(await answers(), []);
+});
+
+test("a run that is repeated just before the answer doesn't get it", async () => {
+  await site.webhook(site.asks(7));
+  const shown = await site.look();
+  await site.hub((hub) => { hub.repeat = 7; });
+  const { outcomes } = await site.decide("confirm-unreviewed", { shown });
+  assert.equal(outcomes[0].jobs[0].state, "gone");
+  assert.deepEqual(await answers(), []);
+});
+
+test("a second environment of a run is found without its webhook", async () => {
+  await site.test("settings", { ENVIRONMENTS: "release,docs" });
+  await state();
+  await site.webhook(site.asks(7));
+  await site.hub((hub) => { hub.repositories[0].runs[0].environments.push("docs"); });
+  await site.look();
+  assert.deepEqual((await site.test("sql", ["SELECT environment FROM waits ORDER BY environment"])).map(({ environment }) => environment), ["docs", "release"]);
+  await site.test("settings", { ENVIRONMENTS: "release" });
+});
+
+test("a tag with hidden characters can be rejected", async () => {
+  await add(run(8, { event: "push", head_branch: "v1.2.3\u200b" }));
+  await site.hub((hub) => { hub.repositories[0].runs.shift(); });
+  const shown = await site.look();
+  assert.match(shown.html, /1\.2\.3⟨U\+200B⟩/);
+  assert.equal((await site.decide("reject", { shown })).status, 200);
+});
+
+test("changes that are too long are left out, and the packages stay", async () => {
+  await state();
+  await site.hub((hub) => {
+    const [widget] = hub.repositories;
+    const many = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`.github/workflows/${i}.yml`, `${i}`]));
+    Object.assign(widget.trees[R], many);
+    widget.compare[`${LAST}...${R}`].patches = Object.fromEntries(Object.keys(many).map((path) => [path, "+".repeat(19_000)]));
+  });
+  await site.job("/api/v1/reports", review());
+  assert.equal((await site.decide("confirm")).status, 200);
+  assert.equal((await site.test("sql", ["SELECT * FROM vetted"])).length, 1);
+});
+
 test("a review has to be finished for a confirmation with one", async () => {
   await state();
   let shown = await site.look();
@@ -174,7 +297,7 @@ test("a review has to be finished for a confirmation with one", async () => {
   assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
   await site.job("/api/v1/reports", review());
   shown = await site.look();
-  assert.ok(shown.releases[0].reviewed && shown.releases[0].ticked);
+  assert.ok(shown.releases[0].reviewed);
   // Another report that the page didn't show.
   await site.test("ahead", 1000);
   await site.job("/api/v1/reports", review({ summary: "Something else" }));
@@ -300,13 +423,12 @@ test("only what the page showed can be confirmed", async () => {
   assert.equal((await site.start(shown, "confirm-unreviewed", [])).status, 422);
   assert.equal((await site.start({ page: "unknown" }, "confirm-unreviewed", [key])).status, 422);
   assert.equal((await site.start(shown, "approve", [key])).status, 422);
-  // The run is about another commit by the time that the passkey answers.
-  await site.hub((hub) => {
-    hub.repositories[0].refs["heads/release/1.2.3"] = OTHER;
-    hub.repositories[0].runs[0].run_attempt = 2;
-  });
-  await state({ run_attempt: "2" }, { ...statement, commit: OTHER });
-  const { outcomes } = await site.decide("confirm-unreviewed", { shown });
+  // The run says that it is about something else by the time that the passkey answers.
+  await add(run(8));
+  await site.hub((hub) => { hub.repositories[0].runs.shift(); });
+  const unknown = await site.look();
+  await state({ run_id: "8" });
+  const { outcomes } = await site.decide("confirm-unreviewed", { shown: unknown });
   assert.equal(outcomes[0].jobs[0].state, "gone");
   assert.deepEqual(await answers(), []);
 });

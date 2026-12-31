@@ -24,7 +24,7 @@ function repository(id, name, { version, last, packages, before, change = {}, ma
       Object.keys(change).map((path) => [path, "@@ -1 +1,2 @@\n-one\n+two\n+three"])) } },
     pulls: Object.fromEntries(pulls.map(([number, title]) => [sha(name + number), title ? [{ number, title }] : []])),
     runs: [{ id: id * 100, head_sha: program, environments: ["release"], display_title: "Publish release" }],
-    demo: { release, program, version },
+    demo: { release, program, version, last, old, packages },
   };
 }
 
@@ -53,16 +53,20 @@ export async function report(site, hub) {
       sha: program, workflow_sha: program, job_workflow_sha: program, workflow_ref: file, job_workflow_ref: file });
   };
   for (const one of hub.repositories) {
-    const { release: commit, version } = one.demo;
+    const { release: commit, version, last, old } = one.demo;
+    // The owner has confirmed the last release.
+    await site.test("sql", ["INSERT INTO decisions (confirmation, state, repository, repository_name, sha, name, program, only, reviewed, waits, at) " +
+      "VALUES ('', 'confirmed', ?, ?, ?, ?, ?, NULL, 1, '[]', ?)", one.id, one.name, old, last, old, Date.now() - 9 * 24 * 60 * 60 * 1000]);
     await send(one, "/api/v1/releases", { commit, ref: `refs/heads/release/${version}` });
     await send(one, "/api/v1/reports", { kind: "notes", commit, state: "done", title: `${version}: smaller fixes`,
       text: "### Fixed\n\n- Say which file couldn't be read\n- Close files that aren't used anymore" });
   }
+  const versions = (all) => Object.entries(all).map(([name, version]) => ({ name, version, checksum: checksum(name, version) }));
   const review = (one, more) => send(one, "/api/v1/reports", { kind: "review", commit: one.demo.release, state: "done",
-    summary: "Read all changed files. No sign of malware.", read: ["src/", ".github/", "scripts/"], ...more });
+    summary: "Read all changed files. No sign of malware.", read: ["src/", ".github/", "scripts/"],
+    packages: versions(one.demo.packages), ...more });
   await review(widget, { summary: "Read all changed files. One thing deserves a look.", unread: ["tests/fixtures/archive.bin (not text)"],
-    findings: [{ severity: "medium", path: "scripts/publish.sh", line: 12, text: "The script now downloads a file from downloads.example.net and doesn't check its checksum." }],
-    packages: [{ name: "tokio", version: "1.52.1", checksum: checksum("tokio", "1.52.1") }] });
+    findings: [{ severity: "medium", path: "scripts/publish.sh", line: 12, text: "The script now downloads a file from downloads.example.net and doesn't check its checksum." }], });
   await review(sprocket);
   await send(gadget, "/api/v1/reports", { kind: "review", commit: gadget.demo.release, state: "running" });
 }
