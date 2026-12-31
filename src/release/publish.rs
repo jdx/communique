@@ -135,51 +135,40 @@ pub(super) async fn publish_with(
         // fails while nothing is public.
         State::Nothing => Some(api.create_draft(&target.tag, &target.commit, &text).await?),
     };
-    cargo.publish(&missing).await.map_err(|err| match &draft {
-        Some(_) => Error::Config(format!("{err}. The GitHub release isn't public yet")),
-        None => err,
-    })?;
-    if let Some(draft) = draft {
-        // The crates took a while. The packslip needs no second look, because
-        // the checksums cover it.
-        let draft = api.release(draft.id).await?;
-        check_draft(&draft, &files, &target)?;
-        let release = if draft.draft {
-            // GitHub would keep the tag and publish whatever it points to.
-            if let Some(head) = api.tag_head(&target.tag).await? {
-                return Err(Error::GitHub(format!(
-                    "something else made the tag {} at {} while this command ran, so the release \
-                     is still a draft. Delete the tag if it is a mistake, and repeat the command",
-                    target.tag,
-                    short(&head)
-                )));
-            }
-            api.publish_draft_release(&draft, &target.commit, target.is_prerelease(), &text)
+    // From here on, something may be public, so every error says what.
+    let mut crates_are_out = false;
+    let result = async {
+        cargo.publish(&missing).await?;
+        crates_are_out = crate_files.is_some();
+        match &draft {
+            Some(draft) => publish_draft(api, draft.id, &files, &target, &text)
                 .await
-                .map_err(|err| {
-                    Error::GitHub(format!(
-                        "{err}.{} Repeat the command to go on from here",
-                        if crate_files.is_some() {
-                            " Its crates are public."
-                        } else {
-                            ""
-                        }
-                    ))
-                })?
-        } else {
-            // Somebody has published it by hand meanwhile.
-            draft
-        };
-        let tagged = api.tag_head(&target.tag).await?;
-        if release.draft || tagged.as_deref() != Some(&target.commit) {
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+    .await;
+    match result {
+        Ok(Some(release)) => outcome.release_url = Some(release.html_url),
+        Ok(None) => {}
+        Err(err) => {
+            let release = match &draft {
+                None => "The GitHub release is public.",
+                Some(draft) => match api.release(draft.id).await {
+                    Ok(release) if release.draft => "The GitHub release is still a draft.",
+                    Ok(_) => "The GitHub release is public.",
+                    Err(_) => "It is unknown whether the GitHub release is public.",
+                },
+            };
             return Err(Error::GitHub(format!(
-                "the release {} is public, but its tag points to {}, not to {}",
-                target.tag,
-                tagged.as_deref().unwrap_or("nothing"),
-                target.commit
+                "{err}\n{}{release} Once the cause is fixed, repeat the command to go on from here",
+                if crates_are_out {
+                    "The crates are public. "
+                } else {
+                    ""
+                }
             )));
         }
-        outcome.release_url = Some(release.html_url);
     }
     outcome.message = format!(
         "Published {}{}: {}",
@@ -192,6 +181,44 @@ pub(super) async fn publish_with(
         outcome.release_url.as_deref().unwrap_or_default()
     );
     Ok(outcome)
+}
+
+/// The crates took a while, so the draft is checked once more. The packslip
+/// needs no second look, because the checksums cover it.
+async fn publish_draft(
+    api: &GitHubClient,
+    id: u64,
+    files: &FileList,
+    target: &Target,
+    text: &ReleaseText,
+) -> Result<ReleaseInfo> {
+    let mut release = api.release(id).await?;
+    check_draft(&release, files, target)?;
+    // Otherwise somebody has published it by hand meanwhile.
+    if release.draft {
+        // GitHub would keep the tag and publish whatever it points to.
+        if let Some(head) = api.tag_head(&target.tag).await? {
+            return Err(Error::GitHub(format!(
+                "something else made the tag {} at {} while this command ran. Delete the tag \
+                 if it is a mistake",
+                target.tag,
+                short(&head)
+            )));
+        }
+        release = api
+            .publish_draft_release(&release, &target.commit, target.is_prerelease(), text)
+            .await?;
+    }
+    let tagged = api.tag_head(&target.tag).await?;
+    if tagged.as_deref() != Some(&target.commit) {
+        return Err(Error::GitHub(format!(
+            "the tag {} points to {}, not to {}",
+            target.tag,
+            tagged.as_deref().unwrap_or("nothing"),
+            target.commit
+        )));
+    }
+    Ok(release)
 }
 
 fn check_draft(release: &ReleaseInfo, files: &FileList, target: &Target) -> Result<()> {
