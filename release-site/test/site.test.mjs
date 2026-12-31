@@ -50,6 +50,31 @@ test("a job is found without its webhook", async () => {
   assert.equal((await site.look()).releases.length, 1);
 });
 
+test("only repositories where something happened are searched", async () => {
+  await site.hub((hub) => {
+    for (let id = 1000; id < 1250; id++) {
+      hub.repositories.push({ id, name: `example/other-${id}`, installation: hub.repositories[0].installation, runs: [], refs: {}, trees: {}, compare: {}, releases: [] });
+    }
+  });
+  const { html, releases } = await site.look();
+  assert.equal(releases.length, 1);
+  assert.match(html, /example\/other-1249/);
+  const { searched } = await site.hub();
+  assert.ok(!searched.some((name) => name.startsWith("example/other-")), searched.join());
+});
+
+test("a job is found by its statement, or by a webhook that failed", async () => {
+  await site.hub((hub) => { hub.repositories[0].silent = true; });
+  assert.equal((await site.look()).releases.length, 0);
+  await site.hub((hub) => { hub.lost = [{ event: "deployment_protection_rule", repository_id: 1 }, { event: "ping", repository_id: null }]; });
+  assert.equal((await site.look()).releases.length, 1);
+  await site.test("sql", ["DELETE FROM waits"]);
+  await site.hub((hub) => { hub.lost = []; });
+  assert.equal((await site.look()).releases.length, 0);
+  await state();
+  assert.equal((await site.look()).releases.length, 1);
+});
+
 test("one confirmation lets further jobs of the commit through, and repeated ones", async () => {
   await state();
   await site.decide();

@@ -502,7 +502,7 @@ open `http://localhost:8896`.
 | | |
 |---|---|
 | The site says `Not available` | You aren't signed in through Access, `OWNER` is another address, or `ORIGIN` isn't the address in your browser |
-| A job waits but isn't listed | Load the page again. It then also asks GitHub itself. If it still isn't there, check that the App is installed in this repository, its account is in `ACCOUNTS`, and the environment is in `ENVIRONMENTS` |
+| A job waits but isn't listed | Load the page again. It then also asks GitHub itself, about repositories that stated a release in the last 30 days or are in the App's newest webhooks. If it still isn't there, repeat the webhook in the App's settings under **Advanced**, and check that the App is installed in this repository, its account is in `ACCOUNTS`, and the environment is in `ENVIRONMENTS` |
 | GitHub shows failed webhooks | `403`: the secrets don't match. A page of Cloudflare: `/webhook` isn't public in Access. You can see and repeat them in the App's settings under **Advanced** |
 | A job can't state its release | The answer says why. Usually [the workflow can't send anything](#which-workflows-can-send-something), such as one of another branch, the App isn't installed in the repository, or the job has no `id-token: write` |
 | The page shows no review, but one was sent | Another run has sent it. The review has to be a job of the workflow that waits |

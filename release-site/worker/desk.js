@@ -18,6 +18,8 @@ import { environments } from "./settings.js";
 initSync({ module: wasm });
 
 const MINUTE = 60_000;
+/** GitHub gives up on a job that has waited for 30 days. */
+const LONGEST_WAIT = 30 * DAY;
 /** The largest value that a row can have is 2 MB. */
 const MAX_ROW = 1_800_000;
 /** The database counts bytes, and many characters take more than one. */
@@ -228,12 +230,23 @@ export class ReleaseDesk extends DurableObject {
     return known > 0 && (await this.github.jobs(repository, run.id)).some(({ status }) => status === "waiting");
   }
 
+  /**
+   * The repositories where a job could wait. The App can be installed in hundreds, and
+   * GitHub has to be asked about each on its own.
+   */
+  async busy() {
+    const known = this.rows("SELECT repository FROM waits UNION SELECT repository FROM statements WHERE at > ?",
+      this.now() - LONGEST_WAIT).map(({ repository }) => repository);
+    return new Set([...known, ...await this.github.asked()]);
+  }
+
   /** Find waiting jobs whose webhook got lost, and look at all of them. */
   async refresh(only) {
     const names = environments(this.env);
     const turn = only ? 0 : ++this.begun;
     const failed = [];
-    const repositories = [...(await this.github.repositories()).values()].filter(({ id }) => !only || only.has(id));
+    const [all, some] = await Promise.all([this.github.repositories(), only ?? this.busy()]);
+    const repositories = [...all.values()].filter(({ id }) => some.has(id));
     await Promise.all(repositories.map(async (repository) => {
       try {
         for (const run of await this.github.waitingRuns(repository)) {

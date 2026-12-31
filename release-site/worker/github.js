@@ -111,14 +111,42 @@ export class GitHub {
   }
 
   async pages(what, path, token, read) {
-    const all = [];
-    for (let page = 1; page <= 50; page++) {
-      const found = read(await send(what, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`, token));
+    const get = async (page) => {
+      const answer = await send(what, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`, token);
+      const found = read(answer);
       if (!Array.isArray(found)) throw new GitHubError(what, 0);
+      return { found, total: answer.total_count };
+    };
+    const first = await get(1);
+    const all = first.found;
+    if (all.length < 100) return all;
+    // Most lists say how long they are, so that the rest can be read at once.
+    let next = 2;
+    const known = Number.isSafeInteger(first.total) ? Math.min(Math.ceil(first.total / 100), 50) : 1;
+    const rest = await Promise.all(Array.from({ length: Math.max(known - 1, 0) }, () => get(next++)));
+    for (const { found } of rest) all.push(...found);
+    // It can have grown since.
+    for (let last = rest.at(-1)?.found.length ?? 100; last === 100; next++) {
+      if (next > 50) throw new Problem(`GitHub lists too many of ${what}`, 502);
+      const { found } = await get(next);
       all.push(...found);
-      if (found.length < 100) return all;
+      last = found.length;
     }
-    throw new Problem(`GitHub lists too many of ${what}`, 502);
+    return all;
+  }
+
+  /**
+   * The numbers of the repositories that asked for a confirmation lately, also if the
+   * webhook didn't arrive. The failed ones are read on their own, because the App can be
+   * public, and strangers could fill the list of all.
+   */
+  async asked() {
+    const login = await this.login();
+    const lists = await Promise.all(["", "&status=failure"].map((only) =>
+      send("the webhooks of the App", `/app/hook/deliveries?per_page=100${only}`, login)));
+    if (!lists.every(Array.isArray)) throw new GitHubError("the webhooks of the App", 0);
+    return new Set(lists.flat().filter(({ event }) => event === "deployment_protection_rule")
+      .map(({ repository_id: id }) => id).filter(isId));
   }
 
   /** Reads of one installation share a token. GitHub's last for an hour. */

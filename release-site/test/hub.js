@@ -34,6 +34,12 @@ export async function answer(hub, address, options = {}) {
   if (path === "/app/installations") {
     return page(hub.installations.map(({ id, login, app = 8 }) => ({ id, app_id: app, account: { login } })));
   }
+  if (path === "/app/hook/deliveries") {
+    // GitHub sends one for each waiting job, whether it arrives or not.
+    const failed = url.searchParams.get("status") === "failure";
+    return page(failed ? hub.lost ?? [] : hub.repositories.filter(({ runs, silent }) => runs.length && !silent)
+      .map(({ id }) => ({ event: "deployment_protection_rule", repository_id: id })));
+  }
   let [, id] = /^\/app\/installations\/(\d+)\/access_tokens$/.exec(path) ?? [];
   if (id) {
     const kind = body.permissions.deployments ? "write" : "read";
@@ -46,7 +52,7 @@ export async function answer(hub, address, options = {}) {
   if (kind !== "read" && kind !== "write") return json({ message: "Bad credentials" }, 401);
   const allowed = hub.repositories.filter((one) => one.installation === Number(installation) && (!only || one.id === Number(only)));
   if (path === "/installation/repositories") {
-    return page(allowed.map((one) => ({ id: one.id, full_name: one.name, default_branch: one.branch ?? "main" })), (repositories) => ({ repositories }));
+    return page(allowed.map((one) => ({ id: one.id, full_name: one.name, default_branch: one.branch ?? "main" })), (repositories) => ({ total_count: allowed.length, repositories }));
   }
   if (path === "/graphql") {
     const { owner, name } = body.variables;
@@ -76,6 +82,7 @@ export async function answer(hub, address, options = {}) {
   }
   if (options.method === "POST") return json({}, 405);
   if (rest === "actions/runs") {
+    (hub.searched ??= []).push(repository.name);
     return page(runs.map(full).filter(({ status }) => status === "waiting"), (workflow_runs) => ({ workflow_runs }));
   }
   if ((found = /^actions\/runs\/(\d+)(\/(pending_deployments|jobs))?$/.exec(rest))) {
