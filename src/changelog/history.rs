@@ -30,37 +30,48 @@ fn is_version_tag(tag: &str) -> bool {
     V_VERSION.is_match(tag) || VERSION.find(tag).is_some_and(|v| v.end() == tag.len())
 }
 
-/// The commit message of a pull request, if a release contains it.
-pub fn released_pull_request(root: &Path, number: u64) -> Result<Option<String>> {
+/// The commit of a pull request, if a release contains it.
+pub fn released_pull_request(root: &Path, number: u64) -> Result<Option<Commit>> {
     full_history(root)?;
-    let tags = version_tags(&git(root, &["tag", "--list"], None)?);
+    let tags = release_tags(root)?;
     if tags.is_empty() {
         return Ok(None);
     }
-    let reference = format!("(#{number})");
-    let log = git(
+    pull_request(root, &tags, number)
+}
+
+/// The commit of a pull request among those that `revisions` lists, one in each line.
+pub fn pull_request(root: &Path, revisions: &str, number: u64) -> Result<Option<Commit>> {
+    let commits = log(
         root,
         &[
-            "log",
             "--stdin",
-            "-z",
-            "--format=%B",
             "--fixed-strings",
-            &format!("--grep={reference}"),
+            &format!("--grep=(#{number})"),
             &format!("--grep=Merge pull request #{number} from "),
+            &format!("--grep=!{number}"),
         ],
-        Some(&tags),
+        Some(revisions),
     )?;
-    let merged = format!("Merge pull request #{number} from ");
     // Other commits can mention the number too, such as a revert.
-    Ok(log
-        .split('\0')
-        .map(str::trim)
-        .find(|message| {
-            let subject = message.lines().next().unwrap_or_default().trim_end();
-            subject.ends_with(&reference) || subject.starts_with(&merged)
-        })
-        .map(String::from))
+    Ok(commits
+        .into_iter()
+        .find(|commit| super::preview::number(commit) == Some(number)))
+}
+
+/// All releases, one in each line, as `git log --stdin` reads them.
+pub fn release_tags(root: &Path) -> Result<String> {
+    Ok(version_tags(&git(root, &["tag", "--list"], None)?))
+}
+
+/// The first release with this commit.
+pub fn first_release(root: &Path, commit: &str) -> Result<Option<String>> {
+    let tags = git(root, &["tag", "--contains", commit], None)?;
+    let releases = releases(&tags);
+    let first = releases
+        .iter()
+        .min_by_key(|(name, tag)| (!name.is_empty(), version(tag).map(numbers)));
+    Ok(first.map(|(_, tag)| tag.to_string()))
 }
 
 /// Whether a release contains this commit, or `None` if git doesn't know it.
@@ -95,10 +106,10 @@ pub struct Commit {
     pub message: String,
 }
 
-fn log(root: &Path, args: &[&str]) -> Result<Vec<Commit>> {
+fn log(root: &Path, args: &[&str], input: Option<&str>) -> Result<Vec<Commit>> {
     let mut all = vec!["log", "-z", "--format=%H%n%P%n%B"];
     all.extend(args);
-    Ok(git(root, &all, None)?
+    Ok(git(root, &all, input)?
         .split('\0')
         .filter_map(|commit| {
             let mut lines = commit.splitn(3, '\n');
@@ -117,13 +128,13 @@ pub fn commits(root: &Path, base: Option<&str>, head: &str) -> Result<Vec<Commit
     let mut args = vec!["--topo-order", head];
     args.extend(without.as_deref());
     args.push("--");
-    log(root, &args)
+    log(root, &args, None)
 }
 
 /// The commits up to `head` with a line that matches `pattern`.
 pub fn commits_with_line(root: &Path, head: &str, pattern: &str) -> Result<Vec<Commit>> {
     let pattern = format!("--grep={pattern}");
-    log(root, &["-E", "-i", &pattern, head, "--"])
+    log(root, &["-E", "-i", &pattern, head, "--"], None)
 }
 
 /// The commits that a merge brought into one of its parents, which is the first one
@@ -134,6 +145,60 @@ pub fn merged_commits(root: &Path, merge: &str, parent: Option<&str>) -> Result<
     let without = format!("^{}", named.or(parents.lines().next()).unwrap_or(merge));
     let commits = git(root, &["rev-list", merge, &without, "--"], None)?;
     Ok(commits.lines().map(String::from).collect())
+}
+
+/// The commit on the main line of `head` that merged this one, if it isn't on it itself.
+pub fn merged_by(root: &Path, commit: &str, head: &str) -> Result<Option<String>> {
+    let main = git(root, &["rev-list", "--first-parent", head, "--"], None)?;
+    if main.lines().any(|sha| sha == commit) {
+        return Ok(None);
+    }
+    let range = format!("{commit}..{head}");
+    let later = git(root, &["rev-list", "--ancestry-path", &range, "--"], None)?;
+    let later: HashSet<&str> = later.lines().collect();
+    let mut merges = main.lines().filter(|sha| later.contains(sha));
+    // The oldest is the last one.
+    Ok(merges.next_back().map(String::from))
+}
+
+/// The commits that changed files in a directory, the newest first, with the letter that
+/// git uses for the kind of change.
+#[allow(clippy::type_complexity)]
+pub fn touched(
+    root: &Path,
+    revisions: &str,
+    directory: &str,
+) -> Result<Vec<(String, Vec<(char, String)>)>> {
+    if revisions.trim().is_empty() {
+        return Ok(Vec::new());
+    }
+    let args = [
+        "log",
+        "--stdin",
+        "--topo-order",
+        "--no-renames",
+        "--name-status",
+        "-z",
+        "--format=%H",
+        "--",
+        directory,
+    ];
+    let log = git(root, &args, Some(revisions))?;
+    let mut commits: Vec<(String, Vec<(char, String)>)> = Vec::new();
+    let mut parts = log.split('\0').map(str::trim).filter(|p| !p.is_empty());
+    while let Some(part) = parts.next() {
+        let mut letters = part.chars();
+        match (letters.next(), letters.next()) {
+            (Some(status), None) => {
+                let path = parts.next().unwrap_or_default().to_string();
+                if let Some((_, files)) = commits.last_mut() {
+                    files.push((status, path));
+                }
+            }
+            _ => commits.push((part.into(), Vec::new())),
+        }
+    }
+    Ok(commits)
 }
 
 /// The files that a commit changed. A merge has none.
@@ -268,7 +333,7 @@ pub fn full_history(root: &Path) -> Result<()> {
     Ok(())
 }
 
-fn git(root: &Path, args: &[&str], input: Option<&str>) -> Result<String> {
+pub fn git(root: &Path, args: &[&str], input: Option<&str>) -> Result<String> {
     let mut child = Command::new("git")
         .args(args)
         .current_dir(root)

@@ -195,6 +195,18 @@ fn changelog(
             let preview = changelog::preview(&root, args.to.as_deref(), args.from.as_deref())?;
             preview.print(repo.as_ref(), args.explain, args.json)?;
         }
+        cli::ChangelogCommand::Edit(args) => {
+            let edit = changelog::edit(&git::repo_root()?, &args.number)?;
+            if let Some(warning) = edit.warning {
+                eprintln!("warning: {warning}");
+            }
+            let did = if edit.existed {
+                "Already there:"
+            } else {
+                "Wrote"
+            };
+            eprintln!("{did} {}", edit.path);
+        }
         cli::ChangelogCommand::Guide => print!("{}", changelog::guide()),
     }
     Ok(())

@@ -52,6 +52,69 @@ pub struct Section {
     pub none: bool,
 }
 
+/// The lines of a section, as people write them.
+impl std::fmt::Display for Section {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        if self.none {
+            writeln!(f, "None")?;
+        }
+        // Next to entries, it has to be a list item.
+        let bullet = if self.entries.is_empty() && self.part_of.len() < 2 {
+            ""
+        } else {
+            "- "
+        };
+        for number in &self.part_of {
+            writeln!(f, "{bullet}Part of #{number}")?;
+        }
+        for entry in &self.entries {
+            write!(f, "{entry}")?;
+        }
+        Ok(())
+    }
+}
+
+impl std::fmt::Display for Entry {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        write!(f, "- {}", self.kind)?;
+        if self.experimental {
+            write!(f, " (experimental)")?;
+        }
+        if let Some(number) = self.announced_in {
+            write!(f, " #{number}")?;
+        }
+        writeln!(f, ": {}", self.text)?;
+        if let Some(removal) = &self.removal {
+            writeln!(f, "  Removal: {removal}")?;
+        }
+        if let Some(package) = &self.package {
+            writeln!(f, "  Package: {package}")?;
+        }
+        // It comes last, because a code block can follow it.
+        if let Some(upgrade) = &self.upgrade {
+            let (text, code) = split_code(upgrade);
+            writeln!(f, "{}", format!("  Upgrade: {text}").trim_end())?;
+            if !code.is_empty() {
+                writeln!(f)?;
+                for line in code.lines() {
+                    writeln!(f, "{}", format!("  {line}").trim_end())?;
+                }
+                writeln!(f)?;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// Split what users have to do into the text and the code block after it.
+pub fn split_code(upgrade: &str) -> (&str, &str) {
+    if upgrade.starts_with("```") || upgrade.starts_with("~~~") {
+        ("", upgrade)
+    } else {
+        upgrade.split_once("\n\n").unwrap_or((upgrade, ""))
+    }
+}
+
 /// Where the text comes from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
@@ -59,6 +122,19 @@ pub enum Source {
     /// A squash commit. Its lines are wrapped, so one that starts with a dash can
     /// be the middle of a sentence.
     Commit,
+    /// A file that only has entries. Nothing wraps it.
+    File,
+}
+
+/// Read a file with entries. The heading of the section can be there, but isn't needed.
+pub fn parse_file(text: &str) -> Result<Section, Vec<String>> {
+    let has_heading = scan(text).iter().any(Line::is_changelog_heading);
+    let text = if has_heading {
+        text.into()
+    } else {
+        format!("## Changelog\n\n{text}")
+    };
+    Ok(parse(&text, Source::File)?.unwrap_or_default())
 }
 
 /// Read the section, or `None` if there isn't one. The error lists everything
@@ -106,7 +182,13 @@ pub fn parse(text: &str, source: Source) -> Result<Option<Section>, Vec<String>>
         }
     }
     if count == 0 && problems.is_empty() {
-        problems.push("The `## Changelog` section is empty.".into());
+        problems.push(
+            match source {
+                Source::File => "It has no entry.",
+                _ => "The `## Changelog` section is empty.",
+            }
+            .into(),
+        );
     }
     if section.none && count > 1 {
         problems.push("`None` can't stand next to other entries.".into());
@@ -291,7 +373,7 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
         let after_blank = std::mem::take(&mut blank);
         // GitHub drops the indentation in the commit, so these would end the
         // section there, and the entries below would be missing.
-        if source == Source::Description
+        if source != Source::Commit
             && !items.is_empty()
             && line.indent() >= 2
             && (line.class == Class::Comment || line.has_heading_marks() || line.is_rule())
@@ -316,7 +398,7 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
                     break;
                 };
                 if line.class == Class::Fence && after_blank && line.indent() == 0 {
-                    if source == Source::Description {
+                    if source != Source::Commit {
                         lost_entries(&lines[i..], problems);
                     }
                     break;
@@ -342,8 +424,7 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
             break;
         }
         if let Some(text) = line.bullet() {
-            if source == Source::Description && !items.is_empty() && line.indent() > list_indent + 1
-            {
+            if source != Source::Commit && !items.is_empty() && line.indent() > list_indent + 1 {
                 problems.push(format!(
                     "Lists inside an entry aren't possible: `{}`. Make it a sentence or an entry of its own.",
                     text.replace('`', "")
@@ -351,7 +432,7 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
                 continue;
             }
             // In a commit, only the beginning of an entry starts a new one.
-            if source == Source::Description || items.is_empty() || starts_entry(text) {
+            if source != Source::Commit || items.is_empty() || starts_entry(text) {
                 if items.is_empty() {
                     list_indent = line.indent();
                 }
@@ -370,7 +451,7 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
             continue;
         };
         if after_blank && field(text).is_none() {
-            if line.indent() >= 2 && source == Source::Description {
+            if line.indent() >= 2 && source != Source::Commit {
                 problems.push(format!(
                     "An entry is one paragraph, but this one goes on after an empty line: `{}`. \
                      Remove the empty line.",
@@ -378,7 +459,7 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
                 ));
                 continue;
             }
-            if source == Source::Description {
+            if source != Source::Commit {
                 lost_entries(&lines[i..], problems);
             }
             break;

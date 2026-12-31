@@ -5,6 +5,7 @@
 //! needs no token.
 
 mod entry;
+mod files;
 mod history;
 mod preview;
 
@@ -17,6 +18,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use entry::{Entry, Kind, Section, Source};
+pub use files::edit;
 pub use preview::preview;
 
 /// The skill for agents is also the guide for everybody else.
@@ -242,16 +244,33 @@ pub fn check(root: &Path, change: &Change) -> Result<Report> {
     let scope = part(2).unwrap_or_default();
     let breaking = part(3).is_some();
 
+    let mut unknown_files = None;
     let files = match &change.range {
-        Some((base, head)) if matches!(scope, "deps" | "deps-dev") => {
-            Some(history::changed_files(root, base, head)?)
-        }
-        _ => None,
+        Some((base, head)) => match history::changed_files(root, base, head) {
+            Ok(files) => Some(files),
+            // Only these need them to decide anything.
+            Err(error) if matches!(scope, "deps" | "deps-dev") => return Err(error),
+            Err(error) => {
+                unknown_files = Some(error);
+                None
+            }
+        },
+        None => None,
     };
-    let only_dependencies = files
-        .as_ref()
-        .is_some_and(|f| !f.is_empty() && f.iter().all(|f| is_dependency_file(f)));
-    let need = need(root, change, part(1), only_dependencies)?;
+    let all_files = |matches: &dyn Fn(&str) -> bool| {
+        files
+            .as_ref()
+            .is_some_and(|f| !f.is_empty() && f.iter().all(|f| matches(f)))
+    };
+    let only_dependencies =
+        matches!(scope, "deps" | "deps-dev") && all_files(&|f| is_dependency_file(f));
+    let only_entries = all_files(&|f| f.starts_with(files::DIR));
+    let need = if only_entries {
+        Need::No("No entry is needed, because only files in `changes/` changed.".into())
+    } else {
+        need(root, change, part(1), only_dependencies)?
+    };
+    let in_files = files::InPullRequest::find(root, change, files.as_deref().unwrap_or_default())?;
 
     let mut problems = Vec::new();
     let mut add = |level, message: String, help| {
@@ -263,9 +282,47 @@ pub fn check(root: &Path, change: &Change) -> Result<Report> {
     };
     let mut section = None;
     let mut readable = true;
-    match entry::parse(&change.description, Source::Description) {
+    let mut found = entry::parse(&change.description, Source::Description);
+    for file in in_files.own {
+        match file.section {
+            Err(problem) => {
+                readable = false;
+                add(Level::Error, format!("{problem}."), None);
+            }
+            // It's named after this pull request, so it counts instead of the description.
+            Ok(section) if file.number.is_some() => found = Ok(Some(section)),
+            Ok(section) => {
+                if let Ok(found) = &mut found {
+                    let found = found.get_or_insert_default();
+                    found.none = false;
+                    found.entries.extend(section.entries);
+                }
+            }
+        }
+    }
+    for file in in_files.others {
+        let messages = match &file.section {
+            Err(problem) => vec![format!("{problem}.")],
+            Ok(section) => {
+                let released = match file.number {
+                    Some(number) => files::already_released(root, number)?,
+                    None => None,
+                };
+                match released {
+                    Some(reason) => vec![format!("`{}` isn't possible: {reason}", file.path)],
+                    None => check_history(root, file.number, section)?,
+                }
+            }
+        };
+        for message in messages {
+            add(Level::Error, message, None);
+        }
+    }
+    match found {
         Ok(found) => {
-            if found.is_none()
+            // A file that can't be read is reported already.
+            if found.is_none() && !readable {
+            } else if found.is_none()
                 && let Need::Yes(reason) = &need
             {
                 add(
@@ -273,7 +330,14 @@ pub fn check(root: &Path, change: &Change) -> Result<Report> {
                     format!("The description has no `## Changelog` section. {reason}"),
                     Some(EXAMPLE),
                 );
-            } else {
+                if let Some(error) = unknown_files {
+                    add(
+                        Level::Warning,
+                        format!("Files in `changes/` couldn't be looked up: {error}"),
+                        None,
+                    );
+                }
+            } else if !only_entries {
                 let says_breaking = found.as_ref().is_some_and(|s| {
                     s.entries
                         .iter()
@@ -316,7 +380,7 @@ pub fn check(root: &Path, change: &Change) -> Result<Report> {
         }
     }
     if let Some(section) = &section {
-        for message in check_history(root, change, section)? {
+        for message in check_history(root, change.number, section)? {
             add(Level::Error, message, None);
         }
     }
@@ -447,10 +511,10 @@ fn is_revert(title: &str, kind: Option<&str>, message: &str) -> bool {
 }
 
 /// Compare the pull requests that a section names with the releases in git.
-fn check_history(root: &Path, change: &Change, section: &Section) -> Result<Vec<String>> {
+fn check_history(root: &Path, own_number: Option<u64>, section: &Section) -> Result<Vec<String>> {
     let mut problems = Vec::new();
     for number in &section.part_of {
-        if change.number == Some(*number) {
+        if own_number == Some(*number) {
             problems.push(format!(
                 "`Part of #{number}` names this pull request itself. Name the one with the entry."
             ));
@@ -465,25 +529,20 @@ fn check_history(root: &Path, change: &Change, section: &Section) -> Result<Vec<
         let Some(number) = entry.announced_in else {
             continue;
         };
-        let Some(message) = history::released_pull_request(root, number)? else {
+        let Some(commit) = history::released_pull_request(root, number)? else {
             problems.push(format!(
                 "`Removed #{number}` isn't possible, because no release contains #{number}. Users have \
                  to know about a removal in time. Otherwise it's `Breaking`."
             ));
             continue;
         };
-        let announced = entry::parse(&message, Source::Commit)
-            .ok()
-            .flatten()
-            .is_some_and(|s| {
-                s.entries
-                    .iter()
-                    .any(|e| e.kind == Kind::Deprecated && e.removal.is_some())
-            });
+        let announced = files::released_entries(root, number, &commit)?
+            .iter()
+            .any(|e| e.kind == Kind::Deprecated && e.removal.is_some());
         if !announced {
             problems.push(format!(
                 "`Removed #{number}` isn't possible, because #{number} has no `Deprecated` entry with a \
-                 `Removal:` line in its commit message. Without an announcement, it's `Breaking`."
+                 `Removal:` line. Without an announcement, it's `Breaking`."
             ));
         }
     }
