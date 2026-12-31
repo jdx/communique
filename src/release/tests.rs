@@ -582,6 +582,7 @@ async fn start_replaces_a_release_that_has_a_later_commit() {
             version_command: Some(BUMP.into()),
             replace: true,
             dry_run: true,
+            ..Default::default()
         })
         .await
         .unwrap();
