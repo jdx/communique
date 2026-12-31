@@ -246,8 +246,11 @@ fn files_that_take_much_memory_are_not_read() {
         version: "1.0.0".into(),
     };
     let huge = vec![b'\n'; MAX_FILE as usize + 1];
-    let found = compare("a", files(vec![("huge".into(), huge)]), None).unwrap();
+    let huge = || files(vec![("huge".into(), huge.clone())]);
+    let found = compare("a", huge(), None).unwrap();
     assert_eq!(found.unread, ["a: huge (too large: 10.0 MB)"]);
+    let deleted = compare("a", files(Vec::new()), Some(huge())).unwrap();
+    assert_eq!(deleted.unread, found.unread);
 
     let empty = (0..MAX_TEXT / 100).map(|n| (format!("{n}"), Vec::new()));
     let found = compare("a", files(empty.collect()), None).unwrap();
