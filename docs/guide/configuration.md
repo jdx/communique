@@ -97,8 +97,9 @@ labels = ["release"]
 | `types` | A scheduled release needs at least one commit of these types, such as `["feat", "fix"]`. Only for `--if-due` | All types |
 
 With `format = 0`, the file can also say what a release builds and publishes. See
-[Planning a release](./release-plan.md). `tag`, `title` and `moving_tags` are then
-written with `{{ version }}` instead of `{version}`. That part isn't stable yet.
+[Planning a release](./release-plan.md). `tag` and `title` are then written with
+`{{ version }}` instead of `{version}`, and `moving_tags` with `{{ major }}` instead of
+`{major}`. That part isn't stable yet.
 
 ## Resolution Order
 

@@ -131,18 +131,7 @@ impl ReleaseConfig {
             )));
         }
         for template in &self.moving_tags {
-            let name = self.moving_tag(template, "1.2.3")?;
-            if !is_tag_name(&name) || self.version_of_tag(&name).is_some() {
-                return Err(Error::Config(format!(
-                    "release.moving_tags: '{template}' has to be a tag such as `{}`, and not one \
-                     of a release",
-                    if self.format.is_some() {
-                        "v{{ major }}"
-                    } else {
-                        "v{major}"
-                    }
-                )));
-            }
+            self.moving_tag(template, "1.2.3")?;
         }
         if self.format.is_none() && self.condition.is_some() {
             return Err(Error::Config(
@@ -183,11 +172,38 @@ impl ReleaseConfig {
     /// The name of one of the `moving_tags` for a version.
     fn moving_tag(&self, template: &str, version: &str) -> Result<String> {
         let values = settings::text::Values::version(version, "", "");
-        if self.format.is_some() {
-            return settings::text::render(template, &values)
-                .map_err(|(message, _)| Error::Config(format!("release.moving_tags: {message}")));
+        let name = if self.format.is_some() {
+            settings::text::render(template, &values)
+                .map_err(|(message, _)| Error::Config(format!("release.moving_tags: {message}")))?
+        } else {
+            template.replace("{major}", values.get("major"))
+        };
+        // A template can have conditions, so one version says nothing about the others.
+        if !is_tag_name(&name) || self.version_of_tag(&name).is_some() {
+            return Err(Error::Config(format!(
+                "release.moving_tags: '{template}' has to be a tag such as `{}`, and not one of \
+                 a release. For {version} it is '{name}'",
+                if self.format.is_some() {
+                    "v{{ major }}"
+                } else {
+                    "v{major}"
+                }
+            )));
         }
-        Ok(template.replace("{major}", values.get("major")))
+        Ok(name)
+    }
+
+    /// Whether a tag is one of the `moving_tags`, for any version.
+    pub fn is_moving_tag(&self, tag: &str) -> bool {
+        // Only the first number of the version can be in the name.
+        let numbers = tag.split(|c: char| !c.is_ascii_digit());
+        let numbers: Vec<_> = numbers.filter(|n| !n.is_empty()).chain(["0"]).collect();
+        self.moving_tags.iter().any(|template| {
+            numbers.iter().any(|major| {
+                let name = self.moving_tag(template, &format!("{major}.0.0"));
+                name.is_ok_and(|name| name == tag)
+            })
+        })
     }
 
     fn title_for(&self, version: &str) -> Result<String> {

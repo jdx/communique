@@ -1911,6 +1911,111 @@ async fn start_sets_the_version_after_the_last_tag() {
 }
 
 #[tokio::test]
+async fn a_prerelease_on_the_commit_of_its_release_doesnt_count() {
+    let mut f = Fixture::new().await;
+    f.config.version = Some(VersionRule::Tag);
+    f.config.tag = Some("action-v{version}".into());
+    let work = f.work();
+    let tag = |name: &str| {
+        git(&work, &["tag", name]);
+        git(&work, &["push", "-q", "origin", name]);
+    };
+    let options = || StartOptions {
+        dry_run: true,
+        ..Default::default()
+    };
+    tag("action-v1.0.0-rc.1");
+    change(&f, "action.yml", Some("x"), "fix: x").await;
+    let err = f.start_with(options()).await.unwrap_err().to_string();
+    assert!(err.contains("not after 1.0.0-rc.1"), "{err}");
+
+    tag("action-v1.0.0-rc.2");
+    tag("action-v1.0.0");
+    change(&f, "action.yml", Some("y"), "fix: y").await;
+    let outcome = f.start_with(options()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.0.1"));
+}
+
+#[tokio::test]
+async fn start_reads_a_workspace_that_had_other_versions_before() {
+    let f = workspace_fixture().await;
+    let work = f.work();
+    // At the last release, each crate still had a version of its own.
+    let top = std::fs::read_to_string(work.join("Cargo.toml")).unwrap();
+    let core = std::fs::read_to_string(work.join("crates/core/Cargo.toml")).unwrap();
+    let app = std::fs::read_to_string(work.join("crates/app/Cargo.toml")).unwrap();
+    let own = |text: &str| text.replace("version.workspace = true", "version = \"1.0.0\"");
+    std::fs::write(work.join("crates/core/Cargo.toml"), own(&core)).unwrap();
+    std::fs::write(work.join("crates/app/Cargo.toml"), own(&app)).unwrap();
+    let old = top.replace("[workspace.package]\nversion = \"1.0.0\" # all\n", "");
+    f.merge("Cargo.toml", &old);
+    git(&work, &["tag", "-f", "cargo-v1.0.0"]);
+    git(&work, &["push", "-qf", "origin", "cargo-v1.0.0"]);
+
+    std::fs::write(work.join("crates/core/Cargo.toml"), &core).unwrap();
+    std::fs::write(work.join("crates/app/Cargo.toml"), &app).unwrap();
+    change(&f, "Cargo.toml", Some(&top), "feat: share the version").await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.1.0"));
+}
+
+#[tokio::test]
+async fn files_outside_of_a_crate_count_if_it_contains_them() {
+    let f = workspace_fixture().await;
+    let work = f.work();
+    let app = std::fs::read_to_string(work.join("crates/app/Cargo.toml")).unwrap();
+    let app = app.replace(
+        "[dependencies]",
+        "[package.readme]\nworkspace = true\n\n[dependencies]",
+    );
+    let app = app.replace("edition", "license-file = \"../../LICENSE\"\nedition");
+    let top = std::fs::read_to_string(work.join("Cargo.toml")).unwrap();
+    let top = top.replace("# all", "\nreadme = \"README.md\"");
+    std::fs::write(work.join("crates/app/Cargo.toml"), app).unwrap();
+    std::fs::write(work.join("Cargo.toml"), top).unwrap();
+    std::fs::write(work.join("LICENSE"), "x").unwrap();
+    f.merge("README.md", "x");
+    git(&work, &["tag", "-f", "cargo-v1.0.0"]);
+    git(&work, &["push", "-qf", "origin", "cargo-v1.0.0"]);
+
+    let version = || async {
+        let options = StartOptions {
+            dry_run: true,
+            ..Default::default()
+        };
+        f.start_with(options).await.unwrap().version
+    };
+    change(&f, "OTHER.md", Some("y"), "fix: say y").await;
+    assert_eq!(version().await, None);
+    change(&f, "LICENSE", Some("y"), "fix: allow y").await;
+    assert_eq!(version().await.as_deref(), Some("1.0.1"));
+    change(&f, "README.md", Some("y"), "feat: explain y").await;
+    assert_eq!(version().await.as_deref(), Some("1.1.0"));
+}
+
+#[tokio::test]
+async fn another_crate_with_the_same_name_keeps_its_requirement() {
+    let f = workspace_fixture().await;
+    let work = f.work();
+    let legacy = work.join("legacy");
+    std::fs::create_dir_all(legacy.join("src")).unwrap();
+    std::fs::write(legacy.join("src/lib.rs"), "").unwrap();
+    let text = "[package]\nname = \"core\"\nversion = \"0.5.0\"\n";
+    std::fs::write(legacy.join("Cargo.toml"), text).unwrap();
+    let top = std::fs::read_to_string(work.join("Cargo.toml")).unwrap();
+    let old = "old = { package = \"core\", path = \"legacy\", version = \"0.5\" }\n";
+    let top = top.replace("[workspace]", "[workspace]\nexclude = [\"legacy\"]") + old;
+    change(&f, "Cargo.toml", Some(&top), "fix: add old").await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.0.1"));
+    let new = git(&f.origin(), &["show", "release/1.0.1:Cargo.toml"]);
+    assert!(new.contains(old.trim()), "{new}");
+    assert!(new.contains("version = \"=1.0.1\""), "{new}");
+}
+
+#[tokio::test]
 async fn start_refuses_a_file_without_the_version() {
     let mut f = Fixture::new().await;
     f.config.version = Some(VersionRule::Tag);
