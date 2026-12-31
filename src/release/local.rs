@@ -22,9 +22,15 @@ pub struct Checkout {
     pub settings: Settings,
 }
 
-/// A path in a manifest, from the top of the repository. Windows also allows `\`.
+/// A path in a manifest, from the top of the repository. Windows also allows `\`,
+/// which is part of a name elsewhere.
 fn cargo_path(folder: &str, path: &str) -> String {
-    plain_path(&format!("{folder}/{}", path.replace('\\', "/")))
+    let path = if cfg!(windows) {
+        path.replace('\\', "/")
+    } else {
+        path.to_string()
+    };
+    plain_path(&format!("{folder}/{path}"))
 }
 
 fn git(root: &Path, args: &[&str]) -> Result<Option<String>> {
@@ -239,11 +245,9 @@ impl Checkout {
                 if value.get("workspace").is_none() {
                     return Some(value);
                 }
-                let mut folders: Vec<_> = folder.ancestors().collect();
-                if let Some(named) = &named {
-                    folders = vec![Path::new(named)];
-                }
-                folders.into_iter().find_map(|folder| {
+                // An absolute path isn't found, but mostly means one above.
+                let named = named.iter().map(Path::new);
+                named.chain(folder.ancestors()).find_map(|folder| {
                     tables
                         .get(folder)?
                         .get("workspace")?

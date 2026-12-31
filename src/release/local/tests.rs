@@ -266,10 +266,32 @@ fn a_crate_can_name_its_workspace() {
 fn paths_in_manifests_are_read_alike() {
     for (folder, path, expected) in [
         ("crates/lib", "../..", ""),
-        ("crates/lib", r"..\..", ""),
         ("", "./crates/*", "crates/*"),
         ("app/", "../lib", "lib"),
     ] {
         assert_eq!(cargo_path(folder, path), expected);
     }
+    let expected = if cfg!(windows) {
+        ""
+    } else {
+        r"crates/lib/..\.."
+    };
+    assert_eq!(cargo_path("crates/lib", r"..\.."), expected);
+}
+
+#[test]
+fn an_absolute_workspace_is_looked_for_above() {
+    let repo = repo(CONFIG);
+    repo.write_file(
+        "lib/Cargo.toml",
+        &format!(
+            "[package]\nname = \"lib\"\nworkspace = '{}'\nversion.workspace = true\n",
+            repo.path().display()
+        ),
+    );
+    let checkout = load(&repo);
+    let plan = checkout
+        .plan(&checkout.release(Some("2.0.0")).unwrap())
+        .unwrap();
+    assert_eq!(plan.crates[1].version.as_deref(), Some("0.4.0"));
 }
