@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { care } from "../worker/care.js";
+import { GitHub } from "../worker/github.js";
 import { CRATES_IO, changed, packages, unique } from "../worker/lockfile.js";
 import { closely, details, lockedAt, published } from "../worker/release.js";
 import { report, statement } from "../worker/reports.js";
@@ -192,4 +193,19 @@ test("the settings say what is wrong without quoting it", () => {
   const problems = wrong({ APP_ID: "secret-looking", WEBHOOK_SECRET: "short", REPORTERS: "{" });
   assert.deepEqual(problems.map(({ name }) => name), ["APP_ID", "APP_KEY", "WEBHOOK_SECRET", "ACCOUNTS", "PASSKEY", "REPORTERS"]);
   assert.doesNotMatch(JSON.stringify(problems), /secret-looking|short/);
+});
+
+test("a comment for GitHub can't carry a decision", async (t) => {
+  const sent = [];
+  t.mock.method(globalThis, "fetch", async (url, { body }) => {
+    sent.push([url, JSON.parse(body)]);
+    return url.endsWith("/access_tokens") ? Response.json({ token: "made-up" }) : new Response(null, { status: 204 });
+  });
+  const github = new GitHub({});
+  github.login = async () => "made-up";
+  const comment = await github.commenter({ id: 1, name: "example/widget", installation: 5 },
+    { run: 7, environment: "release", state: "approved" });
+  await comment("Look here", "approved");
+  assert.deepEqual(sent.at(-1), ["https://api.github.com/repos/example/widget/actions/runs/7/deployment_protection_rule",
+    { environment_name: "release", comment: "Look here" }]);
 });

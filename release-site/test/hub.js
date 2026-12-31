@@ -76,6 +76,18 @@ export async function answer(hub, address, options = {}) {
   if ((found = /^actions\/runs\/(\d+)\/deployment_protection_rule$/.exec(rest))) {
     if (kind !== "write") return json({}, 403);
     const run = runs.find((one) => one.id === Number(found[1]));
+    if (body.state === undefined) {
+      // A status report. It decides nothing, and the job goes on waiting.
+      const reports = (hub.reports ??= []);
+      hub.tried = (hub.tried ?? 0) + 1;
+      if (hub.late) await new Promise((resolve) => setTimeout(resolve, hub.late));
+      if (hub.speechless) return json({}, hub.speechless);
+      const same = reports.filter((one) => one.run === run.id && one.environment === body.environment_name);
+      if (!body.comment || body.comment.length > 1024 || same.length >= 10) return json({}, 422);
+      reports.push({ repository: repository.name, run: run.id, environment: body.environment_name, comment: body.comment, fields: Object.keys(body) });
+      return new Response(null, { status: 204 });
+    }
+    if (!["approved", "rejected"].includes(body.state)) return json({}, 422);
     if (hub.refuse) return json({}, 500);
     hub.answers.push({ repository: repository.name, run: run.id, state: body.state, environment: body.environment_name });
     run.environments = run.environments.filter((one) => one !== body.environment_name);
@@ -90,6 +102,7 @@ export async function answer(hub, address, options = {}) {
   if ((found = /^actions\/runs\/(\d+)(\/(pending_deployments|jobs))?$/.exec(rest))) {
     const run = runs.find((one) => one.id === Number(found[1]));
     if (!run) return missing();
+    if (run.broken === true || (run.broken === "details" && !found[3])) return json({}, 503);
     if (!found[3]) return json(full(run));
     if (found[3] === "jobs") return page((run.jobs ?? []).map((status) => ({ status })), (jobs) => ({ jobs }));
     return json(run.hidden ? [] : run.environments.map((name) => ({ environment: { name } })));

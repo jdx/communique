@@ -158,7 +158,7 @@ async function pages(request, env, ctx, url) {
   }
   if (pathname === "/release") {
     return stream(ctx, env, "Release", "Reading this release from GitHub…",
-      async () => releasePage(env, await desk(env, "release", key(searchParams.get("key")))));
+      async () => releasePage(env, await desk(env, "release", key(searchParams.get("key")), number(searchParams.get("run")))));
   }
   if (start) {
     // The form sends the name as a parameter if the page's script didn't run.
@@ -176,6 +176,13 @@ function decoded(text) {
   } catch {
     return text;
   }
+}
+
+/** The run that a link on GitHub names. The site's own links have none. */
+function number(text) {
+  if (text === null) return null;
+  must(/^[1-9]\d{0,15}$/.test(text) && Number.isSafeInteger(Number(text)), "This link isn't understood", 400);
+  return Number(text);
 }
 
 function key(text) {

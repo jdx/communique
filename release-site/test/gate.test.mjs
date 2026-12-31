@@ -1,6 +1,6 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
-import { DAY, answerFor, covers, keyOf, releaseName, subject } from "../worker/gate.js";
+import { DAY, answerFor, covers, keyOf, linkText, releaseName, subject } from "../worker/gate.js";
 
 const R = "a".repeat(40), M = "b".repeat(40), OTHER = "c".repeat(40);
 const run = (changes) => ({ id: 7, run_attempt: 1, head_sha: M, head_branch: "main", event: "workflow_dispatch", ...changes });
@@ -75,4 +75,17 @@ test("releases that differ in anything are listed apart", () => {
   const about = subject(run(), stated);
   const keys = [keyOf(1, about), keyOf(2, about), keyOf(1, { ...about, program: OTHER }), keyOf(1, { ...about, only: "7/1" })];
   assert.equal(new Set(keys).size, 4);
+});
+
+test("the link on GitHub can't be broken by the name of a branch", () => {
+  const origin = "https://releases.example.org";
+  const about = { commit: R, program: M, only: null };
+  for (const name of ["1.2.3", "x](https://other.example.org) [y", "a_b_*c*~~d~~!e'f`g<h>", "字\u202e\n# x"]) {
+    const key = keyOf(1, { ...about, name });
+    const [, address] = /^\[Confirm or reject this release\]\((https:\/\/releases\.example\.org\/release\?key=[\w.%-]+&run=7)\)$/.exec(linkText(origin, key, 7));
+    assert.doesNotMatch(address, /_/);
+    assert.equal(new URL(address).searchParams.get("key"), key);
+  }
+  // It doesn't fit, so it leads to the list.
+  assert.equal(linkText(origin, keyOf(1, { ...about, name: "字".repeat(200) }), 7), `[Confirm or reject this release](${origin}/)`);
 });

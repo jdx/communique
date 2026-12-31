@@ -41,6 +41,25 @@ export function subject(run, stated) {
 export const keyOf = (repository, { commit, name, program, only }) =>
   JSON.stringify([repository, commit, name, program, only]);
 
+/** The page about a release. */
+export const pathOf = (key) => "/release?key=" + encodeURIComponent(key);
+
+/** The most characters that GitHub takes for a status report. */
+const LONGEST_REPORT = 1024;
+
+/**
+ * What GitHub shows next to a waiting job, as Markdown. The key contains the name of a branch,
+ * and `encodeURIComponent` leaves some characters as they are that mean something there, such
+ * as the bracket that ends a link. The number of the run stays the same if the key changes,
+ * because the run is repeated or states later what it publishes.
+ */
+export function linkText(origin, key, run) {
+  const path = pathOf(key).replace(/[!'()*_~]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()) + `&run=${run}`;
+  const text = (to) => `[Confirm or reject this release](${origin}${to})`;
+  // The first page lists everything that waits.
+  return text(path).length <= LONGEST_REPORT ? text(path) : text("/");
+}
+
 /** Whether a confirmation is about this subject and still counts. */
 export function covers(decision, subject, now) {
   return decision.state === "confirmed" &&

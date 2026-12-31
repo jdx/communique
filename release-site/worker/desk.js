@@ -5,7 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 import wasm from "../build/communique_release_site_bg.wasm";
 import { Challenge, initSync } from "../build/communique_release_site.js";
 import { publishedBy } from "./crates.js";
-import { DAY, FIXED, MOST, answerFor, keyOf, releaseName, subject } from "./gate.js";
+import { DAY, FIXED, MOST, answerFor, keyOf, linkText, pathOf, releaseName, subject } from "./gate.js";
 import { GitHub } from "./github.js";
 import { visible } from "./html.js";
 import { CRATES_IO } from "./lockfile.js";
@@ -18,6 +18,8 @@ import { environments } from "./settings.js";
 initSync({ module: wasm });
 
 const MINUTE = 60_000;
+/** How often the site tries to put its link next to a job, if GitHub refuses it. */
+const LINK_TRIES = 3;
 /** GitHub ends a run after this time, whatever it waits for. */
 const LONGEST_RUN = 35 * DAY;
 /** The largest value that a row can have is 2 MB. */
@@ -55,6 +57,8 @@ const TABLES = `
     repository INTEGER NOT NULL, run INTEGER NOT NULL, attempt INTEGER NOT NULL, environment TEXT NOT NULL,
     state TEXT NOT NULL, at INTEGER NOT NULL);
   CREATE INDEX IF NOT EXISTS answers_run ON answers (repository, run);
+  CREATE TABLE IF NOT EXISTS links (repository INTEGER, run INTEGER, environment TEXT, tries INTEGER NOT NULL,
+    refused INTEGER NOT NULL, PRIMARY KEY (repository, run, environment));
   CREATE TABLE IF NOT EXISTS vetted (name TEXT, version TEXT, checksum TEXT, state TEXT NOT NULL,
     origin TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (name, version, checksum));
   CREATE TABLE IF NOT EXISTS contents (name TEXT, version TEXT, checksum TEXT, decision INTEGER,
@@ -202,7 +206,11 @@ export class ReleaseDesk extends DurableObject {
     this.sql.exec("UPDATE waits SET attempt = ?, about = ?, shown = ? WHERE repository = ? AND run = ? AND environment = ?",
       run.run_attempt, JSON.stringify(about), JSON.stringify(shown), repository.id, run.id, environment);
     const answer = answerFor(this.decisions(repository.id), about, at, this.now());
-    if (!answer) return null;
+    if (!answer) {
+      // Nothing waits for this, so that it can't delay a decision.
+      this.ctx.waitUntil(this.link(repository, at, keyOf(repository.id, about)));
+      return null;
+    }
     // GitHub can take a moment to notice. A new request always gets its answer, and this one
     // stays, because it can also be another job: the alarm looks at it again.
     if (!hinted && this.justSaid({ ...at, repository: repository.id }, answer.state)) return answer.state;
@@ -220,6 +228,30 @@ export class ReleaseDesk extends DurableObject {
       this.forget(wait);
     });
     return answer.state;
+  }
+
+  /**
+   * Show the link to the page of a release next to its waiting job on GitHub. This happens once
+   * for each run and environment. GitHub takes at most 10 comments.
+   */
+  async link(repository, { run, environment }, key) {
+    // Written down first. If it isn't known whether GitHub got it, it isn't sent again.
+    const [row] = this.rows("INSERT INTO links VALUES (?, ?, ?, 1, 0) ON CONFLICT DO UPDATE " +
+      "SET tries = tries + 1, refused = 0 WHERE refused = 1 AND tries < ? RETURNING tries",
+    repository.id, run, environment, LINK_TRIES);
+    if (!row) return;
+    let sent = false;
+    try {
+      const comment = await this.github.commenter(repository, { run, environment });
+      sent = true;
+      await comment(linkText(this.env.ORIGIN, key, run));
+    } catch (error) {
+      // The next look at this job tries it again.
+      if (!sent || (error.github >= 400 && error.github < 500)) {
+        this.sql.exec("UPDATE links SET refused = 1 WHERE repository = ? AND run = ? AND environment = ?",
+          repository.id, run, environment);
+      }
+    }
   }
 
   /** Whether GitHub got this answer less than a minute ago. */
@@ -607,17 +639,45 @@ export class ReleaseDesk extends DurableObject {
     };
   }
 
-  async release(key) {
+  /** Whether nothing of a run can wait anymore. */
+  async isOver(repository, run) {
+    try {
+      return (await this.github.run(repository, run)).status === "completed";
+    } catch (error) {
+      if (error.github === 404) return true;
+      throw error;
+    }
+  }
+
+  /** With `run`, it is what this run waits for now, or what was decided about it last. */
+  async release(key, run = null) {
     const [id, commit, name, program, only] = JSON.parse(key);
-    const about = { commit, name, program, only };
+    let about = { commit, name, program, only };
     const repositories = await this.github.listed([id]);
     const repository = repositories.get(id);
     must(repository && keyOf(id, about) === key, "There is no such release", 404);
-    await Promise.all(this.waits().filter((wait) => wait.repository === id).map((wait) => this.look(wait).catch(() => {})));
-    const waits = this.groups(repositories).get(key)?.waits ?? [];
-    must(waits.length || this.decisions(id).some((one) => keyOf(id, one) === key), "This release doesn't wait anymore", 404);
+    let failed = [];
+    // Someone who comes from GitHub hasn't seen the first page, which finds jobs whose webhook got
+    // lost. The review of another run of this release has to be on the page too.
+    if (run) failed = await this.refresh(new Set([id]));
+    else await Promise.all(this.waits().filter((wait) => wait.repository === id).map((wait) => this.look(wait).catch(() => {})));
+    const groups = this.groups(repositories);
+    if (run) {
+      const isIts = ({ waits }) => waits.some((wait) => wait.run === run);
+      // An earlier confirmation can have let it through, which only the answer says.
+      const [said] = this.rows("SELECT decision FROM answers WHERE repository = ? AND run = ? ORDER BY id DESC LIMIT 1", id, run);
+      const now = [...groups.values()].find((one) => one.repository.id === id && isIts(one))?.about ??
+        this.decisions(id).find((one) => said ? one.id === said.decision : isIts(one));
+      if (now) about = { commit: now.commit, name: now.name, program: now.program, only: now.only };
+    }
+    const waits = groups.get(keyOf(id, about))?.waits ?? [];
+    // What is missing could be a later attempt, or another run. If this one is over and nothing is
+    // left to confirm, the page only says that something may be missing.
+    must(!failed.length || (!waits.length && await this.isOver(repository, run)),
+      "GitHub can't be read completely now. Load the page again, or open the first page", 503);
+    must(waits.length || this.decisions(id).some((one) => keyOf(id, one) === keyOf(id, about)), "This release doesn't wait anymore", 404);
     const release = await this.view(repository, about, waits);
-    return { page: this.save([release]), release };
+    return { page: this.save([release]), release, failed };
   }
 
   /** For another page. It has no reports. */
@@ -630,7 +690,7 @@ export class ReleaseDesk extends DurableObject {
       repository: repository.name, name: about.name, commit: about.commit,
       since: new Date(Math.min(...waits.map(({ at }) => at))).toISOString(), jobs: waits.length,
       review: this.reviewState(repository.id, about.commit, waits),
-      path: "/release?key=" + encodeURIComponent(key),
+      path: pathOf(key),
     }));
   }
 
