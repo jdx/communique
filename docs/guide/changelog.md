@@ -264,6 +264,10 @@ Commit the changelog and the deleted files together, in a commit of their own. T
 can be on that commit or on a later one: `communique changelog preview v1.5.0` finds the
 files there and shows the same entries again.
 
+Don't add them to a merge commit, and don't remove the section and put it back by hand.
+`CHANGELOG.md` stays right then, but a later preview of that release can miss a file or
+show an older version of it.
+
 With [release branches](/guide/release-branches), call it in the version command.
 
 ## Teach your coding agent
