@@ -493,3 +493,37 @@ fn a_merge_can_write_the_release() {
     );
     assert_eq!(body(&release.markdown(None)), body(&written.section));
 }
+
+#[test]
+fn a_section_can_be_removed_and_come_back() {
+    for is_written_again in [false, true] {
+        let repo = repo();
+        commit(&repo, "feat: a (#1)");
+        repo.write_file("changes/1.md", "- Added: One.\n");
+        repo.commit("docs: entry (#2)");
+        let mut written = write(repo.path(), "1.1.0", None, None).unwrap();
+        repo.commit("chore: release v1.1.0");
+        let text = changelog(&repo);
+        if is_written_again {
+            run(&repo, &["revert", "--no-edit", "HEAD"]);
+            repo.write_file("changes/1.md", "- Added: The first one.\n");
+            repo.commit("docs: better entry (#3)");
+            written = write(repo.path(), "1.1.0", None, None).unwrap();
+            assert!(written.section.contains("The first one."));
+        } else {
+            repo.write_file(CHANGELOG, OLD);
+            repo.commit("docs: remove the release");
+            repo.write_file(CHANGELOG, &text);
+        }
+        repo.commit("docs: add the release again");
+        commit(&repo, "ci: b (#4)");
+        repo.tag("v1.1.0");
+        let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+        let release = release.markdown(None);
+        assert_eq!(
+            body(&release),
+            body(&written.section),
+            "again: {is_written_again}"
+        );
+    }
+}

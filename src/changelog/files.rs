@@ -126,6 +126,7 @@ pub fn cleanup(root: &Path, release: &str) -> Result<Option<Cleanup>> {
         true => Some(release.to_string()),
         false => history::release_at(root, release)?,
     };
+    let mut newest = None;
     if let Some(tag) = &tag {
         // The heading has no name in front, as in `app-v1.2.3`.
         let version = history::version(tag).unwrap_or(tag);
@@ -136,10 +137,24 @@ pub fn cleanup(root: &Path, release: &str) -> Result<Option<Cleanup>> {
         let last = history::release_before(root, release, Some(tag))?;
         for commit in history::changes_of(root, last.as_deref(), release, CHANGELOG)? {
             let before = history::parents(root, &commit)?;
-            if has_section(&commit) && !before.iter().any(|parent| has_section(parent)) {
-                return Ok(Some(Cleanup { commit, before }));
+            if !has_section(&commit) || before.iter().any(|parent| has_section(parent)) {
+                continue;
             }
+            // If somebody removed the section and put it back, an older one used the files.
+            let kept = names(root, &commit)?;
+            let mut deletes = false;
+            for parent in &before {
+                deletes = deletes || names(root, parent)?.iter().any(|file| !kept.contains(file));
+            }
+            let cleanup = Cleanup { commit, before };
+            if deletes {
+                return Ok(Some(cleanup));
+            }
+            newest.get_or_insert(cleanup);
         }
+    }
+    if newest.is_some() {
+        return Ok(newest);
     }
     // Without a section in the changelog, only the tagged commit can say it.
     let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
