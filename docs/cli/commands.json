@@ -804,8 +804,57 @@
             "hide": false,
             "args_override_self": true,
             "help": "Show what the changelog of the next release says",
-            "help_long": "Show what the changelog of the next release says\n\nCollects the entries from the commit messages since the last release. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.",
+            "help_long": "Show what the changelog of the next release says\n\nCollects the entries from the commit messages since the last release and from the files in changes/. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.",
             "name": "preview",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
+          "edit": {
+            "full_cmd": [
+              "changelog",
+              "edit"
+            ],
+            "usage": "changelog edit <NUMBER>",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "NUMBER",
+                "usage": "<NUMBER>",
+                "help": "Number of the pull request",
+                "help_first_line": "Number of the pull request",
+                "required": true,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "write",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Correct the entries of a merged pull request",
+            "help_long": "Correct the entries of a merged pull request\n\nCreates changes/NUMBER.md with its present entries, or with its title if it has none. Edit and commit that file. It counts instead of the description until the next release. A file that exists already stays as it is.",
+            "name": "edit",
             "aliases": [],
             "hidden_aliases": [],
             "examples": [],

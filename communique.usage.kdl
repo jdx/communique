@@ -122,7 +122,7 @@ Needs a clone with the full history. In GitHub Actions it reads the pull request
         long_help #"""
 Show what the changelog of the next release says
 
-Collects the entries from the commit messages since the last release. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.
+Collects the entries from the commit messages since the last release and from the files in changes/. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.
 """#
         flag --from help="Release before it, as a tag or another git reference (default: the last one that it contains)" {
             arg <FROM>
@@ -131,6 +131,15 @@ Collects the entries from the commit messages since the last release. A change w
         flag --json help="Print the result as JSON"
         flag "-h --help" help="Print help" action=help builtin=#true
         arg "[TO]" help="Release to show instead of the next one, as a tag or another git reference (default: HEAD)"
+    }
+    cmd edit help="Correct the entries of a merged pull request" effect=write {
+        long_help #"""
+Correct the entries of a merged pull request
+
+Creates changes/NUMBER.md with its present entries, or with its title if it has none. Edit and commit that file. It counts instead of the description until the next release. A file that exists already stays as it is.
+"""#
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg <NUMBER> help="Number of the pull request"
     }
     cmd guide help="Explain how to write a pull request description with changelog entries" effect=read {
         flag "-h --help" help="Print help" action=help builtin=#true

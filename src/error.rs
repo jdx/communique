@@ -32,6 +32,10 @@ pub enum Error {
     #[error("config error: {0}")]
     Config(String),
 
+    /// Crates or a release may be public already. The text says what is.
+    #[error("{0}")]
+    Publish(String),
+
     #[error("{message}")]
     #[diagnostic()]
     Toml {
