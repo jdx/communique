@@ -250,8 +250,9 @@ are deleted. Nothing is committed.
 
 - **It prints the section,** for example for the description of a release pull request.
 - **Running it again changes nothing.** If the changelog has the version already, it only
-  prints that section. To write it again, undo the first run:
-  `git restore CHANGELOG.md changes`
+  prints that section. To write it again, undo the first run with
+  `git restore CHANGELOG.md`, and `git restore changes` if it deleted files. If it created
+  the changelog, delete that instead.
 - **The link gets the prefix of the last tag.** After `v1.4.0`, the version `1.5.0` links to
   `v1.5.0`. For a tag with a name, pass the whole tag, such as `cli/v1.5.0`.
 - **It stops before it changes anything** if a file in `changes/` can't be read or isn't

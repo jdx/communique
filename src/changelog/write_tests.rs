@@ -377,3 +377,38 @@ fn a_merge_can_bring_the_release() {
     let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
     assert_eq!(body(&release.markdown(None)), body(&written.section));
 }
+
+#[cfg(unix)]
+#[test]
+fn a_run_that_fails_leaves_everything_as_it_was() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    repo.write_file("changes/topic.md", "- Fixed: Topic.\n");
+    repo.commit("docs: entries (#2)");
+    for (protected, mode, normal, what) in [
+        ("changes", 0o555, 0o755, "can't delete "),
+        (CHANGELOG, 0o444, 0o644, "can't write "),
+    ] {
+        let path = repo.path().join(protected);
+        let set = |mode| {
+            std::fs::set_permissions(&path, std::fs::Permissions::from_mode(mode)).unwrap();
+        };
+        set(mode);
+        let result = write(repo.path(), "1.1.0", None, None);
+        set(normal);
+        if let Ok(written) = &result {
+            // Nothing is protected from root.
+            assert!(written.preview.is_some());
+            run(&repo, &["restore", CHANGELOG, "changes"]);
+            continue;
+        }
+        let error = result.unwrap_err().to_string();
+        assert!(error.contains(what), "{error}");
+        assert_eq!(run(&repo, &["status", "--porcelain"]), "", "{protected}");
+    }
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    assert_eq!(written.deleted, ["changes/1.md", "changes/topic.md"]);
+}
