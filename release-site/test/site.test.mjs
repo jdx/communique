@@ -226,6 +226,20 @@ test("only a calm release with a complete review is ticked", async () => {
   assert.match(other.html, /comes from another commit of the workflow/);
 });
 
+test("a workflow that comes from the release now is compared with the last one", async () => {
+  await confirmed();
+  await site.hub((hub) => {
+    const [widget] = hub.repositories;
+    widget.trees[M]["mise.toml"] = "old";
+    widget.trees[R]["mise.toml"] = widget.trees[LAST]["mise.toml"] = "new";
+    widget.runs = [run(8, { event: "push", head_sha: R, head_branch: "release/1.2.3" })];
+  });
+  const shown = await site.look();
+  assert.match(shown.html, /The workflow itself comes from the release now, and changed/);
+  assert.ok(!shown.releases[0].ticked);
+  assert.match((await site.look("/release?key=" + encodeURIComponent(shown.releases[0].key))).html, /which is the release\. Last time, it was another one/);
+});
+
 test("a review that arrives during the passkey prompt stops the confirmation", async () => {
   await state();
   const finish = async (action) => {
