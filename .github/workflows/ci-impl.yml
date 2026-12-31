@@ -54,6 +54,7 @@ jobs:
           GITHUB_TOKEN: ${{ github.token }}
       - run: cargo test
       - run: action/test.sh
+      - run: release-sign/test.sh
       - name: Install a released version through the action's script
         run: |
           # Not the version in Cargo.toml: a release pull request has one that isn't out yet.
@@ -64,3 +65,16 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
       - run: cargo audit
+
+  # Signs with Apple's real tools and a certificate that the test makes itself.
+  macos:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - run: rustup show active-toolchain || rustup toolchain install stable --profile minimal
+      - run: cargo test --locked --bin communique release::sign
+      - run: release-sign/test.sh

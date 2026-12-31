@@ -28,5 +28,6 @@
 - [`communique release finish [FLAGS] [VERSION]`](/cli/release/finish.md)
 - [`communique release plan [--json] [VERSION]`](/cli/release/plan.md)
 - [`communique release compare [--json] [--repo <REPO>] <VERSION>`](/cli/release/compare.md)
+- [`communique release sign <FLAGS> [ARCHIVES]…`](/cli/release/sign.md)
 - [`communique init [--force]`](/cli/init.md)
 - [`communique sponsors`](/cli/sponsors.md)

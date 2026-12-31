@@ -156,6 +156,18 @@ async fn release(
             };
             (release::finish(&ctx, &options).await?, args.json)
         }
+        cli::ReleaseCommand::Sign(args) => {
+            let options = release::SignOptions {
+                archives: args.archives,
+                bins: args.bin,
+                identity: args.identity,
+                identifier: args.identifier,
+                entitlements: args.entitlements,
+                notarize: !args.no_notarize,
+                timeout: args.timeout,
+            };
+            return Ok(release::sign(&options).await?.print(args.json)?);
+        }
     };
     Ok(outcome.print(json)?)
 }

@@ -205,6 +205,34 @@ Only reads. GITHUB_TOKEN is optional for public repositories.
         flag "-h --help" help="Print help" action=help builtin=#true
         arg <VERSION> help="Version or tag of the earlier release"
     }
+    cmd sign help="Sign the macOS programs in finished archives and have Apple check them" effect=write {
+        long_help #"""
+Sign the macOS programs in finished archives and have Apple check them
+
+Only works on a Mac. Replaces each archive with one where the named programs are signed and nothing else is different. If anything fails, all archives stay as they were.
+
+The keys come from the environment: APPLE_CERTIFICATE (a .p12 file as base64), APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY (a .p8 file, as text or base64), APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER.
+"""#
+        flag --bin help="Program to sign, by name or by its path in the archive (repeatable). Every archive must have it" var=#true {
+            arg <BIN>
+        }
+        flag --identity help="Name of the certificate, or its SHA-1 fingerprint" required=#true {
+            arg <IDENTITY>
+        }
+        flag --identifier help="Name inside the signature, such as `com.example.{{ bin_name }}`" required=#true {
+            arg <IDENTIFIER>
+        }
+        flag --entitlements help="Plist file with entitlements for the programs" {
+            arg <ENTITLEMENTS>
+        }
+        flag --no-notarize help="Only sign, without Apple's check. macOS blocks such programs after a download with a browser"
+        flag --timeout help="How long to wait for Apple's check, such as 45m" default="30m" {
+            arg <TIMEOUT>
+        }
+        flag --json help="Print the result as JSON"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg "[ARCHIVES]..." help="Archives to sign, .tar.gz or .tgz"
+    }
 }
 cmd init help="Generate a communique.toml config file in the repo root" effect=write {
     flag --force help="Overwrite existing config file" effect=destructive

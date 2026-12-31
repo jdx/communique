@@ -173,6 +173,7 @@ pub enum ReleaseCommand {
     Finish(Box<ReleaseFinish>),
     Plan(Box<ReleasePlan>),
     Compare(Box<ReleaseCompare>),
+    Sign(Box<ReleaseSign>),
 }
 
 /// Start a release: push its branch and open the pull request
@@ -279,6 +280,51 @@ pub struct ReleaseCompare {
     /// GitHub owner/repo (auto-detected from git remote)
     #[usage(long)]
     pub repo: Option<String>,
+}
+
+/// Sign the macOS programs in finished archives and have Apple check them
+///
+/// Only works on a Mac. Replaces each archive with one where the named programs are
+/// signed and nothing else is different. If anything fails, all archives stay as
+/// they were.
+///
+/// The keys come from the environment: APPLE_CERTIFICATE (a .p12 file as base64),
+/// APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY (a .p8 file, as text or base64),
+/// APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ReleaseSign {
+    /// Archives to sign, .tar.gz or .tgz
+    #[usage(arg)]
+    pub archives: Vec<PathBuf>,
+
+    /// Program to sign, by name or by its path in the archive (repeatable). Every archive must have it
+    #[usage(long)]
+    pub bin: Vec<String>,
+
+    /// Name of the certificate, or its SHA-1 fingerprint
+    #[usage(long)]
+    pub identity: String,
+
+    /// Name inside the signature, such as `com.example.{{ bin_name }}`
+    #[usage(long)]
+    pub identifier: String,
+
+    /// Plist file with entitlements for the programs
+    #[usage(long)]
+    pub entitlements: Option<PathBuf>,
+
+    /// Only sign, without Apple's check. macOS blocks such programs after a download with a browser
+    #[usage(long)]
+    pub no_notarize: bool,
+
+    /// How long to wait for Apple's check, such as 45m
+    #[usage(long, default = "30m")]
+    pub timeout: String,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
 }
 
 #[derive(Subcommands)]
