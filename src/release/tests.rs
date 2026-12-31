@@ -1715,8 +1715,12 @@ async fn start_finds_a_breaking_change_wherever_it_is_named() {
     git(&work, &["checkout", "-q", "-b", "topic"]);
     std::fs::create_dir(work.join("changes")).unwrap();
     std::fs::write(work.join("changes/x.md"), entry).unwrap();
+    std::fs::write(work.join("ci.txt"), "x").unwrap();
     git(&work, &["add", "-A"]);
     git(&work, &["commit", "-q", "-m", "docs: say it"]);
+    // The merge doesn't bring in what the branch took back.
+    git(&work, &["rm", "-q", "ci.txt"]);
+    git(&work, &["commit", "-q", "-m", "chore: clean up"]);
     git(&work, &["checkout", "-q", "main"]);
     let message = "docs: say it (#1)";
     git(&work, &["merge", "-q", "--no-ff", "-m", message, "topic"]);

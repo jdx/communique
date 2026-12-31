@@ -266,11 +266,23 @@ pub fn commit_files(root: &Path, commit: &str) -> Result<Vec<String>> {
         commit,
         "--",
     ];
-    Ok(git(root, &args, None)?
-        .split('\0')
-        .filter(|file| !file.is_empty())
-        .map(String::from)
-        .collect())
+    Ok(names(&git(root, &args, None)?))
+}
+
+/// The files that are different after a merge from what they were in its first parent.
+pub fn merged_files(root: &Path, merge: &str) -> Result<Vec<String>> {
+    let parents = parents(root, merge)?;
+    let Some(parent) = parents.first() else {
+        return Ok(Vec::new());
+    };
+    let args = ["diff-tree", "--no-renames", "--name-only", "-r", "-z"];
+    let args = [&args[..], &[parent, merge, "--"]].concat();
+    Ok(names(&git(root, &args, None)?))
+}
+
+fn names(output: &str) -> Vec<String> {
+    let names = output.split('\0').filter(|name| !name.is_empty());
+    names.map(String::from).collect()
 }
 
 pub fn commit_date(root: &Path, commit: &str) -> Result<String> {

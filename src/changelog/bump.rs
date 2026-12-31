@@ -86,9 +86,7 @@ pub fn bump(root: &Path, from: &str, counts: impl Fn(&str) -> bool) -> Result<Op
                 let mut files = history::commit_files(root, commit)?;
                 // A merge has none itself.
                 if files.is_empty() {
-                    for merged in history::merged_commits(root, commit, None)? {
-                        files.extend(history::commit_files(root, &merged)?);
-                    }
+                    files = history::merged_files(root, commit)?;
                 }
                 is_counted |= !files.is_empty() && files.iter().all(|file| files::is_file(file));
             }
