@@ -664,7 +664,10 @@ export class ReleaseDesk extends DurableObject {
     const groups = this.groups(repositories);
     if (run) {
       const isIts = ({ waits }) => waits.some((wait) => wait.run === run);
-      const now = [...groups.values()].find((one) => one.repository.id === id && isIts(one))?.about ?? this.decisions(id).find(isIts);
+      // An earlier confirmation can have let it through, which only the answer says.
+      const [said] = this.rows("SELECT decision FROM answers WHERE repository = ? AND run = ? ORDER BY id DESC LIMIT 1", id, run);
+      const now = [...groups.values()].find((one) => one.repository.id === id && isIts(one))?.about ??
+        this.decisions(id).find((one) => said ? one.id === said.decision : isIts(one));
       if (now) about = { commit: now.commit, name: now.name, program: now.program, only: now.only };
     }
     const waits = groups.get(keyOf(id, about))?.waits ?? [];

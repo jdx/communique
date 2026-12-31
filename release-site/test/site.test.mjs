@@ -1132,6 +1132,21 @@ test("the link still leads to the right page after the run is repeated", async (
   assert.match((await site.look(linked(report))).html, /example\/widget 1\.2\.3.*You have confirmed this/s);
 });
 
+test("the link shows the confirmation that let a repeated run through", async () => {
+  await site.webhook(site.asks(7));
+  const [report] = await reports();
+  await site.decide("reject", { shown: await site.look(linked(report)) });
+  await add(run(9));
+  await state({ run_id: "9" });
+  await site.webhook(site.asks(9));
+  await site.decide();
+  await repeated(2);
+  await state({ run_attempt: "2" });
+  await site.webhook(site.asks(7));
+  assert.deepEqual(await answers(), ["7 rejected", "9 approved", "7 approved"]);
+  assert.match((await site.look(linked(report))).html, /example\/widget 1\.2\.3.*You have confirmed this/s);
+});
+
 test("the link of a finished run works if another run can't be read, or it was deleted", async () => {
   await state();
   await add(run(8, { event: "push" }));
