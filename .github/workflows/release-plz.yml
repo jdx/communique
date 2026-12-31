@@ -239,7 +239,6 @@ jobs:
     runs-on: ubuntu-latest
     timeout-minutes: 40
     permissions:
-      checks: read
       contents: read
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
@@ -247,37 +246,14 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
-      # With a conflict, GitHub starts no checks on the pull request, so look for
-      # one before waiting. Only the tested commit is merged. A newer one needs
-      # a run of its own.
-      - uses: jdx/communique/release-finish@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
-        with:
-          token: ${{ secrets.RELEASE_PLZ_TOKEN }}
-          release: ${{ needs.plan.outputs.tag }}
-          tested-commit: ${{ needs.plan.outputs.commit }}
-          dry-run: true
-      # The pull request runs CI too, and main requires it.
-      - name: Wait for the check that main requires
-        env:
-          GH_TOKEN: ${{ github.token }}
-          COMMIT: ${{ needs.plan.outputs.commit }}
-        run: |
-          for _ in $(seq 60); do
-            result=$(gh api "repos/$GITHUB_REPOSITORY/commits/$COMMIT/check-runs?check_name=final" \
-              --jq '.check_runs[0] | .conclusion // .status // "missing"')
-            echo "final: $result"
-            case $result in
-              success) exit 0 ;;
-              queued | in_progress | waiting | pending | missing) sleep 30 ;;
-              *) echo "::error::CI of the release pull request ended with: $result"; exit 1 ;;
-            esac
-          done
-          echo "::error::CI of the release pull request hasn't finished. Repeat this job once it has"
-          exit 1
+      # Looks for a conflict, waits for the checks that main requires, and merges.
+      # Only the tested commit is merged. A newer one needs a run of its own.
+      #
       # With the built-in token, the merge would start no checks on main, and the
       # next release couldn't start from it.
-      - uses: jdx/communique/release-finish@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
+      - uses: $/release-finish
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
           release: ${{ needs.plan.outputs.tag }}
           tested-commit: ${{ needs.plan.outputs.commit }}
+          wait: true

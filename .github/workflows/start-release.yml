@@ -34,51 +34,20 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-    outputs:
-      status: ${{ steps.start.outputs.status }}
-      branch: ${{ steps.start.outputs.branch }}
+      actions: write # starts release-plz.yml
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           fetch-depth: 0
           persist-credentials: false
-      # Starting one by hand skips this.
-      - name: Check whether a release is due
-        id: due
-        run: |
-          due=true
-          if [[ "$GITHUB_EVENT_NAME" != workflow_dispatch ]]; then
-            due=$(scripts/release-is-due)
-          fi
-          echo "due=$due" >> "$GITHUB_OUTPUT"
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
-        if: steps.due.outputs.due == 'true'
         with:
           cache: false
       # GitHub starts no workflows for what the built-in token pushes.
-      - uses: jdx/communique/release-start@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
-        id: start
-        if: steps.due.outputs.due == 'true'
+      # communique.toml says when a release is due. By hand, one always starts.
+      - uses: $/release-start
         with:
           token: ${{ secrets.RELEASE_PLZ_TOKEN }}
           replace: ${{ inputs.replace || false }}
-
-  # A run on main, for the commit on the release branch.
-  publish:
-    needs: start
-    # An earlier run may have stopped before this. Repeating it, or starting a
-    # release by hand, continues the one that exists. The daily run leaves it.
-    if: >-
-      needs.start.outputs.status == 'started' || needs.start.outputs.status == 'replaced' ||
-      (needs.start.outputs.status == 'exists' &&
-      (github.event_name == 'workflow_dispatch' || github.run_attempt > 1))
-    runs-on: ubuntu-latest
-    timeout-minutes: 5
-    permissions:
-      actions: write
-    steps:
-      - run: gh workflow run release-plz.yml --ref main --field "branch=$BRANCH"
-        env:
-          GH_TOKEN: ${{ github.token }}
-          GH_REPO: ${{ github.repository }}
-          BRANCH: ${{ needs.start.outputs.branch }}
+          if-due: ${{ github.event_name == 'schedule' }}
+          publish-workflow: release-plz.yml
