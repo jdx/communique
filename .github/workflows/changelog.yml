@@ -1,13 +1,14 @@
 name: Changelog
 
 # Checks the `## Changelog` section of the description. GitHub runs this for an edited
-# description only because of `edited`.
+# description only because of `edited`. There is no `concurrency`: bots edit it several
+# times in a row, and every cancelled run would look like a failed check.
 on:
   pull_request:
     types: [opened, edited, synchronize, reopened]
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.event.pull_request.number }}
+  group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.ref }}
   cancel-in-progress: true
 
 permissions: {}
