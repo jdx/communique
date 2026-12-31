@@ -108,8 +108,8 @@ These lines can follow the text of an entry. Each starts on a new line:
 ### Breaking changes
 
 `Breaking` and a `!` in the title belong together, and one without the other is an
-error. A change of an experimental feature is `Breaking (experimental)`. It doesn't need
-a `!`, but a plain `Breaking` entry next to it still does.
+error. A change of an experimental feature is `Breaking (experimental)`. The
+title then has no `!`, unless the section also has a plain `Breaking` entry.
 
 ### Planned removals
 

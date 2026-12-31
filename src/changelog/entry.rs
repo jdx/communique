@@ -165,13 +165,29 @@ fn scan(text: &str) -> Vec<Line<'_>> {
         .collect()
 }
 
+/// The start of a comment, or a whole tag, whose attributes can contain anything.
+static COMMENT_OR_TAG: LazyLock<Regex> =
+    LazyLock::new(|| Regex::new(r#"<!--|</?[A-Za-z](?:[^"'>]|"[^"]*"|'[^']*')*>?"#).unwrap());
+
 /// Whether a comment is still open after this line.
 fn opens_comment(line: &str, open: bool) -> bool {
-    match (line.rfind("<!--"), line.rfind("-->")) {
-        (Some(start), Some(end)) => start > end,
-        (Some(_), None) => true,
-        (None, Some(_)) => false,
-        (None, None) => open,
+    let mut rest = line;
+    let mut open = open;
+    loop {
+        if open {
+            let Some(end) = rest.find("-->") else {
+                return true;
+            };
+            rest = &rest[end + 3..];
+            open = false;
+        } else {
+            let Some(found) = COMMENT_OR_TAG.find(rest) else {
+                return false;
+            };
+            open = found.as_str() == "<!--";
+            // `<!-->` is a whole comment.
+            rest = &rest[if open { found.start() + 2 } else { found.end() }..];
+        }
     }
 }
 
@@ -373,11 +389,6 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PART_OF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^part of #([0-9]+)\.?$").unwrap());
-/// A field in the middle of a line. It can start a line once GitHub has wrapped the
-/// text, so this has to find everything that `field` accepts.
-static MISPLACED_FIELD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"(?i)(?:^|\s)(upgrade|removal|package):").unwrap());
-static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`]*`").unwrap());
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[@A-Za-z0-9_./-]+$").unwrap());
 static DATE: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"^[0-9]{4}-(0[1-9]|1[0-2])-(0[1-9]|[12][0-9]|3[01])$").unwrap());
@@ -401,6 +412,25 @@ fn field(line: &str) -> Option<(&'static str, &str)> {
         .into_iter()
         .find(|f| f.eq_ignore_ascii_case(name))?;
     Some((name, rest.trim()))
+}
+
+/// The rest of a text from the first space where a new line would change its meaning.
+/// GitHub can break the line at any space when it wraps the text in the commit.
+fn unsafe_break(text: &str) -> Option<&str> {
+    text.match_indices(' ')
+        .map(|(i, _)| text[i..].trim_start())
+        .find(|rest| {
+            // A wrapped line has 72 characters, so what comes later doesn't matter.
+            let end = rest.char_indices().nth(80).map_or(rest.len(), |(i, _)| i);
+            let start = &rest[..end];
+            field(start).is_some()
+                || scan(start).first().is_some_and(|line| {
+                    line.class != Class::Text
+                        || line.has_heading_marks()
+                        || line.is_rule()
+                        || line.bullet().is_some_and(starts_entry)
+                })
+        })
 }
 
 enum Parsed {
@@ -501,12 +531,18 @@ impl Item {
             problems.push(format!("A `{kind}` entry has no text."));
         }
         if source == Source::Description
-            && let Some(found) = fields.iter().find_map(|(_, text, _)| {
-                let text = INLINE_CODE.replace_all(text, "");
-                MISPLACED_FIELD.captures(&text).map(|c| c[1].to_string())
-            })
+            && let Some(rest) = fields.iter().find_map(|(_, text, _)| unsafe_break(text))
         {
-            problems.push(format!("Start a new line for `{found}:` in `{quoted}`, or use another word if it's only text."));
+            problems.push(match rest.split_once(':') {
+                Some((name, _)) if field(rest).is_some() => format!(
+                    "Start a new line for `{name}:` in `{quoted}`, or use another word if it's only text."
+                ),
+                _ => format!(
+                    "GitHub wraps the text in the commit, and a line that starts with `{}` would end \
+                     the entry `{quoted}`. Use other words, or put it in backticks.",
+                    shorten(rest).replace('`', "")
+                ),
+            });
         }
         for (name, text, code) in fields.into_iter().skip(1) {
             if text.is_empty() && code.is_none() {

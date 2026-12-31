@@ -199,6 +199,8 @@ fn ignores_headings_in_code_and_comments() {
         "```text```\n\n## Changelog\n- Fixed: x",
         "<div><!-- a --></div>\n\n## Changelog\n- Fixed: x",
         "Write `<!--` first.\n## Changelog\n- Fixed: x",
+        "<div title=\"<!--\">\n\n## Changelog\n- Fixed: x\n\n</div>",
+        "<!-->\n## Changelog\n- Fixed: x",
         "<span>Write</span> `<!--` first.\n\n## Changelog\n- Fixed: x",
     ] {
         let section = parse(text, Source::Description).unwrap();
@@ -252,6 +254,18 @@ fn explains_what_is_wrong() {
             "- Deprecated: x after the next upgrade: use JSON.\n  Upgrade: y",
             "Start a new line for `upgrade:`",
         ),
+        (
+            "- Deprecated: It used `example Upgrade: mode`.\n  Upgrade: y",
+            "Start a new line for `Upgrade:`",
+        ),
+        (
+            "- Fixed: This is text: # comment.",
+            "starts with `# comment.` would end",
+        ),
+        ("- Fixed: x\n  Upgrade: a ---", "starts with `---`"),
+        ("- Fixed: x - Added: y", "starts with `- Added: y`"),
+        ("- Fixed: x ``` y", "GitHub wraps the text"),
+        ("- Fixed: x <!-- y -->", "GitHub wraps the text"),
         ("- Fixed: x\n  Removal: 3.0.0", "only for `Deprecated`"),
         (
             "- Deprecated: x\n  Upgrade: y\n  Removal: soon",
@@ -309,6 +323,18 @@ fn code_can_start_with_a_wide_space() {
 
 #[test]
 fn field_names_in_code_are_text() {
-    let section = section("- Fixed: The check reads `Upgrade: x` in a sentence.");
-    assert_eq!(section.entries[0].upgrade, None);
+    let found = section("- Fixed: The check reads `Upgrade: x` in a sentence.");
+    assert_eq!(found.entries[0].upgrade, None);
+}
+
+#[test]
+fn signs_in_a_sentence_are_text() {
+    for text in [
+        "C# and F# work, see #12 and `# comment`.",
+        "It takes 3 - 2 = 1, a -- b and `--- a`.",
+        "`<!--` and `- Added: x` are read as code.",
+        "The upgrade is quick - none of the packages changed.",
+    ] {
+        assert_eq!(section(&format!("- Fixed: {text}")).entries[0].text, text);
+    }
 }
