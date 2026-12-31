@@ -401,6 +401,8 @@ fn wrapping_the_text_around_the_section_keeps_it() {
         format!("{words} <!-- b\n\n{entry}"),
         format!("{words} <!-- b\n\n```\n-->\n```\n\n{entry}"),
         format!("{words} <!-- b\nc --> <!-- d\n\n{entry}"),
+        format!("{words} <!-- b --><!-- c\n\n{entry}"),
+        format!("{words} ``` {long} ``` c\n\n{entry}"),
         format!("{words} ## Changelog {long}\n\n{entry}"),
         format!("{entry}\n\n## Other\n\n{words} ## Changelog"),
     ] {
@@ -413,6 +415,7 @@ fn wrapping_the_text_around_the_section_keeps_it() {
         format!("{words} ```b``` <!-- b --> `## Changelog` ## Other\n\n{entry}"),
         format!("{entry}\n\n## Other\n\n{words} ~~~ <!-- b"),
         format!("{words} <!-- note\ncontinued -->\n\n{entry}"),
+        format!("{words} <!-- first\n--> <!-- second\n-->\n\n{entry}"),
     ] {
         let section = parse(&text, Source::Description).expect(&text);
         assert_eq!(parse(&squash(&text), Source::Commit), Ok(section), "{text}");
@@ -473,7 +476,7 @@ fn accepted_descriptions_survive_wrapping() {
     ];
     words.extend(long.iter().map(String::as_str));
     let mut around_words = words.clone();
-    around_words.extend(["## Changelog", "<!-- a -->"]);
+    around_words.extend(["## Changelog", "<!-- a -->", "--><!--", "--> <!-- b"]);
     let mut seed = 1_u64;
     let mut next = |limit: usize| {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);

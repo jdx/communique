@@ -443,20 +443,23 @@ fn words(text: &str) -> Vec<(&str, usize)> {
 
 /// The line that GitHub writes if it starts one with the first of these words.
 fn wrapped_line(words: &[(&str, usize)]) -> String {
-    let mut line = String::new();
     let mut width = 0;
-    for (word, length) in words {
-        if width > 0 {
-            if width + 1 + length > WRAP {
-                break;
-            }
-            line.push(' ');
-            width += 1;
-        }
-        line.push_str(word);
-        width += length;
+    let fitting = words.iter().take_while(|(_, length)| {
+        let first = width == 0;
+        width += length + usize::from(!first);
+        first || width <= WRAP
+    });
+    fitting.map(|(word, _)| *word).collect::<Vec<_>>().join(" ")
+}
+
+/// Add the lines that GitHub makes of these words.
+fn wrap(mut words: &[(&str, usize)], out: &mut String) {
+    while !words.is_empty() {
+        let line = wrapped_line(words);
+        words = &words[line.split(' ').count()..];
+        out.push_str(&line);
+        out.push('\n');
     }
-    line
 }
 
 /// The first line that would hide the section or start a second one, if GitHub breaks
@@ -464,24 +467,26 @@ fn wrapped_line(words: &[(&str, usize)]) -> String {
 /// is `None` for a line below it.
 fn hiding_line(text: &str, until: Option<&[Line<'_>]>) -> Option<String> {
     let words = words(text);
-    let before = until.is_some();
-    // A comment that ends above the section doesn't hide it. In a code block, the end
-    // of the comment would leave the end of the code, which then starts another block.
-    let ends = until.is_some_and(|lines| {
-        lines
-            .iter()
-            .take_while(|line| matches!(line.class, Class::Text | Class::Comment))
-            .find(|line| line.text.contains("-->"))
-            .is_some_and(|line| !opens_comment(line.text, true))
-    });
-    let closed = words.iter().rposition(|(word, _)| word.contains("-->"));
     (0..words.len()).find_map(|start| {
         let line = wrapped_line(&words[start..]);
         let first = *scan(&line).first()?;
-        let hides = match first.class {
-            Class::Fence => before,
-            Class::Comment => before && !ends && closed.is_none_or(|end| end < start),
-            Class::Text | Class::Code => first.is_changelog_heading(),
+        let hides = match (first.class, until) {
+            (Class::Text | Class::Code, _) => first.is_changelog_heading(),
+            (Class::Fence | Class::Comment, None) => false,
+            (Class::Fence | Class::Comment, Some(until)) => {
+                let mut commit = String::new();
+                wrap(&words[start..], &mut commit);
+                for line in until {
+                    if line.class == Class::Text {
+                        wrap(&self::words(line.text), &mut commit);
+                    } else {
+                        commit.push_str(line.text);
+                        commit.push('\n');
+                    }
+                }
+                commit.push_str("## Changelog");
+                !scan(&commit).last()?.is_changelog_heading()
+            }
         };
         hides.then_some(line)
     })
