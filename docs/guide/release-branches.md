@@ -127,7 +127,8 @@ types = ["feat", "fix"]
 - An older communiqué refuses a `communique.toml` with these settings. Update it
   everywhere in the repository first.
 
-When no release is due, the command succeeds, and `--json` prints the status `not-due`.
+When no release is due, or when a check of the new commits is still running and none of
+them has passed yet, the command succeeds, and `--json` prints the status `not-due`.
 
 ## Publish it
 

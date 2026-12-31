@@ -676,6 +676,22 @@ async fn a_release_is_only_due_with_a_tested_commit_of_the_right_type() {
 }
 
 #[tokio::test]
+async fn a_scheduled_release_waits_for_running_checks() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["feat".into()]);
+    let source = f.merge("a.txt", "a");
+    // No check at all may be a wrong name in the configuration.
+    let error = start_if_due(&f).await.unwrap_err().to_string();
+    assert!(error.contains("test is missing"), "{error}");
+
+    f.check(&source, None).await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::NotDue);
+    // By hand, that is an error.
+    let error = f.start(BUMP).await.unwrap_err().to_string();
+    assert!(error.contains("test is pending"), "{error}");
+}
+
+#[tokio::test]
 async fn a_release_is_never_due_without_a_rule() {
     let f = Fixture::new().await;
     f.merge("a.txt", "a");
@@ -893,6 +909,24 @@ async fn finish_refuses_a_push_that_arrives_while_it_runs() {
 }
 
 #[tokio::test]
+async fn finish_stops_waiting_for_an_answer_that_takes_too_long() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 0).await;
+    Mock::given(path(format!("/repos/o/r/commits/{release}/check-runs")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"check_runs": [{"id": 1, "conclusion": "success"}]}))
+                .set_delay(std::time::Duration::from_secs(20)),
+        )
+        .with_priority(1)
+        .mount(&f.server)
+        .await;
+    let error = finish_waiting(&f, 500).await.unwrap_err().to_string();
+    assert!(error.contains("an answer from GitHub"), "{error}");
+}
+
+#[tokio::test]
 async fn a_failed_status_is_not_hidden_by_a_passed_run() {
     let mut f = Fixture::new().await;
     // A required check of a certain app never looks at statuses.
@@ -988,7 +1022,7 @@ async fn finish_merges_nothing_when_a_check_fails_or_takes_too_long() {
     assert!(error.contains("finish 1.1.0"), "{error}");
 
     // Without a mock, no check has started.
-    let error = finish_waiting(&f, 50).await.unwrap_err().to_string();
+    let error = finish_waiting(&f, 1_000).await.unwrap_err().to_string();
     assert!(error.contains("still waits for: test (missing)"), "{error}");
 }
 

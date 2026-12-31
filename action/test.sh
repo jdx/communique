@@ -239,6 +239,21 @@ EXPECTED
 notes STUB_BODY="$body" "$scripts/notes.sh" write
 expect "$(sed -n 's/^path=//p' "$dir/output")/notes.md" "Old text."
 
+# A heading in an example isn't the footer.
+notes STUB_BODY=$'## Added\n\n````md\n```\n## Sponsor tool\n````\n\n## Fixed\n\n- x\n\n## Sponsor tool\n\nOld.' \
+  INPUT_FOOTER="$dir/footer.md" "$scripts/notes.sh" write
+out=$(sed -n 's/^path=//p' "$dir/output")
+expect "$out/notes.md" "## Fixed"
+[[ $(grep -c "Sponsor tool" "$out/notes.md") == 2 ]]
+if grep -q "Old." "$out/notes.md"; then exit 1; fi
+
+# A footer without a heading.
+printf 'Please sponsor (tool).\n' >"$dir/plain.md"
+for body_with in $'- x' $'- x\n\nPlease sponsor (tool).\n'; do
+  notes STUB_BODY="$body_with" INPUT_FOOTER="$dir/plain.md" "$scripts/notes.sh" write
+  [[ $(cat "$(sed -n 's/^path=//p' "$dir/output")/notes.md") == $'- x\n\nPlease sponsor (tool).' ]]
+done
+
 for bad in STUB_COMMIT=other STUB_TITLE= INPUT_FOOTER=missing.md; do
   if notes STUB_BODY="$body" "$bad" "$scripts/notes.sh" write; then
     echo "$bad should fail"

@@ -97,13 +97,24 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
     }
 
     let source = match newest_passing_commit(ctx, last.as_deref()).await? {
-        Some(source) => source,
-        None => {
+        Newest::Passed(source) => source,
+        Newest::NoCommits => {
             return Ok(Outcome::new(
                 Status::Nothing,
                 format!("Nothing to release: {} has no new commits", ctx.base),
             ));
         }
+        // The next scheduled run looks again.
+        Newest::NonePassed {
+            running: true,
+            reason,
+        } if opts.if_due => {
+            return Ok(Outcome::new(
+                Status::NotDue,
+                format!("No release is due while checks are running: {reason}"),
+            ));
+        }
+        Newest::NonePassed { reason, .. } => return Err(Error::GitHub(reason)),
     };
     // The commit that makes a release due may not have passed its checks yet.
     if opts.if_due
@@ -337,9 +348,19 @@ fn last_release(ctx: &Context) -> Result<Option<String>> {
     Ok(last)
 }
 
-/// The newest base commit whose checks passed. `None` when nothing was merged
-/// since the last release.
-async fn newest_passing_commit(ctx: &Context, last: Option<&str>) -> Result<Option<String>> {
+/// The newest base commit whose checks passed.
+enum Newest {
+    Passed(String),
+    /// Nothing was merged since the last release.
+    NoCommits,
+    NonePassed {
+        /// A check of one of the commits is still running.
+        running: bool,
+        reason: String,
+    },
+}
+
+async fn newest_passing_commit(ctx: &Context, last: Option<&str>) -> Result<Newest> {
     let checks = match ctx.configured_checks() {
         Some(checks) => checks,
         None => {
@@ -359,6 +380,7 @@ async fn newest_passing_commit(ctx: &Context, last: Option<&str>) -> Result<Opti
     // Older commits don't contain the last release, neither its version nor
     // its changelog.
     let mut skipped = Vec::new();
+    let mut running = false;
     for sha in ctx.repo.base_commits(&ctx.base, MAX_CANDIDATES)? {
         if let Some(last) = last
             && (!ctx.repo.is_ancestor(last, &sha)? || ctx.repo.count_commits(last, &sha)? == 0)
@@ -366,15 +388,16 @@ async fn newest_passing_commit(ctx: &Context, last: Option<&str>) -> Result<Opti
             break;
         }
         match first_unpassed(ctx, &sha, &checks).await? {
-            None => return Ok(Some(sha)),
+            None => return Ok(Newest::Passed(sha)),
             Some((name, state)) => {
                 log::info!("{}: {name} is {state}", short(&sha));
                 skipped.push(format!("{}: {name} is {state}", short(&sha)));
+                running |= state == CheckState::Pending;
             }
         }
     }
     if skipped.is_empty() {
-        return Ok(None);
+        return Ok(Newest::NoCommits);
     }
     let total = skipped.len();
     // Older commits are not looked at.
@@ -389,11 +412,14 @@ async fn newest_passing_commit(ctx: &Context, last: Option<&str>) -> Result<Opti
     if total > skipped.len() {
         skipped.push("...".into());
     }
-    Err(Error::GitHub(format!(
-        "none of the {total} commits on {} {since} has passed its checks:\n  {}",
-        ctx.base,
-        skipped.join("\n  ")
-    )))
+    Ok(Newest::NonePassed {
+        running,
+        reason: format!(
+            "none of the {total} commits on {} {since} has passed its checks:\n  {}",
+            ctx.base,
+            skipped.join("\n  ")
+        ),
+    })
 }
 
 async fn first_unpassed<'a>(

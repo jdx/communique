@@ -206,6 +206,39 @@ async fn wait_for_checks(
     url: &str,
     limit: Duration,
 ) -> Result<()> {
+    let mut waiting = String::new();
+    // Also ends a request that GitHub answers too late.
+    let failed = tokio::time::timeout(limit, failed_checks(ctx, head, &mut waiting)).await;
+    let (tag, version) = (&release.tag, &release.version);
+    match failed {
+        Ok(failed) => {
+            let failed = failed?;
+            if failed.is_empty() {
+                return Ok(());
+            }
+            Err(Error::GitHub(format!(
+                "{tag} is published, but these checks failed on its pull request: {}\n\
+                 Nothing was merged. Repeat them, and then run `communique release finish \
+                 {version}` again: {url}",
+                failed.join(", "),
+            )))
+        }
+        Err(_) => {
+            if waiting.is_empty() {
+                waiting.push_str("an answer from GitHub");
+            }
+            Err(Error::GitHub(format!(
+                "{tag} is published, but its pull request still waits for: {waiting}\n\
+                 Nothing was merged. Run `communique release finish {version}` again once they \
+                 have passed: {url}",
+            )))
+        }
+    }
+}
+
+/// Wait until no check is unfinished or one has failed. Returns the failed ones,
+/// and keeps `shown` at what it is waiting for.
+async fn failed_checks(ctx: &Context, head: &str, shown: &mut String) -> Result<Vec<String>> {
     let mut checks = ctx.api.required_checks(&ctx.base).await?;
     if checks.is_empty() {
         checks = ctx.configured_checks().unwrap_or_default();
@@ -216,35 +249,15 @@ async fn wait_for_checks(
             ctx.base
         );
     }
-    let started = tokio::time::Instant::now();
-    let mut shown = String::new();
     loop {
         let (failed, waiting) = unfinished(ctx, head, &checks).await?;
-        if !failed.is_empty() {
-            return Err(Error::GitHub(format!(
-                "{} is published, but these checks failed on its pull request: {}\n\
-                 Nothing was merged. Repeat them, and then run `communique release finish {}` \
-                 again: {url}",
-                release.tag,
-                failed.join(", "),
-                release.version,
-            )));
-        }
-        if waiting.is_empty() {
-            return Ok(());
+        if !failed.is_empty() || waiting.is_empty() {
+            return Ok(failed);
         }
         let waiting = waiting.join(", ");
-        if started.elapsed() + POLL > limit {
-            return Err(Error::GitHub(format!(
-                "{} is published, but its pull request still waits for: {waiting}\n\
-                 Nothing was merged. Run `communique release finish {}` again once they have \
-                 passed: {url}",
-                release.tag, release.version,
-            )));
-        }
-        if waiting != shown {
+        if waiting != *shown {
             eprintln!("Waiting for {waiting}");
-            shown = waiting;
+            *shown = waiting;
         }
         tokio::time::sleep(POLL).await;
     }

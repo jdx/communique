@@ -50,16 +50,30 @@ jq -er '.release_body | select(test("\\S"))' "$draft" >"$dir/body.md" || fail "c
 
 # Earlier notes are the model's example, so it may have copied the footer from
 # them. Everything from the footer's first heading on is dropped. Only letters and
-# digits are compared, because the model may leave out an emoji.
+# digits are compared, because the model may leave out an emoji. A footer without a
+# heading is dropped if the notes end with exactly that text.
 FOOTER=$footer perl -0777 -ne '
   sub words { my $line = lc shift; $line =~ s/[^\p{L}\p{N}]+/ /g; $line =~ s/^ | $//g; $line }
   BEGIN { binmode STDIN, ":utf8"; binmode STDOUT, ":utf8" }
   my $footer = $ENV{FOOTER};
   utf8::decode($footer);
   my ($heading) = $footer =~ /^(#+[ \t].*)$/m;
-  my @kept;
+  $heading = defined $heading ? words($heading) : "";
+  if ($heading eq "" && $footer =~ /\S/) {
+    s/\s*\z//;
+    $footer =~ s/^\s+|\s+\z//g;
+    s/(?:\A|\n)\Q$footer\E\z//;
+  }
+  my (@kept, $fence);
   for my $line (split /\n/) {
-    last if defined $heading && words($heading) ne "" && $line =~ /^#+[ \t]/ && words($line) eq words($heading);
+    # A heading inside a code block is an example.
+    if (defined $fence) {
+      undef $fence if $line =~ /^ {0,3}(`{3,}|~{3,})\s*$/ && index($1, $fence) == 0;
+    } elsif ($line =~ /^ {0,3}(`{3,}|~{3,})/) {
+      $fence = $1;
+    } elsif ($heading ne "" && $line =~ /^#+[ \t]/ && words($line) eq $heading) {
+      last;
+    }
     push @kept, $line;
   }
   pop @kept while @kept && $kept[-1] !~ /\S/;
