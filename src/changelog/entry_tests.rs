@@ -267,6 +267,18 @@ fn explains_what_is_wrong() {
             "starts with `# comment.` would end",
         ),
         ("- Fixed: x\n  Upgrade: a ---", "starts with `---`"),
+        (
+            &format!("- Fixed: x --- {}", "y".repeat(80)),
+            "starts with `---`",
+        ),
+        (
+            &format!("- Fixed: x - None {}", "y".repeat(80)),
+            "starts with `- None`",
+        ),
+        (
+            &format!("- Changed: x\n  Upgrade: {}\n- Fixed: y", "-".repeat(80)),
+            "GitHub wraps the text",
+        ),
         ("- Fixed: x - Added: y", "starts with `- Added: y`"),
         ("- Fixed: x ``` y", "GitHub wraps the text"),
         ("- Fixed: x <!-- y -->", "GitHub wraps the text"),
@@ -341,4 +353,96 @@ fn signs_in_a_sentence_are_text() {
     ] {
         assert_eq!(section(&format!("- Fixed: {text}")).entries[0].text, text);
     }
+}
+
+/// An accepted description has to mean the same in the commit. This tries many
+/// combinations of signs that have a meaning at the start of a line.
+#[test]
+fn accepted_descriptions_survive_wrapping() {
+    let long = [
+        "y".repeat(68),
+        "-".repeat(75),
+        format!("<!--{}", "z".repeat(75)),
+    ];
+    let mut words = vec![
+        "a",
+        "word",
+        "`code`",
+        "`a",
+        "b`",
+        "#",
+        "##",
+        "#12",
+        "---",
+        "-",
+        "*",
+        "***",
+        "- -",
+        "+",
+        "```",
+        "~~~",
+        "`````",
+        "<!--",
+        "-->",
+        "<div>",
+        "<div><!--",
+        "<b>",
+        "Upgrade:",
+        "upgrade:x",
+        "`Upgrade:",
+        "Removal:",
+        "Package:",
+        "None",
+        "None.",
+        "Part of #1",
+        "Fixed:",
+        "Added: x",
+        "- None",
+        "- Fixed: x",
+        "\t",
+        "\u{2003}",
+        "1.",
+        ">",
+        "|",
+        "=====",
+        "Changelog",
+    ];
+    words.extend(long.iter().map(String::as_str));
+    let mut seed = 1_u64;
+    let mut next = |limit: usize| {
+        seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
+        usize::try_from(seed >> 33).unwrap() % limit
+    };
+    let normal = |section: &Section| {
+        serde_json::to_string(&section.entries)
+            .unwrap()
+            .replace("\\t", " ")
+            .split_whitespace()
+            .collect::<Vec<_>>()
+            .join(" ")
+    };
+    let mut accepted = 0;
+    for _ in 0..10_000 {
+        let mut text = String::from("## Changelog\n\n");
+        for start in ["- Changed: ", "  Upgrade: ", "- Fixed: "] {
+            text.push_str(start);
+            // Plain words in front, so that the others get to every place in a line.
+            text.push_str(&"plain ".repeat(next(14)));
+            for _ in 0..=next(3) {
+                text.push_str(words[next(words.len())]);
+                text.push_str(if next(12) == 0 { "\n    " } else { " " });
+            }
+            text.push_str("end\n");
+        }
+        let Ok(Some(section)) = parse(&text, Source::Description) else {
+            continue;
+        };
+        accepted += 1;
+        let commit = squash(&text);
+        match &parse(&commit, Source::Commit) {
+            Ok(Some(found)) if normal(found) == normal(&section) => {}
+            found => panic!("{text}\n=== commit\n{commit}\n=== {section:#?}\n{found:#?}"),
+        }
+    }
+    assert!(accepted > 1000, "{accepted}");
 }

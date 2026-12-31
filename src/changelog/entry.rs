@@ -414,17 +414,43 @@ fn field(line: &str) -> Option<(&'static str, &str)> {
     Some((name, rest.trim()))
 }
 
-/// The rest of a text from the first space where a new line would change its meaning.
-/// GitHub can break the line at any space or tab when it wraps the text in the commit.
-fn unsafe_break(text: &str) -> Option<&str> {
-    text.match_indices(char::is_whitespace)
-        .map(|(i, _)| text[i..].trim_start())
-        .find(|rest| {
-            // A wrapped line has 72 characters, so what comes later doesn't matter.
-            let end = rest.char_indices().nth(80).map_or(rest.len(), |(i, _)| i);
-            let start = &rest[..end];
-            field(start).is_some()
-                || scan(start).first().is_some_and(|line| {
+/// The length at which GitHub wraps the text in a squash commit.
+const WRAP: usize = 72;
+
+/// The first line that would change its meaning, if GitHub breaks this line of an entry
+/// there. How long the text before it is doesn't matter, because people edit commits.
+fn unsafe_line(text: &str, starts_entry_here: bool) -> Option<String> {
+    let words: Vec<(&str, usize)> = text
+        .split_whitespace()
+        .map(|word| (word, word.chars().count()))
+        .collect();
+    // The kind or the name of a field can only be alone if the next word is too long.
+    let first = if starts_entry_here || field(text).is_some() {
+        let fits = matches!(words[..], [(_, a), (_, b), ..] if a + b + 3 <= WRAP);
+        1 + usize::from(fits)
+    } else {
+        0
+    };
+    (first..words.len())
+        .map(|start| {
+            let mut line = String::new();
+            let mut width = 0;
+            for (word, length) in &words[start..] {
+                if width > 0 {
+                    if width + 1 + length > WRAP {
+                        break;
+                    }
+                    line.push(' ');
+                    width += 1;
+                }
+                line.push_str(word);
+                width += length;
+            }
+            line
+        })
+        .find(|line| {
+            field(line).is_some()
+                || scan(line).first().is_some_and(|line| {
                     line.class != Class::Text
                         || line.has_heading_marks()
                         || line.is_rule()
@@ -444,6 +470,14 @@ impl Item {
         // The entry's own text, and then the fields in the order they appear.
         let mut fields: Vec<(&str, String, Option<String>)> = vec![("", String::new(), None)];
         let mut problems = Vec::new();
+        let unsafe_line = self
+            .parts
+            .iter()
+            .enumerate()
+            .find_map(|(i, part)| match part {
+                Part::Text(line) => unsafe_line(line, i == 0),
+                Part::Code(_) => None,
+            });
         for part in self.parts {
             match part {
                 Part::Text(line) => {
@@ -531,16 +565,16 @@ impl Item {
             problems.push(format!("A `{kind}` entry has no text."));
         }
         if source == Source::Description
-            && let Some(rest) = fields.iter().find_map(|(_, text, _)| unsafe_break(text))
+            && let Some(line) = unsafe_line
         {
-            problems.push(match rest.split_once(':') {
-                Some((name, _)) if field(rest).is_some() => format!(
+            problems.push(match line.split_once(':') {
+                Some((name, _)) if field(&line).is_some() => format!(
                     "Start a new line for `{name}:` in `{quoted}`, or use another word if it's only text."
                 ),
                 _ => format!(
                     "GitHub wraps the text in the commit, and a line that starts with `{}` would end \
                      the entry `{quoted}`. Use other words, or put it in backticks.",
-                    shorten(rest).replace('`', "")
+                    shorten(&line).replace('`', "")
                 ),
             });
         }
