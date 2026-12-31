@@ -415,9 +415,9 @@ fn field(line: &str) -> Option<(&'static str, &str)> {
 }
 
 /// The rest of a text from the first space where a new line would change its meaning.
-/// GitHub can break the line at any space when it wraps the text in the commit.
+/// GitHub can break the line at any space or tab when it wraps the text in the commit.
 fn unsafe_break(text: &str) -> Option<&str> {
-    text.match_indices(' ')
+    text.match_indices(char::is_whitespace)
         .map(|(i, _)| text[i..].trim_start())
         .find(|rest| {
             // A wrapped line has 72 characters, so what comes later doesn't matter.

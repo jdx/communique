@@ -259,6 +259,10 @@ fn explains_what_is_wrong() {
             "Start a new line for `Upgrade:`",
         ),
         (
+            "- Deprecated: It takes no arguments\tUpgrade: use new.\n  Upgrade: y",
+            "Start a new line for `Upgrade:`",
+        ),
+        (
             "- Fixed: This is text: # comment.",
             "starts with `# comment.` would end",
         ),
