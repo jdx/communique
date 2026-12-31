@@ -6,9 +6,11 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::ops::Range;
+use std::sync::LazyLock;
 use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
+use regex::Regex;
 use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
@@ -97,10 +99,10 @@ fn locked(repo: &Repo, commit: &str) -> Result<(BTreeSet<Locked>, Vec<String>)> 
     }
     let mut packages = BTreeSet::new();
     let mut broken = Vec::new();
-    for path in repo.files_named(commit, "Cargo.lock")? {
+    for (path, is_file) in repo.files_named(commit, "Cargo.lock")? {
         let text = match repo.file(commit, &path) {
-            Ok(text) => text.unwrap_or_default(),
-            Err(_) => {
+            Ok(text) if is_file => text.unwrap_or_default(),
+            _ => {
                 broken.push(path);
                 continue;
             }
@@ -141,7 +143,7 @@ pub async fn add(
     for path in broken {
         let path = text::name(&path);
         material.unread.push(format!(
-            "the packages in {path} (too large, or not a valid lock file)"
+            "the packages in {path} (a link, too large, or not a valid lock file)"
         ));
     }
     let old = match base {
@@ -228,7 +230,10 @@ pub async fn add(
     // Small ones first, so that a large crate doesn't use up the limit for many
     // others.
     readings.sort_by_key(|(size, ..)| *size);
-    for (_, name, package, mut found) in readings {
+    for (_, mut name, package, mut found) in readings {
+        if found.without_tests {
+            name.push_str(" without its tests, benchmarks and examples");
+        }
         let start = material.items.len();
         material.items.append(&mut found.items);
         material.packages.push(Reading {
@@ -261,13 +266,14 @@ fn is_not_built(path: &str) -> bool {
 }
 
 /// Whether a crate could use its tests, benchmarks or examples for something
-/// else. To include one, or read it in the build script, its code has to name
-/// the folder.
+/// else. Only code that runs during the build and a few macros can reach them.
 fn uses_tests(files: &BTreeMap<String, Vec<u8>>) -> bool {
     #[derive(Default, Deserialize)]
+    #[serde(rename_all = "kebab-case")]
     struct Target {
         build: Option<toml::Value>,
         path: Option<String>,
+        proc_macro: Option<bool>,
     }
     #[derive(Deserialize)]
     struct Manifest {
@@ -276,25 +282,53 @@ fn uses_tests(files: &BTreeMap<String, Vec<u8>>) -> bool {
         #[serde(default)]
         lib: Target,
     }
-    // The manifest also lists the tests, so only what is built counts there.
+    /// Harmless uses with a plain file name, such as
+    /// `include_str!("../README.md")`.
+    static PLAIN: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r#"\binclude_(?:str|bytes)!\s*\(\s*"([^"\\]*)"\s*\)|\bpath\s*=\s*"([^"\\]*\.rs)""#,
+        )
+        .unwrap()
+    });
+    static ANY: LazyLock<Regex> =
+        LazyLock::new(|| Regex::new(r"\binclude(_str|_bytes)?\b|\bpath\s*=[^=]").unwrap());
+
     let manifest = files
         .get("Cargo.toml")
         .map(|text| String::from_utf8_lossy(text));
     let Some(Ok(manifest)) = manifest.map(|text| toml::from_str::<Manifest>(&text)) else {
         return true;
     };
-    let built = manifest.package.build.map(|build| build.to_string());
-    let names_folder = |text: &str| {
-        NOT_BUILT.iter().any(|folder| {
-            text.contains(&format!("{folder}/")) || text.contains(&format!("\"{folder}\""))
-        })
+    let has_build_script = match manifest.package.build {
+        Some(build) => build != toml::Value::Boolean(false),
+        None => files.contains_key("build.rs"),
     };
-    built.is_some_and(|build| names_folder(&build))
-        || manifest.lib.path.is_some_and(|path| names_folder(&path))
-        || files
-            .iter()
-            .filter(|(path, _)| path.ends_with(".rs") && !is_not_built(path))
-            .any(|(_, text)| names_folder(&String::from_utf8_lossy(text)))
+    let in_tests = |path: &str| path.split('/').any(|folder| NOT_BUILT.contains(&folder));
+    if has_build_script
+        || manifest.lib.proc_macro == Some(true)
+        || manifest.lib.path.is_some_and(|path| in_tests(&path))
+    {
+        return true;
+    }
+    files
+        .iter()
+        .filter(|(path, _)| path.ends_with(".rs") && !is_not_built(path))
+        .any(|(_, text)| {
+            let text = String::from_utf8_lossy(text);
+            let code: Vec<&str> = text
+                .lines()
+                .filter(|line| !line.trim_start().starts_with("//"))
+                .collect();
+            let code = code.join("\n");
+            let rest = PLAIN.replace_all(&code, |found: &regex::Captures<'_>| {
+                let path = found
+                    .get(1)
+                    .or(found.get(2))
+                    .map_or("", |path| path.as_str());
+                if in_tests(path) { "include" } else { "" }
+            });
+            ANY.is_match(&rest)
+        })
 }
 
 /// The content of an archive.
@@ -320,6 +354,7 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
     }
     let mut old = old.map(|old| old.files).unwrap_or_default();
     let skip_tests = !uses_tests(&new.files);
+    found.without_tests = skip_tests && new.files.keys().any(|path| is_not_built(path));
     for (path, new) in &new.files {
         if skip_tests && is_not_built(path) {
             continue;

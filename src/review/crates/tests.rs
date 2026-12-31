@@ -258,6 +258,22 @@ fn an_archive_that_unpacks_to_too_much_is_refused() {
     assert!(matches!(unpack(&bomb, &a), Err(Problem::Unreadable(_))));
 }
 
+#[cfg(unix)]
+#[tokio::test]
+async fn a_lock_file_that_is_a_link_is_named() {
+    let temp = TempRepo::new();
+    temp.write_file("a = 1", &lock(&[]));
+    std::os::unix::fs::symlink("a = 1", temp.path().join("Cargo.lock")).unwrap();
+    temp.commit("one");
+    let repo = Repo::new(temp.path());
+    let commit = repo.commit("HEAD").unwrap();
+    let mut material = Material::default();
+    add(&mut material, &repo, None, &commit, "http://127.0.0.1:1")
+        .await
+        .unwrap();
+    assert!(material.unread[0].starts_with("the packages in Cargo.lock (a link"));
+}
+
 #[test]
 fn an_update_is_compared_with_the_version_right_before_it() {
     let old = ["2.0.0", "1.0.0-rc.1", "1.0.0-rc.10", "1.0.0-rc.2", "0.9.0"];
@@ -331,13 +347,31 @@ async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
         found.items.len()
     };
     let list = "[[test]]\nname = \"data\"\npath = \"tests/data.rs\"\n";
-    assert_eq!(read(list, "fn a() {}\n").await, 2);
-    assert_eq!(read("", "include!(\"../tests/data.rs\");\n").await, 3);
-    assert_eq!(read("", "path.join(\"tests\");\n").await, 3);
-    assert_eq!(read("[lib]\npath = \"tests/data.rs\"\n", "\n").await, 3);
-    assert_eq!(
-        read("[package]\nbuild = \"tests/data.rs\"\n", "\n").await,
-        3
-    );
-    assert_eq!(read("not a manifest", "\n").await, 3);
+    for code in [
+        "fn a() {}\n",
+        "// This doesn't include tests/data.rs\n",
+        "#![doc = include_str!(\"../README.md\")]\n#[path = \"unix.rs\"]\nmod os;\n",
+        "if path == other {}\n",
+    ] {
+        assert_eq!(read(list, code).await, 2, "{code}");
+    }
+    for code in [
+        "include!(\"../tests/data.rs\");\n",
+        "include!(\"other\");\n",
+        "include_bytes!(\"../tests/data.bin\");\n",
+        "include_bytes!(\"../\\x74ests/data.bin\");\n",
+        "include!(concat!(\"../te\", \"sts/data.rs\"));\n",
+        "use core::include as x;\n",
+        "#[path = \"../tests/data.rs\"]\nmod x;\n",
+    ] {
+        assert_eq!(read(list, code).await, 3, "{code}");
+    }
+    for manifest in [
+        "[lib]\npath = \"tests/data.rs\"\n",
+        "[lib]\nproc-macro = true\n",
+        "[package]\nbuild = \"other.rs\"\n",
+        "not a manifest",
+    ] {
+        assert_eq!(read(manifest, "\n").await, 3, "{manifest}");
+    }
 }
