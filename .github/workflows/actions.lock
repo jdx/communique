@@ -3,6 +3,9 @@
 # Docs: https://gh.io/actions-lockfile
 version: 'v0.0.3'
 workflows:
+    '.github/workflows/changelog.yml':
+        - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
+        - 'jdx/communique@206250942636a886375d8c8fd3118712f7b6232a'
     '.github/workflows/ci-impl.yml':
         - 'actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1'
         - 'jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28'
@@ -102,6 +105,11 @@ dependencies:
         commit: 'sha1-288b8ec97b82c66b6f2a6baaf7acc8dfbcbe331c'
         owner_id: 60242489
         repo_id: 235022350
+    'jdx/communique@206250942636a886375d8c8fd3118712f7b6232a':
+        ref: 'v1.16.0'
+        commit: 'sha1-206250942636a886375d8c8fd3118712f7b6232a'
+        owner_id: 216188
+        repo_id: 1155542902
     'jdx/mise-action@52c224d3fd1306f28093070a2459b5ad26d3fcf7':
         ref: 'v5.8.0'
         commit: 'sha1-52c224d3fd1306f28093070a2459b5ad26d3fcf7'
