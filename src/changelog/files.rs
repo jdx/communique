@@ -3,7 +3,8 @@
 //!
 //! `changes/123.md` replaces the entries of #123. Any other name adds entries.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use super::entry::{self, Entry, Section};
@@ -22,8 +23,9 @@ pub struct File {
     pub number: Option<u64>,
     /// The error says what is wrong, and names the file.
     pub section: std::result::Result<Section, String>,
-    /// The commit of the release that used and deleted it. Nobody has to do anything about it.
-    pub deleted_by: Option<String>,
+    /// If the release used and deleted it, the last commits that had it, one on each line.
+    /// Nobody has to do anything about it.
+    pub deleted_after: Option<String>,
 }
 
 impl File {
@@ -43,18 +45,12 @@ impl File {
             path: path.into(),
             number,
             section: section.map_err(|problem| format!("`{path}` can't be read: {problem}")),
-            deleted_by: None,
+            deleted_after: None,
         }
     }
 
     pub fn is_deleted(&self) -> bool {
-        self.deleted_by.is_some()
-    }
-
-    /// Whether a commit can have added it. If the release deleted it, its name can be used
-    /// again before the tag. `early` is what `before_cleanup` returns.
-    pub fn can_be_from(&self, commit: &str, early: &HashSet<String>) -> bool {
-        !self.is_deleted() || early.contains(commit)
+        self.deleted_after.is_some()
     }
 }
 
@@ -181,6 +177,7 @@ pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
         return Ok(files);
     };
     let kept = names(root, &commit)?;
+    let last = before.join("\n");
     // Both sides of a merge can have a file, but the release used the merged one.
     let states = match &before[..] {
         [one, other] => history::merged_tree(root, one, other).map(|tree| vec![tree]),
@@ -194,24 +191,12 @@ pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
             // One that has the name again before the tag came too late for the release.
             files.retain(|file| file.path != path);
             files.push(File {
-                deleted_by: Some(commit.clone()),
+                deleted_after: Some(last.clone()),
                 ..read(root, &state, &path)?
             });
         }
     }
     Ok(files)
-}
-
-/// The commits that changed files before the release deleted them, if it did.
-pub fn before_cleanup<'a>(
-    root: &Path,
-    mut files: impl Iterator<Item = &'a File>,
-) -> Result<HashSet<String>> {
-    let Some(cleanup) = files.find_map(|file| file.deleted_by.as_deref()) else {
-        return Ok(HashSet::new());
-    };
-    let commits = history::touched(root, &format!("{cleanup}\n"), DIR, None)?;
-    Ok(commits.into_iter().map(|(commit, _)| commit).collect())
 }
 
 /// The commit that added a file.
@@ -231,7 +216,7 @@ impl Added {
 /// was used again.
 pub fn added(root: &Path, revisions: &str) -> Result<Vec<Added>> {
     let mut added = Vec::new();
-    for (sha, files) in history::touched(root, revisions, DIR, None)? {
+    for (sha, files) in history::touched(root, revisions, DIR, None, true)? {
         for (status, path) in files {
             if status == 'A' && is_file(&path) {
                 added.push(Added {
@@ -244,10 +229,51 @@ pub fn added(root: &Path, revisions: &str) -> Result<Vec<Added>> {
     Ok(added)
 }
 
+/// The commits that added these files, by path. Without one, a file is older than `base`.
+/// Others can have had the same name, before it, after it or on another branch.
+pub fn origins<'a>(
+    root: &Path,
+    files: impl Iterator<Item = &'a File>,
+    head: &str,
+    base: Option<&str>,
+) -> Result<HashMap<String, String>> {
+    let mut by_start: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for file in files {
+        let start = file.deleted_after.as_deref().unwrap_or(head);
+        by_start.entry(start).or_default().push(&file.path);
+    }
+    let mut origins = HashMap::new();
+    for (start, paths) in by_start {
+        let mut revisions = format!("{start}\n");
+        if let Some(base) = base {
+            let _ = writeln!(revisions, "^{base}");
+        }
+        let all = history::touched(root, &revisions, DIR, None, true)?;
+        let find = |commits: &[(String, Vec<(char, String)>)], path: &str, kinds: &[char]| {
+            let is_one = |(kind, p): &(char, String)| kinds.contains(kind) && p == path;
+            let found = commits.iter().filter(|(_, files)| files.iter().any(is_one));
+            found.map(|(sha, _)| sha.clone()).collect::<Vec<_>>()
+        };
+        for path in paths {
+            let mut added = find(&all, path, &['A']);
+            // Only git knows which one it is then.
+            if find(&all, path, &['A', 'D']).len() > 1 {
+                let only = format!(":(literal){path}");
+                let own = history::touched(root, &revisions, &only, None, false)?;
+                added = find(&own, path, &['A']);
+            }
+            if let Some(commit) = added.into_iter().next() {
+                origins.insert(path.to_string(), commit);
+            }
+        }
+    }
+    Ok(origins)
+}
+
 /// The files that ever announced a removal or had one.
 pub fn about_removals(root: &Path, revisions: &str) -> Result<HashSet<String>> {
     let pattern = entry::REMOVAL_LINES.join("|");
-    let commits = history::touched(root, revisions, DIR, Some(&pattern))?;
+    let commits = history::touched(root, revisions, DIR, Some(&pattern), true)?;
     let files = commits.into_iter().flat_map(|(_, files)| files);
     Ok(files
         .map(|(_, path)| path)
@@ -258,15 +284,12 @@ pub fn about_removals(root: &Path, revisions: &str) -> Result<HashSet<String>> {
 /// The files that a release had, each with the commit that added it. Whatever happened to
 /// them before or after that isn't part of the release.
 pub fn published(root: &Path, release: &str) -> Result<Vec<(File, String)>> {
-    let added = added(root, &format!("{release}\n"))?;
     let files = in_release(root, release)?;
-    let early = before_cleanup(root, files.iter())?;
+    let origins = origins(root, files.iter(), release, None)?;
     Ok(files
         .into_iter()
         .filter_map(|file| {
-            let mut added = added.iter().filter(|a| a.path == file.path);
-            let added = added.find(|a| file.can_be_from(&a.commit, &early))?;
-            let commit = added.commit.clone();
+            let commit = origins.get(&file.path)?.clone();
             Some((file, commit))
         })
         .collect())
@@ -381,9 +404,9 @@ impl InPullRequest {
 
 /// The release that a file with a name of its own belongs to, by what `base` has.
 pub fn released_in(root: &Path, base: &str, path: &str) -> Result<Option<String>> {
-    let added = added(root, &format!("{base}\n"))?;
-    match added.iter().find(|added| added.path == path) {
-        Some(added) => history::first_release(root, &added.commit),
+    let file = File::new(path, "");
+    match origins(root, [&file].into_iter(), base, None)?.get(path) {
+        Some(added_in) => history::first_release(root, added_in),
         None => Ok(None),
     }
 }
@@ -394,12 +417,15 @@ fn describing(root: &Path, commit: &Commit) -> Result<Vec<String>> {
     if commit.is_merge {
         commits.extend(history::merged_commits(root, &commit.sha, None)?);
     }
-    let added = added(root, "HEAD\n")?;
-    let files = on_disk(root)?.into_iter().filter(|file| {
-        let added = added.iter().find(|added| added.path == file.path);
-        !is_only_digits(&file.path) && added.is_some_and(|added| commits.contains(&added.commit))
-    });
-    Ok(files.map(|file| file.path).collect())
+    let mut files = on_disk(root)?;
+    files.retain(|file| !is_only_digits(&file.path));
+    let origins = origins(root, files.iter(), "HEAD", None)?;
+    let is_own = |path: &String| origins.get(path).is_some_and(|sha| commits.contains(sha));
+    Ok(files
+        .into_iter()
+        .map(|file| file.path)
+        .filter(is_own)
+        .collect())
 }
 
 /// Why a file can't correct this pull request, if it's released.

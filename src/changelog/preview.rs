@@ -446,15 +446,10 @@ fn drop_withdrawn(
     if corrections.values().all(&is_new) {
         return Ok(());
     }
-    let added = files::added(root, &format!("{head}\n"))?;
-    let early = files::before_cleanup(root, corrections.values())?;
-    let committed = corrections.values().filter(|file| !is_new(file));
-    let committed: Vec<(&str, &str)> = committed
-        .filter_map(|file| {
-            let mut added = added.iter().filter(|added| added.path == file.path);
-            let added = added.find(|added| file.can_be_from(&added.commit, &early))?;
-            Some((added.path.as_str(), added.commit.as_str()))
-        })
+    let committed = || corrections.values().filter(|file| !is_new(file));
+    let origins = files::origins(root, committed(), head, None)?;
+    let committed: Vec<(&str, &str)> = committed()
+        .filter_map(|file| Some((file.path.as_str(), origins.get(&file.path)?.as_str())))
         .collect();
     let withdrawn = withdrawn(root, head, &committed)?;
     corrections.retain(|_, file| !withdrawn.contains(&file.path));
@@ -575,7 +570,7 @@ impl Preview {
         if let Some(base) = base {
             let _ = writeln!(revisions, "^{base}");
         }
-        let touched = history::touched(root, &revisions, files::DIR, None)?;
+        let touched = history::touched(root, &revisions, files::DIR, None, true)?;
         for (sha, _) in &touched {
             let own = history::commit_files(root, sha)?;
             if !own.is_empty()
@@ -596,7 +591,7 @@ impl Preview {
         // One that isn't committed yet is new, even if its name was used before.
         let committed: HashSet<String> = files::names(root, head)?.into_iter().collect();
         let is_new = |file: &File| !file.is_deleted() && !committed.contains(&file.path);
-        let early = files::before_cleanup(root, files.iter())?;
+        let origins = files::origins(root, files.iter().filter(|f| !is_new(f)), head, base)?;
         let by_number = by_number(changes);
         for file in files {
             let path = &file.path;
@@ -616,11 +611,7 @@ impl Preview {
                 }
                 continue;
             }
-            // A name can be used again after a release.
-            let added = touched
-                .iter()
-                .filter(|(commit, _)| !is_new(&file) && file.can_be_from(commit, &early))
-                .find(|(_, files)| files.iter().any(|(status, p)| *status == 'A' && p == path));
+            let added = origins.get(path);
             if added.is_none() && file.is_deleted() {
                 // It was left from an earlier release.
             } else if added.is_none() && !is_new(&file) && old.contains(path) {
@@ -633,7 +624,7 @@ impl Preview {
                 self.problems.push(format!("{problem}."));
             } else {
                 let owner = match added {
-                    Some((sha, _)) => owner(root, changes, sha, head)?,
+                    Some(sha) => owner(root, changes, sha, head)?,
                     None => None,
                 };
                 found.added.entry(owner).or_default().push(file);

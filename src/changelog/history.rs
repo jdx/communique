@@ -175,12 +175,17 @@ pub fn contains(root: &Path, head: &str, commit: &str) -> Result<bool> {
 /// The commits that changed files in a directory, the newest first, with the letter that
 /// git uses for the kind of change. With a pattern, only those count that add or remove a
 /// line that matches it.
+///
+/// Usually git leaves out branches whose files a merge didn't take, so this is where the
+/// files come from. `is_full` includes those too, such as a release branch that added and
+/// used a file.
 #[allow(clippy::type_complexity)]
 pub fn touched(
     root: &Path,
     revisions: &str,
     directory: &str,
     pattern: Option<&str>,
+    is_full: bool,
 ) -> Result<Vec<(String, Vec<(char, String)>)>> {
     if revisions.trim().is_empty() {
         return Ok(Vec::new());
@@ -190,8 +195,6 @@ pub fn touched(
         "log",
         "--stdin",
         "--topo-order",
-        // A branch that added and deleted a file counts too, even if nothing is left of it.
-        "--full-history",
         "--no-renames",
         // For a merge, this only has what none of its parents has.
         "-c",
@@ -199,6 +202,9 @@ pub fn touched(
         "-z",
         "--format=%H",
     ];
+    if is_full {
+        args.push("--full-history");
+    }
     if let Some(pattern) = &pattern {
         args.extend(["-i", pattern]);
     }

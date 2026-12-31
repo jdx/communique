@@ -629,3 +629,30 @@ fn a_release_branch_can_add_and_use_a_file() {
     let due: Vec<u64> = next.removals_due.iter().map(|r| r.change).collect();
     assert_eq!(due, [2]);
 }
+
+#[test]
+fn a_file_belongs_to_the_branch_that_a_merge_took_it_from() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/topic.md", "- Added: Topic.\n");
+    commit(&repo, "feat: b (#2)");
+    run(&repo, &["checkout", "-q", "-b", "side"]);
+    std::fs::remove_file(repo.path().join("changes/topic.md")).unwrap();
+    commit(&repo, "ci: c (#3)");
+    repo.write_file("changes/topic.md", "- Added: Not taken.\n");
+    repo.write_file("changes/other.md", "- Added: Other.\n");
+    commit(&repo, "feat: d (#4)");
+    run(&repo, &["checkout", "-q", "-"]);
+    run(&repo, &["merge", "-q", "-s", "ours", "--no-commit", "side"]);
+    // So the merge has the files of neither side.
+    run(&repo, &["checkout", "-q", "side", "--", "changes/other.md"]);
+    repo.commit("chore: merge side");
+    let expected = "\n### Added\n\n- Other. (#4)\n- Topic. (#2)\n- A (#1)\n";
+    let next = preview(repo.path(), None, None).unwrap();
+    assert_eq!(body(&next.markdown(None)), expected);
+    write(repo.path(), "1.1.0", None, None).unwrap();
+    repo.commit("chore: release v1.1.0");
+    repo.tag("v1.1.0");
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    assert_eq!(body(&release.markdown(None)), expected);
+}
