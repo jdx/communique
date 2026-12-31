@@ -503,18 +503,19 @@ fn unpack(archive: &[u8], package: &Package) -> std::result::Result<Files, Probl
     for entry in archive.entries().map_err(broken)? {
         let mut entry = entry.map_err(broken)?;
         let kind = entry.header().entry_type();
-        let path = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
         if kind.is_dir() {
             continue;
         }
-        // Different names can mean the same file when cargo unpacks them.
-        let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
-        let mut path = parts.collect::<Vec<_>>().join("/");
-        if path.len() > MAX_PATH {
-            path.truncate(path.floor_char_boundary(MAX_PATH));
-            odd.push((path + "…", "the path is too long"));
+        let path = entry.path_bytes();
+        if let Some((start, _)) = path.split_at_checked(MAX_PATH) {
+            let path = String::from_utf8_lossy(start) + "…";
+            odd.push((path.into_owned(), "the path is too long"));
             continue;
         }
+        // Different names can mean the same file when cargo unpacks them.
+        let path = String::from_utf8_lossy(&path);
+        let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+        let path = parts.collect::<Vec<_>>().join("/");
         if path.split(['/', '\\']).any(|part| part == "..") || path.contains('\\') {
             odd.push((path, "an unusual path"));
             continue;
