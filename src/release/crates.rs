@@ -182,7 +182,7 @@ impl Cargo {
                 Ok(Some(sum.to_ascii_lowercase()))
             }
             // An outage must never look like "not published yet".
-            status => Err(Error::Config(format!(
+            status => Err(Error::Publish(format!(
                 "crates.io answered {status} for {krate}"
             ))),
         }
@@ -256,7 +256,7 @@ impl Cargo {
                 tokio::time::sleep(self.lookup_delay).await;
             }
             (missing, different) = self.compare(&missing).await.map_err(|err| {
-                Error::Config(format!(
+                Error::Publish(format!(
                     "{how}. It is unknown which of the crates are public, because the lookup \
                      failed: {err}"
                 ))
@@ -286,7 +286,7 @@ impl Cargo {
         if !different.is_empty() {
             text.push_str(&format!("\n{}", conflict(&different)));
         }
-        Err(Error::Config(text))
+        Err(Error::Publish(text))
     }
 }
 
@@ -306,7 +306,7 @@ fn conflict(different: &[(Crate, String)]) -> Error {
             )
         })
         .collect();
-    Error::Config(format!(
+    Error::Publish(format!(
         "crates.io already has other crates under these versions:\n  {}\n\
          A version can't be published twice. List only crates whose version is new in \
          this release, or make a release with a new version",
@@ -322,7 +322,7 @@ fn cannot_run(err: std::io::Error) -> Error {
 fn run(command: &mut Command, what: &str) -> Result<()> {
     let status = command.stdout(Stdio::null()).status().map_err(cannot_run)?;
     if !status.success() {
-        return Err(Error::Config(format!("{what} failed with {status}")));
+        return Err(Error::Publish(format!("{what} failed with {status}")));
     }
     Ok(())
 }
