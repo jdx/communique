@@ -32,12 +32,24 @@ function difference(before, after) {
   return found.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
-/** The site reads what these two bring. The others only have a name. */
+/** The site reads what these two bring, if there is a `Cargo.lock`. The others only have a name. */
 const READ = new Set(["cargo.lock", "cargo.toml"]);
 const isRead = (path) => READ.has(path.toLowerCase().split("/").at(-1));
 
 /** Changed files that can bring dependencies which the site doesn't list. */
-export const unlisted = (found) => found.files.dependencies.filter(({ path }) => !isRead(path));
+export const unlisted = (found) => found.files.dependencies.filter(({ path, unlocked }) => unlocked || !isRead(path));
+
+/** Whether Cargo looks for new versions on its own here, because no `Cargo.lock` says which. */
+function isUnlocked({ path, change }, after) {
+  const parts = path.split("/");
+  const name = parts.pop().toLowerCase();
+  // A lock file that is gone matters, and so does a manifest that isn't.
+  if (!isRead(name) || (change === "removed") !== (name === "cargo.lock")) return false;
+  for (;; parts.pop()) {
+    if (after.has([...parts, "Cargo.lock"].join("/"))) return false;
+    if (!parts.length) return true;
+  }
+}
 
 /** Changes that matter where only the workflow comes from. `Cargo.lock` is about the release. */
 const isSetup = ({ path }) => care(path).some((kind) => kind !== "dependencies" || !isRead(path));
@@ -153,15 +165,16 @@ export async function details(github, repository, subject, base) {
   const list = difference(before, after);
   const of = (kind) => list.filter(({ path }) => care(path).includes(kind)).map((file) => {
     const patch = past?.patches.get(file.path);
-    return { ...file, patch: patch && patch.length <= MAX_PATCH ? patch : null };
+    return { ...file, patch: patch && patch.length <= MAX_PATCH ? patch : null, unlocked: isUnlocked(file, after) };
   });
   const [workflows, release, dependencies] = ["workflows", "release", "dependencies"].map(of);
   const other = list.filter(({ path }) => !care(path).length);
 
-  // The workflow can come from another commit than the release, usually from main.
+  // The workflow can come from another commit than the release, usually from main. The files
+  // of the release already say it all if neither this one nor the last one did.
   let setup = null;
-  if (program !== commit) {
-    const from = base?.program ?? base?.commit;
+  const from = base?.program ?? base?.commit;
+  if (program !== commit || from !== base?.commit) {
     const old = from ? await files(github, repository, from) : new Map();
     setup = { from: from ?? null, files: difference(old, await files(github, repository, program)).filter(isSetup) };
   }

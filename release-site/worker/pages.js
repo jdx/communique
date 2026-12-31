@@ -12,6 +12,7 @@ const time = (at) => html`<time datetime="${new Date(at).toISOString()}">${new D
 /** For attributes that the page's script sends back. Hidden characters have to survive. */
 const encoded = encodeURIComponent;
 const linkTo = (key) => "/release?key=" + encoded(key);
+const ownWorkflow = ({ about }) => about.program === about.commit;
 const nameOf = (one) => html`${one.repository.name} ${one.about.name}`;
 const commitLink = (repository, commit) =>
   html`<a class="path" href="${github}${repository.name}/commit/${commit}">${short(commit)}</a>`;
@@ -84,7 +85,7 @@ function warnings({ found, about, vetted, problem, earlier, active, doubts }) {
     files.release.length && many(files.release.length, "file for releases", "files for releases"),
   ].filter(Boolean);
   if (changes.length) say(html`Changes <b>${changes.join(" and ")}</b>`);
-  if (setup?.files.length) say(html`The workflow itself comes from another commit, and changed <b>${many(setup.files.length, "file")}</b>`);
+  if (setup?.files.length) say(html`The workflow itself comes from ${ownWorkflow({ about }) ? "the release now" : "another commit"}, and changed <b>${many(setup.files.length, "file")}</b>`);
   if (packages.added.length) say(html`New dependencies: <b>${some(packages.added.map(({ name }) => name))}</b>`);
   const moved = packages.updated.filter((one) => one.moved);
   if (moved.length) say(html`From another source, or with other contents: <b>${some(moved.map(({ name }) => name))}</b>`);
@@ -178,7 +179,7 @@ function changes({ found, about, repository }) {
   const { files, setup, packages, pulls, without } = found;
   const other = files.other.length + files.more;
   return html`${files.workflows.length > 0 && html`<section><h2>Workflows</h2>${fileList(files.workflows)}</section>`}
-    ${setup && html`<section><h2>The workflow itself</h2><p>It runs from commit ${commitLink(repository, about.program)}, not from the release. ${setup.files.length
+    ${setup && html`<section><h2>The workflow itself</h2><p>It runs from commit ${commitLink(repository, about.program)}, ${ownWorkflow({ about }) ? "which is the release. Last time, it was another one" : "not from the release"}. ${setup.files.length
       ? html`Since ${setup.from ? commitLink(repository, setup.from) : "the beginning"}, these files changed there:` : "No workflow, release or tool file changed there since the last time."}</p>${fileList(setup.files)}
       ${setup.from && setup.files.length > 0 && html`<p><a href="${github}${repository.name}/compare/${setup.from}...${about.program}">Changes on GitHub</a></p>`}</section>`}
     ${files.release.length > 0 && html`<section><h2>Files for releases</h2>${fileList(files.release)}</section>`}

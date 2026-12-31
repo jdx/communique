@@ -51,7 +51,7 @@ test("new packages are told apart from updated ones", () => {
   const fork = packages(lock(entry("gone", "1.0.0", 'source = "git+https://example.org/gone#1234"')));
   assert.equal(changed(before, fork).updated[0].moved, true);
   const altered = before.map((one) => ({ ...one, checksum: one.checksum && "1".repeat(64) }));
-  assert.ok(changed(before, altered).updated.every(({ moved }) => moved));
+  assert.deepEqual(changed(before, altered).updated.map(({ name, moved }) => [name, moved]), [["alpha", true], ["gone", true]]);
   assert.equal(updated[0].moved, false);
   const git = (revision) => packages(lock(entry("gone", "1.0.0", `source = "git+https://example.org/gone?rev=${revision}#${revision}"`)));
   assert.equal(changed(git("1234"), git("5678")).updated[0].moved, true);
@@ -103,6 +103,37 @@ test("the tools of a workflow from another commit are compared too", async () =>
   const found = await details(github, { name: "example/widget", id: 1 }, { commit, program, name: "1.0.0" }, { commit: "1".repeat(40), program: old, kind: "confirmed" });
   assert.deepEqual(found.setup.files.map(({ path }) => path), [".cargo/config.toml", "mise.toml"]);
   assert.equal(closely(found), true);
+});
+
+/** GitHub with these files, as `{ commit: { path: contents } }`. */
+const tree = (commits) => ({ read: async (_, path) => {
+  if (path.startsWith("git/blobs")) return { encoding: "base64", content: btoa(lock(entry("alpha", "1.0.0"))) };
+  const files = commits[path.slice(10, 50)] ?? {};
+  return { truncated: false, tree: Object.entries(files).map(([name, sha]) => ({ type: "blob", mode: "100644", path: name, sha })),
+    status: "identical", total_commits: 0, commits: [], files: [] };
+} });
+const widget = { name: "example/widget", id: 1 }, last = "1".repeat(40);
+
+test("a manifest without a lock file stands out", async () => {
+  const look = (before, after) => details(tree({ [last]: before, [commit]: after }), widget,
+    { commit, program: commit, name: "1.0.0" }, { commit: last, program: last, kind: "confirmed" }).then(closely);
+  assert.equal(await look({ "Cargo.toml": "1" }, { "Cargo.toml": "2" }), true);
+  assert.equal(await look({ "Cargo.toml": "1", "Cargo.lock": "1" }, { "Cargo.toml": "2", "Cargo.lock": "1" }), false);
+  assert.equal(await look({ "a/b/Cargo.toml": "1", "Cargo.lock": "1" }, { "a/b/Cargo.toml": "2", "Cargo.lock": "1" }), false);
+  assert.equal(await look({ "a/Cargo.toml": "1", "b/Cargo.lock": "1" }, { "a/Cargo.toml": "2", "b/Cargo.lock": "1" }), true);
+  // Nothing says anymore which versions are used.
+  assert.equal(await look({ "Cargo.toml": "1", "Cargo.lock": "1" }, { "Cargo.toml": "1" }), true);
+});
+
+test("a workflow that comes from the release now is compared with the last one", async () => {
+  const main = "2".repeat(40);
+  const github = tree({ [last]: { "mise.toml": "old" }, [main]: { "mise.toml": "new" }, [commit]: { "mise.toml": "old" } });
+  const about = { commit, program: commit, name: "1.0.0" };
+  const found = await details(github, widget, about, { commit: last, program: main, kind: "confirmed" });
+  assert.deepEqual(found.setup, { from: main, files: [{ path: "mise.toml", change: "changed" }] });
+  assert.equal(closely(found), true);
+  assert.equal((await details(github, widget, about, { commit: last, program: last, kind: "confirmed" })).setup, null);
+  assert.equal((await details(github, widget, about, null)).setup, null);
 });
 
 test("the last release is found behind many others", async () => {
