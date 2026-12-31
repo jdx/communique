@@ -44,6 +44,8 @@ optionally publishes the result.
 - `llm.rs` defines `LlmClient`; providers live under `providers/`.
 - `tools/mod.rs` dispatches the tools exposed to the agent.
 - `config.rs` loads `communique.toml`; CLI arguments override its defaults.
+- `changelog/` checks the `## Changelog` section of pull request descriptions. Its
+  format is explained in `skills/communique-pr/SKILL.md`, which `changelog guide` prints.
 
 Use `jdx_err::Result` for diagnostics and tokio for asynchronous work. Tests use
 `wiremock` and `test_helpers::TempRepo`. Preserve the path-traversal checks in

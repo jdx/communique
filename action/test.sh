@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Test run.sh with a stand-in for communique that shows its arguments.
+# Test run.sh and changelog.sh with a stand-in for communique that shows its arguments.
 set -euo pipefail
 cd "$(dirname "$0")"
 dir=$(mktemp -d)
@@ -70,5 +70,54 @@ for bad in 'INPUT_DRY_RUN=yes' 'STUB_EXIT=1'; do
     echo "$bad should fail"
     exit 1
   fi
+done
+
+# The stand-in for the changelog check prints a result with text from outside.
+cat >"$dir/communique" <<'STUB'
+#!/usr/bin/env bash
+printf '[%s]' "$@" >"$ARGS_FILE"
+echo "::error::from stderr" >&2
+[[ -z ${STUB_RESULT-} ]] || echo "$STUB_RESULT"
+exit "${STUB_EXIT:-0}"
+STUB
+
+changelog() {
+  : >"$dir/output"
+  : >"$dir/summary"
+  env COMMUNIQUE="$dir/communique" ARGS_FILE="$dir/args" GITHUB_OUTPUT="$dir/output" \
+    GITHUB_STEP_SUMMARY="$dir/summary" "$@" ./changelog.sh >"$dir/log" 2>&1
+}
+failed='{"status":"failed","message":"Needs a change.","problems":[{"level":"error","message":"100% bad\n::warning::x","help":"Do this"}]}'
+
+changelog STUB_RESULT='{"status":"ok","message":"Fine.","problems":[]}'
+expect "$dir/args" '[changelog][check][--json]'
+expect "$dir/output" "status=ok"
+expect "$dir/summary" "Fine."
+[[ ! -s $dir/log ]] || {
+  echo "nothing should be in the log:"
+  cat "$dir/log"
+  exit 1
+}
+
+changelog STUB_RESULT='{"status":"ok","message":"","problems":[]}' INPUT_WARN_ONLY=true
+expect "$dir/args" '[changelog][check][--json][--warn-only]'
+
+if changelog STUB_RESULT="$failed" STUB_EXIT=1; then
+  echo "a failed check should fail"
+  exit 1
+fi
+expect "$dir/log" "::error title=Changelog::100%25 bad%0A::warning::x%0A%0ADo this"
+expect "$dir/output" 'result={"status":"failed"'
+if grep -q '^::warning' "$dir/log"; then
+  echo "a description must not be able to run workflow commands"
+  exit 1
+fi
+
+for bad in 'STUB_EXIT=1' 'INPUT_WARN_ONLY=yes'; do
+  if changelog "$bad"; then
+    echo "$bad should fail"
+    exit 1
+  fi
+  expect "$dir/log" "::error::"
 done
 echo "ok"

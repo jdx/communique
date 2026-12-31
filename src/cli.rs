@@ -91,6 +91,47 @@ pub struct Init {
     pub force: bool,
 }
 
+/// Work with changelog entries in pull request descriptions
+///
+/// Neither command calls a model or needs a token.
+#[derive(Debug, Args)]
+pub struct Changelog {
+    #[usage(subcommand)]
+    pub command: ChangelogCommand,
+}
+
+#[derive(Debug, Subcommands)]
+pub enum ChangelogCommand {
+    Check(Box<ChangelogCheck>),
+    /// Explain how to write a pull request description with changelog entries
+    #[usage(effect = "read")]
+    Guide,
+}
+
+/// Check the `## Changelog` section of a pull request description
+///
+/// Needs a clone with the full history. In GitHub Actions it reads the pull
+/// request from the event, so nothing has to be passed.
+#[derive(Debug, Args)]
+#[usage(effect = "read")]
+pub struct ChangelogCheck {
+    /// File with the description, or - for standard input (default: the pull request of the GitHub Actions run)
+    #[usage(arg)]
+    pub description: Option<PathBuf>,
+
+    /// Title of the pull request. Without it, only the section itself is checked
+    #[usage(long)]
+    pub title: Option<String>,
+
+    /// Show the problems without failing
+    #[usage(long)]
+    pub warn_only: bool,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+}
+
 /// Make a release on its own branch and merge it back afterwards
 ///
 /// No command calls a model. `start` and `finish` need GITHUB_TOKEN and only support GitHub.
@@ -231,6 +272,8 @@ pub enum Command {
         #[usage(long)]
         dry_run: bool,
     },
+    /// Work with changelog entries in pull request descriptions
+    Changelog(Box<Changelog>),
     /// Make a release on its own branch and merge it back afterwards
     Release(Box<Release>),
     /// Generate a communique.toml config file in the repo root
@@ -403,6 +446,7 @@ mod tests {
                 assert!(init.force);
             }
             Command::Publish { .. } => assert_eq!(expected, "publish"),
+            Command::Changelog(_) => assert_eq!(expected, "changelog"),
             Command::Release(_) => assert_eq!(expected, "release"),
             Command::Sponsors => assert_eq!(expected, "sponsors"),
             Command::McpRelay | Command::Usage(_) => assert_eq!(expected, "usage"),

@@ -169,6 +169,7 @@ export default defineConfig({
           { text: "Configuration", link: "/guide/configuration" },
           { text: "GitHub Actions", link: "/guide/github-actions" },
           { text: "GitLab", link: "/guide/gitlab" },
+          { text: "Changelog Entries", link: "/guide/changelog" },
           { text: "Release Branches", link: "/guide/release-branches" },
           { text: "Signing for macOS", link: "/guide/signing-macos" },
           { text: "Contributing", link: "/contributing" },
