@@ -449,7 +449,7 @@ fn read_release(section: &Section) -> Result<ReleaseRule> {
     if let Some(title) = section.str("title")? {
         let known: Vec<_> = VERSION.iter().copied().filter(|v| *v != "commit").collect();
         check_text(section, &title, &known)?;
-        if !title.contains("version") {
+        if !text::uses_any(&title, &["version", "tag", "major", "minor", "patch"]) {
             return Err(section.error(
                 &title.span,
                 "`release.title` doesn't name the version",

@@ -322,6 +322,12 @@ command = "make tool"
 targets = ["linux-amd64", "linux-arm64", "windows-amd64", "windows-arm64"]
 runner = "ubuntu-latest"
 bins = ["tool"]
+[build.tool-ubuntu-latest]
+type = "command"
+command = "make other"
+targets = ["linux-amd64"]
+runner = "ubuntu-latest"
+bins = ["other"]
 [build.unix]
 type = "command"
 command = "make unix"
@@ -344,15 +350,92 @@ builds = ["tool", "win"]
 name = "windows-{{ target }}"
 "#,
     );
-    let mut names: Vec<_> = plan.matrix.include.iter().map(|job| &job.name).collect();
-    names.dedup();
-    assert_eq!(names.len(), 2, "{names:?}");
-    assert!(
-        names
-            .iter()
-            .all(|name| name.starts_with("tool-ubuntu-latest-")),
-        "{names:?}"
+    let names: Vec<_> = plan.matrix.include.iter().map(|job| &job.name).collect();
+    let different: BTreeSet<_> = names.iter().collect();
+    assert_eq!(names.len(), 3);
+    assert_eq!(different.len(), 3, "{names:?}");
+    for build in &plan.builds {
+        assert!(names.contains(&&build.job), "{}", build.job);
+    }
+}
+
+const ONE_BUILD: &str = r#"
+[build.tool]
+type = "command"
+command = "make tool"
+targets = ["linux-amd64"]
+bins = ["tool"]
+"#;
+
+#[test]
+fn equal_paths_in_an_archive_are_found() {
+    for to in ["./tool", ".//tool", "tool/"] {
+        let error = message(&format!(
+            "{ONE_BUILD}[archive.tool]\nfiles = [{{ from = \"README.md\", to = \"{to}\" }}]\n"
+        ));
+        assert!(error.contains("would get tool twice"), "{to}: {error}");
+    }
+}
+
+#[test]
+fn an_empty_folder_name_adds_nothing() {
+    for dir in ["{{ prerelease }}", "."] {
+        let plan = plan(&format!(
+            "{ONE_BUILD}[archive.tool]\ndir = \"{dir}\"\n[publish.github]\n"
+        ));
+        assert_eq!(plan.files[0].contents, ["tool"], "{dir}");
+    }
+}
+
+#[test]
+fn a_bare_program_has_to_be_a_program() {
+    let error = message(
+        r#"
+[build.lib]
+type = "command"
+command = "make"
+targets = ["windows-amd64"]
+files = ["libfoo.dll"]
+[archive.lib]
+format = "binary"
+"#,
     );
+    assert!(error.contains("archive.lib has none"), "{error}");
+}
+
+#[test]
+fn two_generated_files_cannot_be_the_same_resource() {
+    let error = message(&format!(
+        r#"{ONE_BUILD}
+[generate.tool]
+target = "linux-amd64"
+files = {{
+  "a.bash" = {{ run = "{{{{ bin }}}} completion bash", resource = "completion/bash" }},
+  "b.bash" = {{ run = "{{{{ bin }}}} completion bash", resource = "completion/bash" }},
+}}
+[publish.github]
+"#
+    ));
+    assert!(error.contains("list completion/bash twice"), "{error}");
+}
+
+#[test]
+fn a_prerelease_is_not_the_latest() {
+    let text = format!("[release]\nformat = 0\n{ONE_BUILD}[publish.github]\nlatest = true\n");
+    let step = |version: &str| {
+        let release = Release {
+            project: "tool".into(),
+            version: version.into(),
+            tag: format!("v{version}"),
+            commit: String::new(),
+        };
+        Plan::new(&settings(&text).unwrap(), &release, &None)
+            .unwrap()
+            .to_string()
+    };
+    assert!(step("1.2.3").contains(", as the latest one,"));
+    let plan = step("1.2.3-beta.1");
+    assert!(plan.contains(", not as the latest one because"), "{plan}");
 }
 
 #[test]

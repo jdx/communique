@@ -105,8 +105,13 @@ jobs:
       matrix: ${{ steps.plan.outputs.matrix }}
     steps:
       - uses: actions/checkout@v7
+      - uses: jdx/mise-action@v3
+      - run: mise use -g communique
       - id: plan
-        run: echo "matrix=$(communique release plan "$VERSION" --json | jq -c .matrix)" >> "$GITHUB_OUTPUT"
+        shell: bash # stops when the plan fails, not only when jq does
+        run: |
+          matrix=$(communique release plan "$VERSION" --json | jq -c .matrix)
+          echo "matrix=$matrix" >> "$GITHUB_OUTPUT"
         env:
           VERSION: 1.2.3
   build:
@@ -239,7 +244,7 @@ when the model fails.
 
 | Type | Settings |
 |------|----------|
-| `github` | `files`: any of `"archives"`, `"generated"`, `"checksums"`, or names of archives, builds with `files`, or single files (default: all but the results of builds). `prerelease` and `latest`: `"auto"`, `true` or `false` |
+| `github` | `files`: any of `"archives"`, `"generated"`, `"checksums"`, or names of archives, builds with `files`, or single files (default: all but the results of builds). `prerelease` and `latest`: `"auto"`, `true` or `false`. A pre-release is never the latest |
 | `packslip` | On by default when archives go to GitHub. `enabled`, `archives`, `resources`, `require`, `manifest`, `attest`, `signer` |
 | `crates-io` | `packages`: names, or `{ name, tag }` and `{ names, tag }` for crates with a tag of their own. `generated`: files of the crate that aren't in git. `runner` |
 | `github-action` | `actions`: the action files. `major_tag = true` moves `v1`. `checksums`, `examples` |
@@ -272,9 +277,10 @@ Names, commands and `env` are [Tera](https://keats.github.io/tera/) templates.
 | `package` | The crate's name. Only in tags of crates |
 
 `if` is an [expr](https://expr-lang.org/docs/language-definition) expression that gives
-`true` or `false`. The plan shows its result.
+`true` or `false`. The plan shows the result for publishing steps, and only the
+expression for `release.if`.
 
-Both see only these values: no environment, files or clock. The same file and version
+Both see only these values: no environment, files or clock. The same commit and version
 always give the same plan. An unknown name is an error, also in a part that doesn't apply.
 
 ## What isn't checked

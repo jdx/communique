@@ -3,7 +3,7 @@
 use std::collections::BTreeSet;
 
 use super::{
-    FileKind, OUT, PlannedFile, Unit, check_name, exe, render, render_command, target_values,
+    FileKind, OUT, PlannedFile, Unit, check_name, count, exe, render, render_command, target_values,
 };
 use crate::error::Result;
 use crate::release::settings::reader::{At, did_you_mean};
@@ -307,7 +307,7 @@ fn pack(
         let contents = contents(
             settings, archive, &options, &members, &programs, target, &values,
         )?;
-        if format == Format::Binary && contents.len() != 1 {
+        if format == Format::Binary && (contents.len() != 1 || programs.is_empty()) {
             let span = options
                 .format
                 .as_ref()
@@ -315,12 +315,18 @@ fn pack(
             return Err(source.error(
                 span,
                 format!(
-                    "`format = \"binary\"` is one bare program, but archive.{} has {} files for {}",
+                    "`format = \"binary\"` is one bare program, but archive.{} has {} for {}",
                     archive.name.value,
-                    contents.len(),
+                    if programs.is_empty() {
+                        "none".into()
+                    } else {
+                        count(contents.len(), "file")
+                    },
                     target.name
                 ),
-                "Use another format, or a separate archive for the bare program.",
+                "Use another format, or a separate archive for the bare program. A build's other \
+                 results can be published without an archive: name the build in \
+                 `publish.github.files`.",
             ));
         }
 
@@ -427,6 +433,19 @@ fn contents(
         let to = At::new(copy.to.clone(), copy.span.clone());
         paths.push(At::new(render(source, &to, values)?, copy.span.clone()));
     }
+    for path in &mut paths {
+        path.value = text::plain_path(&path.value);
+        if path.value.is_empty() {
+            return Err(source.error(
+                &path.span,
+                format!(
+                    "a file in archive.{} has no name for {}",
+                    archive.name.value, target.name
+                ),
+                "Write the file's name in the archive.",
+            ));
+        }
+    }
     let mut seen = BTreeSet::new();
     for path in &paths {
         if !seen.insert(path.value.as_str()) {
@@ -441,9 +460,10 @@ fn contents(
         }
     }
     let dir = match &options.dir {
-        Some(dir) => format!("{}/", render(source, dir, values)?.trim_end_matches('/')),
+        Some(dir) => text::plain_path(&render(source, dir, values)?),
         None => String::new(),
     };
+    let dir = if dir.is_empty() { dir } else { dir + "/" };
     Ok(paths
         .into_iter()
         .map(|path| format!("{dir}{}", path.value))
@@ -846,12 +866,18 @@ fn add_packslip(
             }
         }
     }
-    let mut resources: BTreeSet<_> = planned
-        .files
-        .iter()
-        .filter(|file| file.published)
-        .filter_map(|file| file.resource.clone())
-        .collect();
+    let mut resources = BTreeSet::new();
+    for file in planned.files.iter().filter(|file| file.published) {
+        if let Some(resource) = &file.resource
+            && !resources.insert(resource.clone())
+        {
+            return Err(source.error(
+                &name_span(settings, file),
+                format!("the packslip would list {resource} twice"),
+                format!("{} and another file have the same `resource`.", file.name),
+            ));
+        }
+    }
     for (name, from) in &packslip.resources {
         if !resources.insert(name.value.clone()) {
             return Err(source.error(

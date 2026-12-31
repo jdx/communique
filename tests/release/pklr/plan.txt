@@ -2,7 +2,7 @@ pklr 9.0.1 from 0123456789, tag v9.0.1
 format 0 isn't stable yet and can change in any version
 scheduled releases: at most every 7d, with a commit of type feat or fix
 
-Build (1 jobs)
+Build (1 job)
 
 Crates (1, in one job)
   pklr

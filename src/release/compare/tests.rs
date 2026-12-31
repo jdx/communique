@@ -65,3 +65,26 @@ async fn a_failure_is_not_an_empty_release() {
     assert!(error.contains("rate limit"), "{error}");
     assert!(error.contains("GITHUB_TOKEN"), "{error}");
 }
+
+#[tokio::test]
+async fn the_commit_is_the_one_of_the_earlier_tag() {
+    let (server, api) = api("").await;
+    Mock::given(path("/repos/o/r/commits/tags/sub/v1.0.0"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({"sha": "abc"})))
+        .mount(&server)
+        .await;
+    let repo = crate::test_helpers::TempRepo::new();
+    repo.write_file("first", "");
+    repo.commit("feat: first");
+    repo.tag("v0.9.0");
+    repo.write_file("second", "");
+    repo.commit("feat: second");
+    let local = commit(&api, repo.path(), "v0.9.0").await.unwrap();
+    assert_eq!(
+        local,
+        crate::git::verify_ref(repo.path(), "HEAD~1").unwrap()
+    );
+    let remote = commit(&api, repo.path(), "sub/v1.0.0").await.unwrap();
+    assert_eq!(remote, "abc");
+    assert!(commit(&api, repo.path(), "v7").await.is_err());
+}

@@ -79,15 +79,39 @@ pub fn check_template(template: &str, known: &[&str]) -> Result<(), (String, Str
         .get_template_variables("setting")
         .map_err(|err| template_error(&err))?;
     known_only(used, known)?;
-    // The other spelling, from before `format`.
-    static OLD: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"\{version\}").unwrap());
-    if OLD.is_match(template) && !template.contains("{% raw %}") {
+    // The other spelling, from before `format`, outside of what Tera reads.
+    static TERA: LazyLock<Regex> = LazyLock::new(|| {
+        Regex::new(
+            r"(?xs) \{%-?\s*raw\s*-?%\} .*? \{%-?\s*endraw\s*-?%\}
+                | \{\{.*?\}\} | \{%.*?%\} | \{\#.*?\#\}",
+        )
+        .unwrap()
+    });
+    if TERA.replace_all(template, " ").contains("{version}") {
         return Err((
             "`{version}` is the old spelling".into(),
             "With `format`, write `{{ version }}`.".into(),
         ));
     }
     Ok(())
+}
+
+/// Whether a template that `check_template` accepts uses one of the values.
+pub fn uses_any(template: &str, names: &[&str]) -> bool {
+    let mut tera = tera::Tera::new();
+    tera.add_raw_template("setting", template).is_ok()
+        && tera
+            .get_template_variables("setting")
+            .is_ok_and(|used| used.into_iter().any(|name| names.contains(&name)))
+}
+
+/// A path without `.` and doubled `/`, so that equal paths look equal.
+pub fn plain_path(path: &str) -> String {
+    let parts: Vec<_> = path
+        .split('/')
+        .filter(|part| !part.is_empty() && *part != ".")
+        .collect();
+    parts.join("/")
 }
 
 fn template_error(err: &tera::Error) -> (String, String) {

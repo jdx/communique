@@ -704,6 +704,17 @@ fn jobs(
             job.name = format!("{}-{}", job.name, job.targets[0]);
         }
     }
+    // Another build can still have such a name.
+    let mut seen = BTreeSet::new();
+    for job in &mut jobs {
+        let name = job.name.clone();
+        for number in 2.. {
+            if seen.insert(job.name.clone()) {
+                break;
+            }
+            job.name = format!("{name}-{number}");
+        }
+    }
     Ok((jobs, job_of))
 }
 
@@ -957,7 +968,11 @@ fn steps(
             format!(
                 "the GitHub release{} and its tag {}",
                 match latest {
-                    Auto::Fixed(true) => ", as the latest one,",
+                    // GitHub's latest release is never a pre-release.
+                    Auto::Fixed(true) if values.get("prerelease").is_empty() => {
+                        ", as the latest one,"
+                    }
+                    Auto::Fixed(true) => ", not as the latest one because it is a pre-release,",
                     Auto::Fixed(false) => ", not as the latest one,",
                     Auto::Auto => "",
                 },

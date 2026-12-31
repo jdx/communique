@@ -205,8 +205,8 @@ fn release_settings_are_checked() {
             "",
         ),
         (
-            "format = 0\ntitle = \"release\"",
-            "\"release\"",
+            "format = 0\ntitle = \"chore: bump version\"",
+            "\"chore: bump version\"",
             "doesn't name the version",
             "",
         ),
@@ -573,4 +573,37 @@ fn runners_of_github_are_known_and_others_are_not() {
     assert_eq!(runner("ubuntu-latest").cargo_builds(&arm), Some(false));
     assert_eq!(runner("ubuntu-large").can_run(&linux), None);
     assert_eq!(Runner::Labels(vec!["linux".into()]).can_run(&linux), None);
+}
+
+#[test]
+fn compact_templates_and_old_placeholders_are_told_apart() {
+    let check = |text| super::text::check_template(text, &["version"]);
+    for text in [
+        "v{{version}}",
+        "{% raw %}{version}{% endraw %}{{ version }}",
+    ] {
+        assert!(check(text).is_ok(), "{text}");
+    }
+    for text in [
+        "v{version}",
+        "{{version}}-{version}",
+        "{% raw %}a{% endraw %}{version}",
+    ] {
+        assert!(
+            check(text).unwrap_err().0.contains("old spelling"),
+            "{text}"
+        );
+    }
+}
+
+#[test]
+fn short_rust_targets_are_not_reversed_names() {
+    let target = super::target::Target::parse("wasm32-wasip1").unwrap();
+    assert!(target.triple);
+    assert_eq!(
+        (target.os.as_str(), target.arch.as_str()),
+        ("wasip1", "wasm32")
+    );
+    let error = super::target::Target::parse("amd64-linux").unwrap_err();
+    assert!(error.contains("linux-amd64"), "{error}");
 }

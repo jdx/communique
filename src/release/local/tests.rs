@@ -144,3 +144,34 @@ fn a_crate_for_another_registry_is_an_error() {
         assert_eq!(plan.is_ok(), allowed, "{registries}");
     }
 }
+
+#[test]
+fn workspace_members_win_over_other_crates_with_their_name() {
+    let repo = repo(CONFIG);
+    let crate_of = |version: &str| {
+        format!(
+            "[package]\nname = \"lib\"\nversion = \"{version}\"\npublish = {}\n",
+            version != "0.0.1"
+        )
+    };
+    repo.write_file(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"./crates/*/lib\"]\nexclude = [\"fixtures\"]\n\
+         [package]\nname = \"tool\"\nversion = \"2.0.0\"\n",
+    );
+    repo.write_file("crates/deep/lib/Cargo.toml", &crate_of("3.0.0"));
+    repo.write_file("fixtures/Cargo.toml", &crate_of("0.0.1"));
+    repo.write_file("other/Cargo.toml", &crate_of("0.0.1"));
+    git(repo.path(), &["rm", "-q", "--cached", "lib/Cargo.toml"])
+        .unwrap()
+        .unwrap();
+    git(repo.path(), &["add", "crates", "fixtures", "other"])
+        .unwrap()
+        .unwrap();
+    let checkout = load(&repo);
+    let plan = checkout
+        .plan(&checkout.release(Some("2.0.0")).unwrap())
+        .unwrap();
+    let lib = plan.crates.iter().find(|c| c.name == "lib").unwrap();
+    assert_eq!(lib.version.as_deref(), Some("3.0.0"));
+}

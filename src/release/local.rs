@@ -1,11 +1,12 @@
 //! What `release plan` and `release compare` read from the checkout. Nothing
 //! here needs a token or changes anything.
 
-use std::collections::BTreeMap;
+use std::collections::{BTreeMap, BTreeSet};
 use std::path::{Path, PathBuf};
 
 use super::plan::{self, Manifest, Manifests, Plan, Release};
 use super::settings::reader::Source;
+use super::settings::text::plain_path;
 use super::settings::{self, BuildKind, PublishKind, Settings};
 use super::{BRANCH_PREFIX, ReleaseConfig, is_version};
 use crate::config::{Config, Defaults};
@@ -163,7 +164,6 @@ impl Checkout {
             .split('\0')
             .filter(|path| path.rsplit('/').next() == Some("Cargo.toml"))
             .collect();
-        // A crate in a test folder can have the same name as a real one.
         paths.sort_by_key(|path| path.matches('/').count());
         let mut tables: BTreeMap<PathBuf, toml::Table> = BTreeMap::new();
         for path in &paths {
@@ -174,6 +174,42 @@ impl Checkout {
                 let folder = Path::new(path).parent().unwrap_or(Path::new(""));
                 tables.insert(folder.to_path_buf(), table);
             }
+        }
+        // A crate in a test folder can have the same name as a real one, so the
+        // members of the workspace come first, and what it excludes last.
+        let workspace = paths.iter().copied().find_map(|path| {
+            let folder = Path::new(path).parent()?;
+            Some((folder, tables.get(folder)?.get("workspace")?))
+        });
+        if let Some((root, workspace)) = workspace {
+            let list = |key: &str| -> Vec<String> {
+                let list = workspace.get(key).and_then(|list| list.as_array());
+                list.into_iter()
+                    .flatten()
+                    .filter_map(|path| path.as_str())
+                    .map(|path| plain_path(&root.join(path).to_string_lossy()))
+                    .collect()
+            };
+            let members = list("members");
+            let excluded = list("exclude");
+            let mut found = BTreeSet::new();
+            for member in &members {
+                // Git reads the wildcards like cargo does.
+                let pattern = format!(":(top,glob){}", plain_path(&format!("{member}/Cargo.toml")));
+                let files = git(&self.root, &["ls-files", "-z", "--", &pattern])?;
+                found.extend(files.unwrap_or_default().split('\0').map(String::from));
+            }
+            paths.sort_by_cached_key(|path| {
+                let folder = Path::new(path).parent().unwrap_or(Path::new(""));
+                let named = members.iter().any(|member| Path::new(member) == folder);
+                if !named && excluded.iter().any(|path| folder.starts_with(path)) {
+                    2
+                } else if folder == root || found.contains(*path) {
+                    0
+                } else {
+                    1
+                }
+            });
         }
         let mut manifests = BTreeMap::new();
         for path in &paths {

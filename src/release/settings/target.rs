@@ -114,7 +114,8 @@ impl Target {
                     _ => None,
                 };
                 match os {
-                    Some(os) if words.len() >= 3 => {
+                    // Rust also has short ones, such as `wasm32-wasip1`.
+                    Some(os) if words.len() >= 3 || arch.starts_with("wasm") => {
                         let family = family(os).unwrap();
                         let libc = libc.filter(|_| family == Family::Linux);
                         Ok(new(os, arch, family, libc, true))

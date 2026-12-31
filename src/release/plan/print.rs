@@ -2,7 +2,7 @@
 
 use std::fmt::{self, Display, Write};
 
-use super::{FileKind, Phase, Plan};
+use super::{FileKind, Phase, Plan, count};
 use crate::release::settings::{Command, Tool};
 use crate::release::short;
 
@@ -83,7 +83,7 @@ impl Display for Plan {
         }
 
         if !self.builds.is_empty() || !self.crates.is_empty() {
-            let _ = writeln!(out, "\nBuild ({} jobs)", self.matrix.include.len());
+            let _ = writeln!(out, "\nBuild ({})", count(self.matrix.include.len(), "job"));
             let mut rows = Vec::new();
             for build in &self.builds {
                 let tool = match build.tool {

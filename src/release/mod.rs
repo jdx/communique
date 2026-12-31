@@ -243,9 +243,7 @@ pub async fn print_comparison(
     json: bool,
 ) -> Result<()> {
     let checkout = local::Checkout::load(config)?;
-    let release = checkout.release(Some(version))?;
-    // Only the names matter, so the crates of today's checkout don't.
-    let plan = plan::Plan::new(&checkout.settings, &release, &None)?;
+    let mut release = checkout.release(Some(version))?;
     let forge = forge::resolve_repo(
         forge::RepoSettings {
             repo: repo.or(checkout.defaults.repo),
@@ -265,6 +263,9 @@ pub async fn print_comparison(
         &forge.path,
     )?;
     let assets = compare::assets(&api, &release.tag).await?;
+    release.commit = compare::commit(&api, &checkout.root, &release.tag).await?;
+    // Only the names matter, so the crates of today's checkout don't.
+    let plan = plan::Plan::new(&checkout.settings, &release, &None)?;
     let comparison = compare::Comparison::new(&plan, &release.tag, &assets);
     if json {
         println!("{}", serde_json::to_string(&comparison)?);
