@@ -310,7 +310,9 @@ test("a tag with hidden characters can be rejected", async () => {
   await site.hub((hub) => { hub.repositories[0].runs.shift(); });
   const shown = await site.look();
   assert.match(shown.html, /1\.2\.3⟨U\+200B⟩/);
-  assert.equal((await site.decide("reject", { shown })).status, 200);
+  const { status, outcomes } = await site.decide("reject", { shown });
+  assert.equal(status, 200);
+  assert.equal(outcomes[0].name, "1.2.3⟨U+200B⟩");
 });
 
 // The second one is only too long in bytes.

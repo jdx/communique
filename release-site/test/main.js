@@ -58,6 +58,7 @@ export default {
   async fetch(request, env, ctx) {
     const { pathname } = new URL(request.url);
     const [, name] = /^\/test\/(\w+)$/.exec(pathname) ?? [];
+    if (name === "ready") return new Response(env.READY);
     if (name) return Response.json(await env.DESK.getByName("owner").test(name, await request.json()) ?? null);
     // As if nobody was signed in.
     if (request.headers.get("x-test") === "signed-out") return worker.fetch(request, env, { waitUntil: (work) => ctx.waitUntil(work) });
