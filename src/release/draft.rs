@@ -206,7 +206,7 @@ pub fn unsigned<'a>(files: &'a FileList, signed: &[String]) -> Vec<&'a str> {
 pub fn print_unsigned(files: &FileList, signed: &[String]) {
     let unsigned = unsigned(files, signed);
     if !unsigned.is_empty() {
-        eprintln!("Not signed by the packslip: {}", unsigned.join(", "));
+        eprintln!("Not signed by a packslip: {}", unsigned.join(", "));
     }
 }
 
