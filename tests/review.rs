@@ -458,6 +458,24 @@ async fn a_part_that_waits_for_the_cost_limit_stops_with_the_review() {
 }
 
 #[tokio::test]
+async fn a_report_that_cannot_be_saved_stops_the_review_before_it_costs_anything() {
+    let setup = Setup::new(answer).await;
+    for place in ["missing/report.json", "."] {
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
+            .args(["review", "--base", "v1", "--claude", "api"])
+            .args(["--base-url", &setup.api.uri(), "--output", place])
+            .env("ANTHROPIC_API_KEY", "test-key")
+            .current_dir(setup.repo())
+            .output()
+            .await
+            .unwrap();
+        assert!(!output.status.success());
+        assert!(shown(&output).contains(&format!("can't write {place}")));
+    }
+    assert!(setup.requests().await.is_empty());
+}
+
+#[tokio::test]
 async fn a_dry_run_calls_no_model() {
     let setup = Setup::new(answer).await;
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
