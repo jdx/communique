@@ -8,6 +8,9 @@ use crate::error::{Error, Result};
 /// Longer lines are broken, so that a file can be split anywhere.
 const MAX_LINE: usize = 4000;
 
+/// Longer differences aren't read.
+pub const MAX_DIFF: usize = 1_000_000;
+
 /// Bytes that aren't valid text stand here plus their value, in an area for
 /// private use. So a change from one to another stays a change.
 const WRONG_BYTES: u32 = 0x10_FF00;
@@ -114,7 +117,7 @@ fn suspicious(line: &str) -> Option<char> {
 /// What the model reads about one file.
 #[derive(Debug, Default, PartialEq)]
 pub struct Diff {
-    /// Every new line has its number in front.
+    /// Every new line has its number in front. It ends soon after `MAX_DIFF`.
     pub text: String,
     /// Line of the first added text with a suspicious hidden character.
     pub hidden: Option<(u32, char)>,
@@ -129,6 +132,9 @@ impl Diff {
             && let (Some(number), Some(c)) = (number, suspicious(line))
         {
             self.hidden = Some((number, c));
+        }
+        if self.text.len() > MAX_DIFF {
+            return;
         }
         let line = line.strip_suffix('\r').unwrap_or(line);
         let line = visible(line);
@@ -297,6 +303,14 @@ mod tests {
         }
         assert_eq!(visible("\u{2764}\u{FE0F}"), "\u{2764}\u{FE0F}");
         assert_eq!(visible("\u{845B}\u{E0100}"), "\u{845B}<U+E0100>");
+    }
+
+    #[test]
+    fn a_huge_difference_is_cut_but_searched_to_the_end() {
+        let text = "\n".repeat(MAX_DIFF) + "a\u{202E}b";
+        let found = diff(None, Some(&text)).unwrap();
+        assert!(found.text.len() > MAX_DIFF && found.text.len() < MAX_DIFF + 100);
+        assert_eq!(found.hidden, Some((MAX_DIFF as u32 + 1, '\u{202E}')));
     }
 
     #[test]
