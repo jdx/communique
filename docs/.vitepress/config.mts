@@ -173,6 +173,7 @@ export default defineConfig({
           { text: "Release Branches", link: "/guide/release-branches" },
           { text: "Release Plan", link: "/guide/release-plan" },
           { text: "Signing for macOS", link: "/guide/signing-macos" },
+          { text: "Release Site", link: "/guide/release-site" },
           { text: "Contributing", link: "/contributing" },
         ],
       },

@@ -1,0 +1,429 @@
+# Release Site
+
+The release site is a small web page that asks you before a release goes out. A job that
+publishes waits until you have confirmed its release with a passkey, for example on your
+phone. Someone who only has your GitHub login or a token can't confirm it.
+
+It runs as a [Cloudflare Worker](https://developers.cloudflare.com/workers/) in your own
+account. Its source is in
+[`release-site`](https://github.com/jdx/communique/tree/main/release-site). It works for
+any project that publishes with GitHub Actions, also if it doesn't use communiqué
+otherwise.
+
+For each release that waits, the site shows:
+
+- the repository, version, exact commit and the last release that you confirmed
+- changed workflows and release scripts, first
+- new and updated dependencies from every `Cargo.lock`, and other changed dependency files
+- the pull requests, and commits that came without one
+- release notes and a review, if your workflow sends them
+
+You can confirm or reject several at once.
+
+<img src="/release-site.png" alt="The list on a phone, with made-up data. Three releases wait. example/widget 3.8.0 changes a workflow and a release script, has a new dependency, a commit without a pull request and a finding, so it isn't ticked." width="390">
+
+## What you need
+
+- A Cloudflare account with a domain and [Access](https://developers.cloudflare.com/cloudflare-one/access-controls/)
+- A device with a passkey
+- Repositories that may use custom deployment protection rules. GitHub calls them a
+  [public preview](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/configure-custom-protection-rules),
+  and on the Free, Pro and Team plans they only work in public repositories
+- [mise](https://mise.jdx.dev) and [rustup](https://rustup.rs) on your computer
+
+The examples use the address `https://releases.example.org` and the repository
+`example/widget`.
+
+## What a confirmation covers
+
+GitHub asks the site whenever a job reaches the environment `release`. The site answers
+after you have decided, or at once if you have already confirmed that release. A
+confirmation lets further jobs through for 24 hours if all of this is the same:
+
+- the repository
+- the released commit
+- the version. `release/1.2.3`, `v1.2.3` and `1.2.3` are the same version
+- the commit that the workflow comes from. The released commit itself counts too
+
+Any other commit waits again. **Reject** refuses the jobs that wait now, and ends an
+earlier confirmation of that release. If somebody repeats a rejected job, it waits for you
+again.
+
+**Confirm** is only there for releases with a finished review. For all others, the button
+says **Confirm without review**.
+
+## Set it up
+
+### 1. Deploy the Worker
+
+```bash
+git clone https://github.com/jdx/communique
+cd communique
+mise run build-site
+cd release-site
+cp wrangler.jsonc wrangler.local.jsonc
+```
+
+Git ignores `wrangler.local.jsonc`. Add your address and settings to it:
+
+```jsonc
+{
+  // … what is already there
+  "routes": [{ "pattern": "releases.example.org", "custom_domain": true }],
+  "vars": {
+    "ORIGIN": "https://releases.example.org",
+    "OWNER": "you@example.org",
+    "ACCOUNTS": "example",
+    "APP_ID": "123456",
+    "REPORTERS": "{\"example/widget\":{\"workflows\":[\"release.yml\"],\"refs\":[\"refs/heads/main\"]}}"
+  }
+}
+```
+
+You get the number for `APP_ID` in step 3. Then deploy it:
+
+```bash
+npx wrangler@4.177.0 deploy --config wrangler.local.jsonc
+```
+
+The site answers `Not available` until the next step is done.
+
+### 2. Protect it with Cloudflare Access
+
+Create a self-hosted Access application for `releases.example.org` with a policy that only
+allows your own email address, the one in `OWNER`.
+
+GitHub and your jobs can't sign in there. In the application, open **Destinations** →
+**Public path overrides** → **Manage public paths**, and make only these two public:
+
+- `/webhook`, where the site checks GitHub's signature
+- `/api/*`, where it checks a token for each request
+
+Open the site. It now lists the settings that are missing.
+
+### 3. Create the GitHub App
+
+[Create a GitHub App](https://github.com/settings/apps/new) with:
+
+| Field | Value |
+|-------|-------|
+| Webhook URL | `https://releases.example.org/webhook` |
+| Webhook secret | A new random one, such as from `openssl rand -hex 32` |
+| Actions | Read-only |
+| Contents | Read-only |
+| Deployments | Read and write |
+| Pull requests | Read-only |
+| Subscribe to events | Deployment protection rule |
+
+If your repositories are in more than one account, allow any account to install it. The site
+ignores all installations outside `ACCOUNTS`.
+
+Put the App's number into `APP_ID` and deploy again. Then generate a private key, and save
+the key and the webhook secret as secrets of the Worker:
+
+```bash
+openssl pkcs8 -topk8 -nocrypt -in your-app.private-key.pem -outform DER | openssl base64 -A | npx wrangler@4.177.0 secret put APP_KEY --config wrangler.local.jsonc
+```
+
+```bash
+npx wrangler@4.177.0 secret put WEBHOOK_SECRET --config wrangler.local.jsonc
+```
+
+Delete the downloaded key file afterwards. **Whoever has this key can let every job
+through.** Keep it nowhere else.
+
+### 4. Add your passkey
+
+Only this program can add a passkey, the site itself can't:
+
+```bash
+cargo run --release --bin enroll https://releases.example.org
+```
+
+Open the link that it prints on the device with the passkey, and paste the answer into the
+terminal within two minutes. Save the line that it prints:
+
+```bash
+npx wrangler@4.177.0 secret put PASSKEY --config wrangler.local.jsonc
+```
+
+There is one passkey. Adding another one replaces it. Use a passkey that is synced or
+backed up; if you lose it, run these two commands again.
+
+### 5. Turn it on in a repository
+
+1. Install the App in the repository.
+2. Open **Settings** → **Environments** and create `release`, or open it.
+3. Under **Deployment protection rules**, enable your App.
+4. Turn off **Allow administrators to bypass configured protection rules**. Otherwise a
+   stolen admin login can skip the site with one click.
+5. Limit **Deployment branches and tags** to those that publish.
+6. Move the secrets for publishing from the repository into this environment. With trusted
+   publishing, require the environment `release` at the registry.
+
+Every job that publishes needs `environment: release`. A job without it isn't asked about.
+The rule doesn't work with `deployment: false`.
+
+## Say what a run publishes
+
+A workflow that runs on a push, a published release or a schedule needs nothing more: it
+publishes the commit that it runs on.
+
+If you start a workflow with a button, GitHub only tells the site which commit the workflow
+comes from, and not what you typed into its inputs. So the first job says which commit the
+run publishes:
+
+```yaml
+on:
+  workflow_dispatch:
+    inputs:
+      branch:
+        description: Release branch, such as release/1.2.3
+        required: true
+
+permissions: {}
+
+jobs:
+  plan:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      id-token: write
+    outputs:
+      commit: ${{ steps.state.outputs.commit }}
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: refs/heads/${{ inputs.branch }}
+          persist-credentials: false
+      - id: state
+        shell: bash
+        env:
+          SITE: https://releases.example.org
+          BRANCH: ${{ inputs.branch }}
+        run: |
+          commit=$(git rev-parse HEAD)
+          token=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
+            "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$SITE" | jq -r .value)
+          jq -n --arg commit "$commit" --arg ref "refs/heads/$BRANCH" '{commit: $commit, ref: $ref}' |
+            curl --fail-with-body -sS --retry 3 -H "Authorization: Bearer $token" \
+              --data-binary @- "$SITE/api/v1/releases"
+          echo "commit=$commit" >> "$GITHUB_OUTPUT"
+
+  publish:
+    needs: plan
+    runs-on: ubuntu-latest
+    environment: release
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          ref: ${{ needs.plan.outputs.commit }}
+```
+
+Two things matter here:
+
+- **The run has to stop if the site refuses the statement.** `needs: plan` does that.
+- **Every later job has to use this exact commit,** and not the branch, which can move.
+
+The site only accepts it if the branch or tag is at that commit right now, and only once
+for each attempt of a run. The workflow, its branch and the repository have to be listed in
+`REPORTERS`.
+
+A run that hasn't said anything can still be confirmed. The page says that it isn't known
+what it publishes, and the confirmation only counts for that one attempt.
+
+## Send notes and a review
+
+Jobs can send release notes and a review. They are only shown to you. **Nothing that a job
+sends can confirm a release.**
+
+Get a token as above. Every request needs `Authorization: Bearer <token>`, with the
+site's address as the token's audience.
+
+| Request | What it does |
+|---------|--------------|
+| `POST /api/v1/releases` | Says what this run publishes. Send `commit` and `ref` |
+| `GET /api/v1/releases/<commit>` | Says where a review should begin, and what it still has to read |
+| `POST /api/v1/reports` | Sends notes or a review |
+
+### What to read
+
+`GET /api/v1/releases/<commit>` answers with the last confirmed or published release in
+`base`, or `null`. `packages` are the dependencies that aren't on your list of vetted
+versions:
+
+```json
+{
+  "name": "1.2.3",
+  "commit": "1111111111111111111111111111111111111111",
+  "base": { "name": "1.2.2", "commit": "2222222222222222222222222222222222222222" },
+  "packages": [
+    { "name": "left-padding", "version": "0.1.0", "checksum": "<SHA-256 from Cargo.lock>" }
+  ]
+}
+```
+
+### Notes
+
+```json
+{
+  "kind": "notes",
+  "commit": "1111111111111111111111111111111111111111",
+  "state": "done",
+  "title": "1.2.3: smaller fixes",
+  "text": "- Say which file couldn't be read"
+}
+```
+
+### Review
+
+```json
+{
+  "kind": "review",
+  "commit": "1111111111111111111111111111111111111111",
+  "state": "done",
+  "summary": "Read all changed files. One thing deserves a look.",
+  "findings": [
+    {
+      "severity": "medium",
+      "path": "scripts/publish.sh",
+      "line": 12,
+      "text": "The script downloads a file and doesn't check its checksum."
+    }
+  ],
+  "read": ["src/", "scripts/"],
+  "unread": ["tests/archive.bin (not text)"],
+  "packages": [
+    { "name": "left-padding", "version": "0.1.0", "checksum": "<SHA-256 from Cargo.lock>" }
+  ]
+}
+```
+
+| Field | |
+|-------|---|
+| `state` | `running`, `done` or `failed`. Send `running` first, so that the page can say so |
+| `text`, `summary` | Required if `state` is `done`. Up to 200,000 characters |
+| `findings` | Up to 500. `severity` is `high`, `medium` or `low`, and `text` is required |
+| `read`, `unread` | What the review has read, and what it couldn't. Up to 5,000 entries each |
+| `packages` | The dependencies that the review has read. Up to 10,000 |
+
+A request can have up to 1 MB. Unknown fields are refused. A newer report replaces an older
+one of the same kind and commit. If a job ends while its report still says `running`, the
+page says that it stopped.
+
+### How a report is tied to its commit
+
+For each request, the site checks that:
+
+1. GitHub signed the token for this site, and it hasn't expired
+2. `REPORTERS` lists its repository, workflow and branch, and it isn't from a pull request
+3. GitHub knows that run, with the same repository, workflow, commit and attempt, and it is
+   still going
+4. the run has stated this commit, or runs on it
+
+So a report can't be for another commit than the one that its run publishes. The page also
+shows which run, workflow and commit sent it. A report is still only as honest as that
+workflow: whoever can change it can also change what it says.
+
+An error comes as `{"error": "…"}`:
+
+| Status | Meaning |
+|--------|---------|
+| 400, 422 | The body has an unexpected form |
+| 401 | The token isn't valid or has expired |
+| 403 | This job may not send that. The text says why |
+| 409 | The branch or tag isn't at this commit, or the run has already stated something else |
+| 413 | The body is too long |
+| 502, 503 | GitHub didn't answer. Try again |
+
+## Vetted versions
+
+The site keeps a list of dependency versions that a review doesn't need to read again. An
+entry is the name, version and checksum of a crate.
+
+- A version gets on the list when you confirm a release whose review names it in
+  `packages`. The site checks that it is really in the `Cargo.lock` of that release.
+- **Confirm without review** adds nothing.
+- As a starting point, you can add everything that the newest release of a repository
+  contains. Those entries are marked as not reviewed.
+- Your own crates count as vetted if a run that you confirmed after a review published them.
+- You can take a version off. The page then says which confirmed releases contain it.
+
+## Show it on another page
+
+Set the secret `STATUS_KEY` to a random text with at least 32 characters. Another page can
+then ask what waits:
+
+```bash
+curl -H "Authorization: Bearer $STATUS_KEY" https://releases.example.org/api/v1/waiting
+```
+
+```json
+{
+  "waiting": [
+    {
+      "repository": "example/widget",
+      "name": "1.2.3",
+      "commit": "1111111111111111111111111111111111111111",
+      "since": "2026-01-31T12:00:00.000Z",
+      "jobs": 1,
+      "review": "done",
+      "url": "https://releases.example.org/release?key=…"
+    }
+  ]
+}
+```
+
+`review` is `none`, `running`, `done` or `failed`. The key can only read this. It doesn't
+show reports.
+
+## Settings
+
+| Name | |
+|------|---|
+| `ORIGIN` | The address of the site, without a slash at the end |
+| `OWNER` | The email address that you sign in with at Cloudflare Access |
+| `ACCOUNTS` | GitHub accounts whose repositories count, separated by commas |
+| `APP_ID` | The number of the GitHub App |
+| `ENVIRONMENTS` | Environments that wait for you, separated by commas. Default: `release` |
+| `REPORTERS` | Which `workflows` and `refs` of each repository may state releases and send reports, as JSON. A ref can end in `/*`, such as `refs/heads/release/*`. If one workflow calls another, list both files |
+| `BACK_URL` | Optional link to another page of yours |
+| `APP_KEY` | Secret. The private key of the App, as in step 3 |
+| `WEBHOOK_SECRET` | Secret. At least 32 characters |
+| `PASSKEY` | Secret. The line that `enroll` prints |
+| `STATUS_KEY` | Optional secret for `/api/v1/waiting` |
+
+## What it can't do
+
+- **It trusts your Cloudflare account and the App's key.** Whoever can change the Worker,
+  its secrets or its Access application can let jobs through.
+- **It can't see what a workflow does.** A changed workflow can state one commit and publish
+  something else. The site shows changed workflows and release scripts first and doesn't
+  tick that release for you, but you have to read them.
+- **Warnings go by file names.** Any other file can do harm too.
+- Somebody with admin rights in a repository can take the rule off its environment.
+- Dependencies are only compared for `Cargo.lock`. Other lock files are listed as changed.
+
+## Update it
+
+```bash
+git pull
+mise run build-site
+cd release-site
+npx wrangler@4.177.0 deploy --config wrangler.local.jsonc
+```
+
+What the site has saved stays, and so do its secrets.
+
+To see the site with made-up releases on your own computer, run `mise run demo-site` and
+open `http://localhost:8896`.
+
+## If something doesn't work
+
+| | |
+|---|---|
+| The site says `Not available` | You aren't signed in through Access, `OWNER` is another address, or `ORIGIN` isn't the address in your browser |
+| A job waits but isn't listed | Load the page again. It then also asks GitHub itself. If it still isn't there, check that the App is installed in this repository, its account is in `ACCOUNTS`, and the environment is in `ENVIRONMENTS` |
+| GitHub shows failed webhooks | `403`: the secrets don't match. A page of Cloudflare: `/webhook` isn't public in Access. You can see and repeat them in the App's settings under **Advanced** |
+| A job can't state its release | The answer says why. Usually the workflow or branch isn't in `REPORTERS`, or the job has no `id-token: write` |
+| A job waits again after you confirmed | The commit, version or workflow is another one, or 24 hours are over |
