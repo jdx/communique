@@ -1,0 +1,128 @@
+use super::*;
+use crate::test_helpers::TempRepo;
+
+const CONFIG: &str = r#"
+[release]
+format = 0
+tag = "tool-{{ version }}"
+
+[build.tool]
+type = "rust"
+targets = ["x86_64-unknown-linux-gnu"]
+
+[publish]
+github = {}
+crates-io.packages = ["tool", { name = "lib", tag = "lib-{{ version }}" }]
+"#;
+
+fn repo(config: &str) -> TempRepo {
+    let repo = TempRepo::new();
+    repo.write_file("communique.toml", config);
+    repo.write_file(
+        "Cargo.toml",
+        "[workspace]\nmembers = [\"lib\"]\n[workspace.package]\nversion = \"0.4.0\"\n\
+         [package]\nname = \"tool\"\nversion = \"2.0.0\"\n",
+    );
+    repo.write_file(
+        "lib/Cargo.toml",
+        "[package]\nname = \"lib\"\nversion.workspace = true\n",
+    );
+    repo.write_file(
+        "tests/data/Cargo.toml",
+        "[package]\nname = \"tool\"\nversion = \"9.9.9\"\npublish = false\n",
+    );
+    repo.commit("init");
+    repo
+}
+
+fn load(repo: &TempRepo) -> Checkout {
+    Checkout::load_from(repo.path().to_path_buf(), None).unwrap()
+}
+
+fn error(config: &str) -> String {
+    let repo = repo(config);
+    match Checkout::load_from(repo.path().to_path_buf(), None) {
+        Ok(checkout) => checkout
+            .plan(&checkout.release(Some("1.0.0")).unwrap())
+            .unwrap_err()
+            .to_string(),
+        Err(err) => err.to_string(),
+    }
+}
+
+fn switch(repo: &TempRepo, branch: &str) {
+    git(repo.path(), &["checkout", "-q", "-b", branch])
+        .unwrap()
+        .unwrap();
+}
+
+#[test]
+fn the_version_comes_from_the_argument_the_branch_or_the_last_tag() {
+    let repo = repo(CONFIG);
+    let version = |name: Option<&str>| load(&repo).release(name).unwrap().version;
+    assert_eq!(version(None), "0.0.0-dev");
+    repo.tag("tool-1.9.0");
+    repo.tag("tool-1.10.0");
+    repo.tag("other-7.0.0");
+    assert_eq!(version(None), "1.10.0-dev");
+    switch(&repo, "release/1.11.0");
+    assert_eq!(version(None), "1.11.0");
+    assert_eq!(version(Some("3.0.0")), "3.0.0");
+    assert_eq!(version(Some("tool-3.0.0")), "3.0.0");
+    let checkout = load(&repo);
+    assert_eq!(checkout.release(None).unwrap().tag, "tool-1.11.0");
+    assert!(checkout.release(Some("latest")).is_err());
+}
+
+#[test]
+fn crates_have_the_versions_of_their_manifests() {
+    let repo = repo(CONFIG);
+    let checkout = load(&repo);
+    let plan = checkout
+        .plan(&checkout.release(Some("2.0.0")).unwrap())
+        .unwrap();
+    let crates: Vec<_> = plan
+        .crates
+        .iter()
+        .map(|c| (c.name.as_str(), c.version.as_deref(), c.tag.as_deref()))
+        .collect();
+    assert_eq!(
+        crates,
+        [
+            ("tool", Some("2.0.0"), None),
+            ("lib", Some("0.4.0"), Some("lib-0.4.0")),
+        ]
+    );
+}
+
+#[test]
+fn a_plan_changes_nothing() {
+    let repo = repo(CONFIG);
+    let state = || {
+        git(repo.path(), &["status", "--porcelain", "--ignored"])
+            .unwrap()
+            .unwrap()
+            + &git(repo.path(), &["show-ref", "--head"]).unwrap().unwrap()
+    };
+    let before = state();
+    let checkout = load(&repo);
+    checkout.plan(&checkout.release(None).unwrap()).unwrap();
+    assert_eq!(state(), before);
+}
+
+#[test]
+fn unknown_crates_and_files_are_errors() {
+    let unknown = error(&CONFIG.replace("\"tool\", {", "\"tol\", {"));
+    assert!(unknown.contains("no crate named tol"), "{unknown}");
+    let footer = error(&format!("{CONFIG}[notes]\nfooter = \"FOOTER.md\"\n"));
+    assert!(footer.contains("\"FOOTER.md\" doesn't exist"), "{footer}");
+}
+
+#[test]
+fn a_file_without_format_says_what_to_add() {
+    let error = error("[release]\nchecks = [\"test\"]\n");
+    assert!(
+        error.contains("Add `format = 0` under [release]"),
+        "{error}"
+    );
+}

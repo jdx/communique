@@ -1,0 +1,15 @@
+pklr 9.0.1 from 0123456789, tag v9.0.1
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (1 jobs)
+
+Crates (1, in one job)
+  pklr
+
+Order
+  1  notes              notes by the model
+  2  stage              GitHub draft with 0 files
+  3  publish.crates-io  1 crate to crates.io, without the versions it already has; can't be taken back from here on
+  4  publish.github     the GitHub release and its tag v9.0.1
+  5  finish             merge the release branch back

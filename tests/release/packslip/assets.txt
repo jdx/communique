@@ -1,0 +1,20 @@
+# packslip v1.13.0
+install.ps1
+install.sh
+packslip-v1.13.0-darwin-arm64
+packslip-v1.13.0-darwin-arm64.tar.xz
+packslip-v1.13.0-linux-arm64
+packslip-v1.13.0-linux-arm64.tar.xz
+packslip-v1.13.0-linux-x64
+packslip-v1.13.0-linux-x64.tar.xz
+packslip-v1.13.0-windows-arm64.exe
+packslip-v1.13.0-windows-arm64.zip
+packslip-v1.13.0-windows-x64.exe
+packslip-v1.13.0-windows-x64.zip
+packslip.1
+packslip.bash
+packslip.fish
+packslip.powershell
+packslip.sigstore.json
+packslip.usage.kdl
+packslip.zsh

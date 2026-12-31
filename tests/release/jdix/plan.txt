@@ -1,0 +1,49 @@
+jdix 1.12.0 from 0123456789, tag v1.12.0
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (6 jobs)
+  jdix      aarch64-apple-darwin        macos-latest   command  check runs
+  jdix      x86_64-unknown-linux-gnu    ubuntu-latest  command  check runs
+  jdix      x86_64-unknown-linux-musl   ubuntu-latest  command  check runs
+  jdix-arm  aarch64-unknown-linux-gnu   ubuntu-latest  cross
+  jdix-arm  aarch64-unknown-linux-musl  ubuntu-latest  cross
+
+Crates (16, in one job)
+  jdix-lib
+  jdix-brew
+  jdix-conda
+  jdix-core
+  jdix-env
+  jdix-flake
+  jdix-http
+  jdix-index
+  jdix-nix-build
+  jdix-nix-eval
+  jdix-nix-runtime
+  jdix-relocate
+  jdix-store
+  jdix-trust
+  jdix-ui
+  jdix
+
+Files (12, 12 on GitHub)
+  jdix-aarch64-apple-darwin.tar.gz        jdix
+  jdix-x86_64-unknown-linux-gnu.tar.gz    jdix
+  jdix-x86_64-unknown-linux-musl.tar.gz   jdix
+  jdix-aarch64-unknown-linux-gnu.tar.gz   jdix
+  jdix-aarch64-unknown-linux-musl.tar.gz  jdix
+  jdix.usage.kdl                          <out>/jdix usage
+  jdix.bash                               <out>/jdix completion bash
+  jdix.zsh                                <out>/jdix completion zsh
+  jdix.fish                               <out>/jdix completion fish
+  jdix.powershell                         <out>/jdix completion powershell
+  SHA256SUMS                              sha256
+  packslip.sigstore.json                  for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  notes              notes by the model
+  2  stage              GitHub draft with 12 files, including the packslip
+  3  publish.crates-io  16 crates to crates.io, without the versions it already has; can't be taken back from here on
+  4  publish.github     the GitHub release and its tag v1.12.0
+  5  finish             merge the release branch back

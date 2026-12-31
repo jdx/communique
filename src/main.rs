@@ -118,6 +118,16 @@ async fn release(
     use jdx_err::IntoDiagnostic;
 
     let (outcome, json) = match command {
+        cli::ReleaseCommand::Plan(args) => {
+            release::print_plan(config, args.version.as_deref(), args.json).into_diagnostic()?;
+            return Ok(());
+        }
+        cli::ReleaseCommand::Compare(args) => {
+            release::print_comparison(config, &args.version, args.repo, args.json)
+                .await
+                .into_diagnostic()?;
+            return Ok(());
+        }
         cli::ReleaseCommand::Start(args) => {
             let ctx = release::Context::load(config, args.repo, true)
                 .await

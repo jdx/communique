@@ -1,0 +1,70 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[build.fnox]
+type = "rust"
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+check = "{{ bin }} --version"
+on = { linux = { tool = "cross", env = { FNOX_NO_PIE = "1" } } }
+
+[build.fnox-lite]
+type = "rust"
+package = "fnox"
+bins = ["fnox"]
+no_default_features = true
+tool = "cross"
+env = { FNOX_NO_PIE = "1" }
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+]
+
+# An app bundle with its own signature. It isn't packed again.
+[build.touch-id]
+type = "command"
+command = "scripts/build-touch-id {{ target }} {{ out }}"
+targets = ["aarch64-apple-darwin", "x86_64-apple-darwin"]
+files = ["fnox-touch-id-{{ target }}.zip"]
+
+[archive.fnox-lite]
+variant = "lite"
+
+[generate.fnox]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "fnox.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "fnox.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "fnox.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "fnox.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+  "fnox.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell" },
+}
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+
+[sign.signpath]
+type = "external"
+archives = ["fnox"]
+on = ["windows"]
+
+[publish]
+github.files = ["archives", "generated", "touch-id"]
+crates-io.packages = ["fnox-client", "fnox-core", "fnox"]
+packslip.resources = { "skill/fnox" = "repo:skills/fnox" }

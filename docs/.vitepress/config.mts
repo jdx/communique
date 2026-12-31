@@ -161,6 +161,7 @@ export default defineConfig({
           { text: "GitHub Actions", link: "/guide/github-actions" },
           { text: "GitLab", link: "/guide/gitlab" },
           { text: "Release Branches", link: "/guide/release-branches" },
+          { text: "Release Plan", link: "/guide/release-plan" },
           { text: "Contributing", link: "/contributing" },
         ],
       },

@@ -39,6 +39,18 @@ pub enum Error {
         span: jdx_err::Span,
     },
 
+    /// A setting of `communique.toml` that is unknown or doesn't make sense.
+    #[error("{message}")]
+    #[diagnostic(help("{help}"))]
+    Setting {
+        message: String,
+        help: String,
+        #[source_code]
+        src: jdx_err::Source,
+        #[label("here")]
+        span: jdx_err::Span,
+    },
+
     #[error("submit_release_notes was malformed {attempts} times")]
     #[diagnostic(
         code(communique::malformed_submission),

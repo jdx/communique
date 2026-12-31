@@ -1,0 +1,8 @@
+octroi 0.1.1 from 0123456789, tag v0.1.1
+format 0 isn't stable yet and can change in any version
+
+Order
+  1  notes           notes by the model
+  2  stage           GitHub draft with 0 files
+  3  publish.github  the GitHub release and its tag v0.1.1; can't be taken back from here on
+  4  finish          merge the release branch back

@@ -101,7 +101,7 @@ cmd release help="Make a release on its own branch and merge it back afterwards"
     long_help #"""
 Make a release on its own branch and merge it back afterwards
 
-Neither command calls a model. Both need GITHUB_TOKEN and only support GitHub.
+None of the commands calls a model. `start` and `finish` need GITHUB_TOKEN and only support GitHub.
 """#
     flag "-h --help" help="Print help" action=help builtin=#true
     cmd start help="Start a release: push its branch and open the pull request" effect=write {
@@ -137,6 +137,29 @@ Checks that the release tag points to the release commit. On a conflict it merge
         }
         flag "-h --help" help="Print help" action=help builtin=#true
         arg "[VERSION]" help="Version or tag (default: the published release that isn't merged back yet)"
+    }
+    cmd plan help="Show what a release would build, contain and publish (not stable yet)" effect=read {
+        long_help #"""
+Show what a release would build, contain and publish (not stable yet)
+
+Reads [release] with `format = 0`, [build.*], [archive.*], [publish.*] and the other release sections of communique.toml. It changes nothing and needs no token. The settings and the output can still change in any version.
+"""#
+        flag --json help="Print the plan as JSON; `matrix` in it is a matrix for GitHub Actions"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg "[VERSION]" help="Version or tag (default: the checked out release branch's, or the last tag's with -dev)"
+    }
+    cmd compare help="Compare the planned file names with those of an earlier release (not stable yet)" effect=read {
+        long_help #"""
+Compare the planned file names with those of an earlier release (not stable yet)
+
+Only reads. GITHUB_TOKEN is optional for public repositories.
+"""#
+        flag --json help="Print the result as JSON"
+        flag --repo help="GitHub owner/repo (auto-detected from git remote)" {
+            arg <REPO>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg <VERSION> help="Version or tag of the earlier release"
     }
 }
 cmd init help="Generate a communique.toml config file in the repo root" effect=write {

@@ -1,0 +1,11 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[publish]
+github = {}
+crates-io.packages = ["pklr"]

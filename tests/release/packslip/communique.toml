@@ -1,0 +1,74 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[build.packslip]
+type = "rust"
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+check = "{{ bin }} --version"
+on = {
+  aarch64-unknown-linux-musl = { runner = "ubuntu-24.04-arm" },
+  aarch64-pc-windows-msvc = { runner = "windows-11-arm" },
+}
+
+# The manual and the install scripts.
+[build.extras]
+type = "command"
+command = "scripts/release-extras {{ version }} {{ out }}"
+targets = ["any"]
+runner = "ubuntu-latest"
+files = ["packslip.1", "install.sh", "install.ps1"]
+
+[archive.packslip]
+name = "packslip-{{ tag }}-{{ platform }}"
+format = "tar.xz"
+dir = "packslip-{{ tag }}-{{ platform }}"
+on = { windows = { format = "zip" } }
+platforms = {
+  aarch64-apple-darwin = "darwin-arm64",
+  x86_64-unknown-linux-musl = "linux-x64",
+  aarch64-unknown-linux-musl = "linux-arm64",
+  x86_64-pc-windows-msvc = "windows-x64",
+  aarch64-pc-windows-msvc = "windows-arm64",
+}
+
+[archive.program]
+builds = ["packslip"]
+name = "packslip-{{ tag }}-{{ platform }}"
+format = "binary"
+platforms = {
+  aarch64-apple-darwin = "darwin-arm64",
+  x86_64-unknown-linux-musl = "linux-x64",
+  aarch64-unknown-linux-musl = "linux-arm64",
+  x86_64-pc-windows-msvc = "windows-x64",
+  aarch64-pc-windows-msvc = "windows-arm64",
+}
+
+[generate.packslip]
+target = "x86_64-unknown-linux-musl"
+files = {
+  "packslip.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "packslip.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "packslip.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "packslip.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+  "packslip.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell" },
+}
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+
+[publish]
+github.files = ["archives", "generated", "extras"]
+crates-io.packages = ["packslip"]
+github-action = { actions = ["action.yml"], major_tag = true, checksums = "action/release.json" }

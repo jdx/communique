@@ -77,6 +77,9 @@ labels = ["release"]
 | `labels` | Labels for the release pull request | None |
 | `checks` | Names of the checks that a commit must have passed. An empty list takes the newest commit | The checks that `base` requires |
 
+With `format = 0`, the file can also say what a release builds and publishes. See
+[Planning a release](./release-plan.md). That part isn't stable yet.
+
 ## Resolution Order
 
 Configuration is resolved with the following precedence:

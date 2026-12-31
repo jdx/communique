@@ -1,0 +1,45 @@
+mr-boxington 2.7.1 from 0123456789, tag v2.7.1
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (8 jobs)
+  mbx      aarch64-unknown-linux-gnu   ubuntu-latest    cross    glibc 2.23 or older
+  mbx-pgo  x86_64-unknown-linux-gnu    big-linux-amd64  command  check runs if the runner can
+  mbx-pgo  x86_64-unknown-linux-musl   big-linux-amd64  command  check runs if the runner can
+  mbx-pgo  aarch64-unknown-linux-musl  big-linux-arm64  command  check runs if the runner can
+  mbx-pgo  aarch64-apple-darwin        macos-latest     command  check runs
+  mbx-pgo  x86_64-pc-windows-msvc      windows-latest   command  check runs
+  mbx-pgo  aarch64-pc-windows-msvc     windows-11-arm   command  check runs
+
+Crates (7, in one job)
+  mbx
+  mbx-cache-protocol    tag mbx-cache-protocol-v2.7.1
+  mbx-cache-core        tag mbx-cache-core-v2.7.1
+  mbx-cache-rustc       tag mbx-cache-rustc-v2.7.1
+  mbx-cache-cc          tag mbx-cache-cc-v2.7.1
+  mbx-cache-cargo       tag mbx-cache-cargo-v2.7.1
+  mbx-cache-store       tag mbx-cache-store-v2.7.1
+
+Files (14, 14 on GitHub)
+  mbx-aarch64-unknown-linux-gnu.tar.gz   mbx, LICENSE, NOTICE
+  mbx-x86_64-unknown-linux-gnu.tar.gz    mbx, LICENSE, NOTICE
+  mbx-x86_64-unknown-linux-musl.tar.gz   mbx, LICENSE, NOTICE
+  mbx-aarch64-unknown-linux-musl.tar.gz  mbx, LICENSE, NOTICE
+  mbx-aarch64-apple-darwin.tar.gz        mbx, LICENSE, NOTICE; signed by sign.apple
+  mbx-x86_64-pc-windows-msvc.zip         mbx.exe, LICENSE, NOTICE
+  mbx-aarch64-pc-windows-msvc.zip        mbx.exe, LICENSE, NOTICE
+  mbx.usage.kdl                          <out>/mbx __usage_spec__
+  mbx.bash                               <out>/mbx completion bash
+  mbx.zsh                                <out>/mbx completion zsh
+  mbx.fish                               <out>/mbx completion fish
+  mbx.powershell                         <out>/mbx completion powershell
+  SHA256SUMS                             sha256
+  packslip.sigstore.json                 for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  sign.apple         1 file signed as "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" and checked by Apple
+  2  notes              notes by the model
+  3  stage              GitHub draft with 14 files, including the packslip
+  4  publish.crates-io  7 crates to crates.io, without the versions it already has; can't be taken back from here on
+  5  publish.github     the GitHub release and its tag v2.7.1
+  6  finish             merge the release branch back

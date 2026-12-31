@@ -1,0 +1,70 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[build.mbx]
+type = "rust"
+tool = "cross"
+targets = ["aarch64-unknown-linux-gnu"]
+glibc = "2.23"
+
+# The same program for the other targets, trained with a recorded profile.
+[build.mbx-pgo]
+type = "command"
+command = "scripts/release-build {{ target }} {{ out }}"
+bins = ["mbx"]
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "aarch64-apple-darwin",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+check = "{{ bin }} --version"
+on = {
+  linux = { runner = "big-linux-amd64" },
+  aarch64-unknown-linux-musl = { runner = "big-linux-arm64" },
+  aarch64-pc-windows-msvc = { runner = "windows-11-arm" },
+}
+
+[archive.mbx]
+builds = ["mbx", "mbx-pgo"]
+files = ["LICENSE", "NOTICE"]
+
+[generate.mbx]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "mbx.usage.kdl" = { run = "{{ bin }} __usage_spec__", resource = "cli-spec/usage" },
+  "mbx.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "mbx.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "mbx.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+  "mbx.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell" },
+}
+
+[checksums]
+file = "SHA256SUMS"
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+entitlements = ".github/macos/entitlements.plist"
+
+[publish]
+github = {}
+crates-io.packages = [
+  "mbx",
+  { names = [
+    "mbx-cache-protocol",
+    "mbx-cache-core",
+    "mbx-cache-rustc",
+    "mbx-cache-cc",
+    "mbx-cache-cargo",
+    "mbx-cache-store",
+  ], tag = "{{ package }}-v{{ version }}" },
+]
+packslip.resources = { "skill/mbx" = "repo:skills/mbx" }
