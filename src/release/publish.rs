@@ -97,10 +97,9 @@ pub(super) async fn publish_with(
         None => Vec::new(),
     };
     let public = matches!(state, State::Public(_));
-    let marked = match &crate_files {
-        Some(_) => api.publishing(&target.version).await?,
-        None => None,
-    };
+    // Also without crates: then a tag here would name another commit than the
+    // one of the public crates.
+    let marked = api.publishing(&target.version).await?;
     if let Some(other) = marked.as_ref().filter(|c| !public && **c != target.commit) {
         return Err(Error::GitHub(format!(
             "crates of {} may be public already, made from {}, not from {}. Repeat the run for \

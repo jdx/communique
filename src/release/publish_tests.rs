@@ -609,6 +609,10 @@ async fn no_crate_goes_out_without_a_marker_for_this_commit() {
 async fn a_release_without_crates_needs_no_marker() {
     let mut f = Fixture::ready().await;
     f.options.crates = None;
+    // But one of another commit counts.
+    f.state().marker = Some("c".repeat(40));
+    f.refuses("made from cccccccccc").await;
+    f.state().marker = None;
     f.publish().await.unwrap();
     assert!(f.state().marker_writes.is_empty());
 }
