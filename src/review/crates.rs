@@ -6,21 +6,27 @@
 use std::collections::{BTreeMap, BTreeSet};
 use std::io::Read;
 use std::ops::Range;
+use std::time::Duration;
 
 use futures_util::{StreamExt, stream};
+use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
 use super::changes::{Group, Material, Repo, too_large};
 use super::report::{Finding, Severity};
 use super::text;
-use crate::error::Result;
+use crate::error::{Error, Result};
+use crate::retry::{RetryConfig, retry_request_with_config};
 
 pub const CRATES_IO: &str = "https://static.crates.io/crates";
 const MAX_DOWNLOAD: usize = 20_000_000;
 const MAX_UNPACKED: u64 = 100_000_000;
 /// What to read of one crate, at most.
 const MAX_TEXT: usize = 2_000_000;
+/// The same for all crates together, which are kept in memory.
+const MAX_ALL: usize = 100_000_000;
+const TIMEOUT: Duration = Duration::from_secs(120);
 const DOWNLOADS_AT_ONCE: usize = 8;
 /// How cargo starts its lock files. They aren't used in a dependency, and this
 /// line isn't Rust, so the code can't include them as such.
@@ -92,7 +98,13 @@ fn locked(repo: &Repo, commit: &str) -> Result<(BTreeSet<Locked>, Vec<String>)> 
     let mut packages = BTreeSet::new();
     let mut broken = Vec::new();
     for path in repo.files_named(commit, "Cargo.lock")? {
-        let text = repo.file(commit, &path)?.unwrap_or_default();
+        let text = match repo.file(commit, &path) {
+            Ok(text) => text.unwrap_or_default(),
+            Err(_) => {
+                broken.push(path);
+                continue;
+            }
+        };
         match toml::from_str::<Lock>(&text) {
             Ok(lock) => packages.extend(lock.package),
             Err(_) => broken.push(path),
@@ -101,22 +113,18 @@ fn locked(repo: &Repo, commit: &str) -> Result<(BTreeSet<Locked>, Vec<String>)> 
     Ok((packages, broken))
 }
 
-/// Compares versions well enough to find the one before.
-fn version_key(version: &str) -> (Vec<u64>, bool) {
-    let version = version.split('+').next().unwrap_or(version);
-    let (numbers, pre) = version.split_once('-').unwrap_or((version, ""));
-    let numbers = numbers.split('.').map(|n| n.parse().unwrap_or(0)).collect();
-    (numbers, pre.is_empty())
-}
-
 /// What to compare a package with: the newest version that isn't newer, or
 /// otherwise the oldest one.
 fn before<'a>(package: &Package, old: &'a [Package]) -> Option<&'a Package> {
-    let key = version_key(&package.version);
-    let mut versions: Vec<_> = old.iter().filter(|p| p.name == package.name).collect();
-    versions.sort_by_key(|p| version_key(&p.version));
-    let older = versions.iter().rfind(|p| version_key(&p.version) <= key);
-    older.or(versions.first()).copied()
+    let version = Version::parse(&package.version).ok()?;
+    let mut versions: Vec<_> = old
+        .iter()
+        .filter(|p| p.name == package.name)
+        .filter_map(|p| Some((Version::parse(&p.version).ok()?, p)))
+        .collect();
+    versions.sort();
+    let older = versions.iter().rfind(|(found, _)| *found <= version);
+    older.or(versions.first()).map(|(_, package)| *package)
 }
 
 /// Adds the source of the dependencies that are new since the base.
@@ -130,9 +138,9 @@ pub async fn add(
     let (new, broken) = locked(repo, commit)?;
     for path in broken {
         let path = text::name(&path);
-        material
-            .unread
-            .push(format!("the packages in {path} (not a valid lock file)"));
+        material.unread.push(format!(
+            "the packages in {path} (too large, or not a valid lock file)"
+        ));
     }
     let old = match base {
         Some(base) => locked(repo, base)?.0,
@@ -170,35 +178,31 @@ pub async fn add(
     let old: Vec<Package> = old.iter().filter_map(Locked::package).collect();
     let client = reqwest::Client::builder()
         .user_agent("communique")
+        .timeout(TIMEOUT)
         .build()?;
-    let sources: Vec<_> = stream::iter(packages)
+    let mut results = stream::iter(packages)
         .map(|package| {
             let (client, old) = (&client, &old);
             async move {
-                let before = before(&package, old);
-                let files = files(client, url, &package).await;
-                let old_files = match before {
-                    // Without the old version, all of the new one is read.
-                    Some(before) if files.is_ok() => files_of_old(client, url, before).await,
-                    _ => None,
-                };
-                (package, files, old_files)
+                let name = format!("crate {} {}", package.name, package.version);
+                let found = read(client, url, &name, &package, before(&package, old)).await;
+                (name, package, found)
             }
         })
-        .buffered(DOWNLOADS_AT_ONCE)
-        .collect()
-        .await;
+        .buffered(DOWNLOADS_AT_ONCE);
 
     let mut readings = Vec::new();
-    for (package, files, old_files) in sources {
-        let name = format!("crate {} {}", package.name, package.version);
-        match files {
-            Ok(files) => {
-                let mut found = compare(&name, files, old_files)?;
+    let mut total = 0;
+    while let Some((name, package, found)) = results.next().await {
+        match found {
+            Ok(mut found) => {
                 let size: usize = found.items.iter().map(|item| item.text.len()).sum();
-                if size > MAX_TEXT {
+                let too_much = total + size > MAX_ALL;
+                if size > MAX_TEXT || too_much {
                     found.unread = vec![too_large(&name, size as u64)];
-                    found.items.clear();
+                    found.items = Vec::new();
+                } else {
+                    total += size;
                 }
                 readings.push((size, name, package, found));
             }
@@ -211,6 +215,7 @@ pub async fn add(
             Err(Problem::Unreadable(reason)) => {
                 material.unread.push(format!("{name} ({reason})"));
             }
+            Err(Problem::Other(err)) => return Err(err),
         }
     }
     // Small ones first, so that a large crate doesn't use up the limit for many
@@ -313,14 +318,19 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
             continue;
         }
         let old = old.remove(path);
-        if old.as_ref() == Some(new) || (path == "Cargo.lock" && new.starts_with(LOCK_FILE)) {
+        if path == "Cargo.lock" && new.starts_with(LOCK_FILE) {
             continue;
         }
+        let same = old.as_ref() == Some(new);
         let path = in_crate(path);
         let Some(new) = text::decode(new) else {
+            // Also if it is unchanged, because nobody has read it before either.
             found.unread.push(format!("{path} (not text)"));
             continue;
         };
+        if same {
+            continue;
+        }
         let old = old.and_then(|old| text::decode(&old));
         found.add_text(
             path,
@@ -330,6 +340,15 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
             Some(&new),
         )?;
     }
+    for (path, old) in &old {
+        if path == "Cargo.lock" || (skip_tests && is_not_built(path)) {
+            continue;
+        }
+        if let Some(old) = text::decode(old) {
+            let note = format!("{note}, deleted");
+            found.add_text(in_crate(path), Group::Package, note, Some(&old), None)?;
+        }
+    }
     Ok(found)
 }
 
@@ -337,6 +356,8 @@ enum Problem {
     /// The archive isn't the one that the lock file means.
     Checksum,
     Unreadable(String),
+    /// The review itself doesn't work.
+    Other(Error),
 }
 
 impl From<reqwest::Error> for Problem {
@@ -353,8 +374,20 @@ async fn files(
     unpack(&download(client, url, package).await?, package)
 }
 
-async fn files_of_old(client: &reqwest::Client, url: &str, package: &Package) -> Option<Files> {
-    files(client, url, package).await.ok()
+async fn read(
+    client: &reqwest::Client,
+    url: &str,
+    name: &str,
+    package: &Package,
+    before: Option<&Package>,
+) -> std::result::Result<Material, Problem> {
+    let new = files(client, url, package).await?;
+    let old = match before {
+        // Without the old version, all of the new one is read.
+        Some(before) => files(client, url, before).await.ok(),
+        None => None,
+    };
+    compare(name, new, old).map_err(Problem::Other)
 }
 
 async fn download(
@@ -365,7 +398,11 @@ async fn download(
     let encode = |text: &str| crate::forge::encode_path(text, false);
     let (name, version) = (encode(&package.name), encode(&package.version));
     let url = format!("{url}/{name}/{name}-{version}.crate");
-    let resp = crate::retry::retry_request("crates.io", || client.get(&url).send())
+    let config = RetryConfig {
+        max_retries: 3,
+        ..RetryConfig::default()
+    };
+    let resp = retry_request_with_config("crates.io", &config, || client.get(&url).send())
         .await
         .map_err(|_| Problem::Unreadable("the download failed".into()))?;
     // crates.io answers 403 for what it doesn't have.

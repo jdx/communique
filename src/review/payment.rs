@@ -51,14 +51,18 @@ pub fn cost(model: &str, usage: &Usage) -> f64 {
     (read * input + f64::from(usage.output_tokens) * output) / 1e6
 }
 
-/// About what a question with this many bytes costs.
-pub fn estimate(model: &str, bytes: usize) -> f64 {
-    let usage = Usage {
-        input_tokens: (bytes as f64 / 2.5) as u32,
-        output_tokens: 6000,
-        ..Usage::default()
+/// What a question with this many bytes costs, with a usual answer and with the
+/// longest one that is allowed.
+pub fn estimate(model: &str, bytes: usize) -> (f64, f64) {
+    let with = |output_tokens| {
+        let usage = Usage {
+            input_tokens: (bytes as f64 / 2.5) as u32,
+            output_tokens,
+            ..Usage::default()
+        };
+        cost(model, &usage)
     };
-    cost(model, &usage)
+    (with(6000), with(MAX_TOKENS))
 }
 
 pub struct Payment {

@@ -1,5 +1,5 @@
 use serde_json::json;
-use wiremock::matchers::{method, path};
+use wiremock::matchers::{method, path, query_param};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 use super::*;
@@ -35,12 +35,19 @@ async fn the_start_is_the_newest_published_release_on_another_commit() {
     let server = MockServer::start().await;
     let release = |tag: &str, day: u32, draft: bool, prerelease: bool| {
         json!({ "tag_name": tag, "draft": draft, "prerelease": prerelease,
-            "published_at": format!("2026-01-{day:02}T00:00:00Z") })
+            "published_at": format!("2026-01-{day:02}T00:00:00Z"), "immutable": tag == "v1" })
     };
     Mock::given(path("/repos/o/r/releases"))
+        .and(query_param("page", "1"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!([
             release("draft", 9, true, false),
             release("beta", 8, false, true),
+        ])))
+        .mount(&server)
+        .await;
+    Mock::given(path("/repos/o/r/releases"))
+        .and(query_param("page", "2"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([
             release("v1", 1, false, false),
             release("v3", 3, false, false),
             release("v2", 2, false, false),
@@ -60,8 +67,8 @@ async fn the_start_is_the_newest_published_release_on_another_commit() {
     let found = newest_release(&client, &repo, &commits[2]).await.unwrap();
     let found = found.unwrap();
     assert_eq!(
-        (found.name, found.commit),
-        ("v2".into(), commits[1].clone())
+        (found.name, found.commit, found.movable),
+        ("v2".into(), commits[1].clone(), true)
     );
 }
 

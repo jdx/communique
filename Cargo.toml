@@ -10,6 +10,7 @@ license = "MIT"
 [dependencies]
 usage-rs = { version = "8", features = ["diagnostics", "completions"] }
 reqwest = { version = "0.13", features = ["rustls", "json"], default-features = false }
+semver = "1"
 serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 tokio = { version = "1", features = ["full"] }

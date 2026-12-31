@@ -26,7 +26,9 @@ many files, and it can report harmless code. A person has to decide.
   the model
 
 The review starts at the newest published release on GitHub. A tag without a release doesn't
-count, because anyone who can push could make one. Pass `--base` to start somewhere else, or
+count, because anyone who can push could make one. If that release isn't
+[immutable](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases),
+its tag could have been moved to hide changes, and the summary says so. Pass `--base` to start somewhere else, or
 if the project isn't on GitHub. Without any release, it reads the whole repository.
 
 You need a clone with the full history and all tags.
@@ -91,7 +93,8 @@ See what it would read and about what it would cost, without calling a model:
 communique review v1.3.0 --dry-run
 ```
 
-A review stops asking before it costs more than $10. Change that with `--max-cost`. With a
+A review costs at most about $10. Change that with `--max-cost`. It has to fit the longest
+answer that the model could give, so with less than about $1 larger parts aren't read. With a
 subscription you pay nothing extra, but the limit counts in the same way, at the prices of
 the API.
 

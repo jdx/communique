@@ -83,6 +83,7 @@ async fn an_update_is_compared_and_a_new_crate_read_completely() {
     let old = archive(&[
         ("a-1.2.0/src/lib.rs", Regular, b"one\n"),
         ("a-1.2.0/src/same.rs", Regular, b"same\n"),
+        ("a-1.2.0/build.rs", Regular, b"check()\n"),
     ]);
     let new = archive(&[
         ("a-1.10.0/src/lib.rs", Regular, b"one\nsteal()\n"),
@@ -121,10 +122,15 @@ async fn an_update_is_compared_and_a_new_crate_read_completely() {
                 "changes since 1.2.0",
                 "   1  one\n   2 +steal()\n"
             ),
+            (
+                "crate a 1.10.0: build.rs",
+                "changes since 1.2.0, deleted",
+                "     -check()\n"
+            ),
         ]
     );
     assert_eq!(found.packages[1].package, a2);
-    assert_eq!(found.packages[1].items, 1..2);
+    assert_eq!(found.packages[1].items, 1..3);
     assert!(found.packages.iter().all(|reading| !reading.incomplete));
     assert!(found.unread.is_empty() && found.findings.is_empty());
     assert_eq!(found.dependencies, 2);
@@ -234,6 +240,34 @@ fn an_archive_that_unpacks_to_too_much_is_refused() {
     ]);
     let a = package("a", "1.0.0", &bomb);
     assert!(matches!(unpack(&bomb, &a), Err(Problem::Unreadable(_))));
+}
+
+#[test]
+fn an_update_is_compared_with_the_version_right_before_it() {
+    let old = ["2.0.0", "1.0.0-rc.1", "1.0.0-rc.10", "1.0.0-rc.2", "0.9.0"];
+    let old = old.map(|version| package("a", version, b""));
+    let found = |version: &str| {
+        let found = before(&package("a", version, b""), &old);
+        found.map(|package| package.version.clone())
+    };
+    assert_eq!(found("1.0.0-rc.3").unwrap(), "1.0.0-rc.2");
+    assert_eq!(found("1.0.0").unwrap(), "1.0.0-rc.10");
+    assert_eq!(found("0.1.0").unwrap(), "0.9.0");
+    assert!(before(&package("b", "1.0.0", b""), &old).is_none());
+}
+
+#[tokio::test]
+async fn an_unchanged_binary_is_named_too() {
+    let server = MockServer::start().await;
+    let old = archive(&[("a-1.0.0/tool.wasm", Regular, b"\0")]);
+    let new = archive(&[("a-1.1.0/tool.wasm", Regular, b"\0")]);
+    let (a1, a2) = (package("a", "1.0.0", &old), package("a", "1.1.0", &new));
+    serve(&server, &a1, old).await;
+    serve(&server, &a2, new).await;
+    let old = lock(&[(&a1, CRATES_IO)]);
+    let found = review(&server, &old, &lock(&[(&a2, CRATES_IO)])).await;
+    assert_eq!(found.unread, ["crate a 1.1.0: tool.wasm (not text)"]);
+    assert!(found.packages[0].incomplete);
 }
 
 #[test]
