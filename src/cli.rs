@@ -82,6 +82,51 @@ pub struct Generate {
     pub output: Option<PathBuf>,
 }
 
+/// Look for obvious malware in everything that changed since the last release
+///
+/// A smoke test before a release, not a security audit. Claude reads the changes as text, in
+/// parts, and never runs them. The report names what wasn't read. Findings are only written
+/// to the report, and the terminal just says that the review is done. Needs a clone with the full history.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct Review {
+    /// Commit to review, as a hash or another git reference (default: HEAD)
+    #[usage(arg)]
+    pub commit: Option<String>,
+
+    /// Where the review starts, as a commit or tag (default: the newest published GitHub release)
+    #[usage(long)]
+    pub base: Option<String>,
+
+    /// File for the report: Markdown if its name ends in .md, otherwise JSON
+    #[usage(long, short)]
+    pub output: Option<PathBuf>,
+
+    /// Show what would be read and about what it would cost, without calling a model
+    #[usage(long, short = 'n')]
+    pub dry_run: bool,
+
+    /// GitHub repository, as owner/repo (auto-detected from git remote)
+    #[usage(long)]
+    pub repo: Option<String>,
+
+    /// Claude model to use (default: claude-opus-5-6)
+    #[usage(long)]
+    pub model: Option<String>,
+
+    /// How to pay: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit
+    #[usage(long, env = "COMMUNIQUE_CLAUDE")]
+    pub claude: Option<crate::claude::BillingOrder>,
+
+    /// Stop before the review costs more than this many dollars at API prices (default: 10)
+    #[usage(long)]
+    pub max_cost: Option<f64>,
+
+    /// Base URL for the Claude API
+    #[usage(long)]
+    pub base_url: Option<String>,
+}
+
 /// Generate a communique.toml config file in the repo root
 #[derive(Debug, Args)]
 #[usage(effect = "write")]
@@ -480,6 +525,8 @@ pub enum Command {
         #[usage(long)]
         dry_run: bool,
     },
+    /// Look for obvious malware in everything that changed since the last release
+    Review(Box<Review>),
     /// Work with changelog entries in pull request descriptions
     Changelog(Box<Changelog>),
     /// Make a release on its own branch and merge it back afterwards
@@ -654,6 +701,7 @@ mod tests {
                 assert!(init.force);
             }
             Command::Publish { .. } => assert_eq!(expected, "publish"),
+            Command::Review(_) => assert_eq!(expected, "review"),
             Command::Changelog(_) => assert_eq!(expected, "changelog"),
             Command::Release(_) => assert_eq!(expected, "release"),
             Command::Sponsors => assert_eq!(expected, "sponsors"),

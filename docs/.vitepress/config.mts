@@ -171,6 +171,7 @@ export default defineConfig({
           { text: "GitLab", link: "/guide/gitlab" },
           { text: "Changelog Entries", link: "/guide/changelog" },
           { text: "Release Branches", link: "/guide/release-branches" },
+          { text: "Release Review", link: "/guide/review" },
           { text: "Release Plan", link: "/guide/release-plan" },
           { text: "Signing for macOS", link: "/guide/signing-macos" },
           { text: "Release Site", link: "/guide/release-site" },

@@ -57,6 +57,18 @@ The default model needs an Anthropic account with [30-day data retention](https:
 
 See the [GitLab guide](./gitlab.md) for GitLab.com and self-managed GitLab.
 
+### `[review]`
+
+Settings of [`communique review`](./review.md): `model`, `claude` and `max_cost` in dollars. It takes
+them from the commit where the review starts, not from the one that it reads.
+
+```toml
+[review]
+model = "claude-opus-5-6"
+claude = ["api", "subscription"]  # default: `claude` in [defaults]
+max_cost = 10
+```
+
 ### `[release]`
 
 Settings of the `communique release` commands, mainly of

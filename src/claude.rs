@@ -7,6 +7,8 @@
 //! passes messages on to this process. That keeps the forge token, the tool
 //! results and the submitted notes here.
 
+mod question;
+
 use std::cell::RefCell;
 use std::ffi::OsString;
 use std::io::{Read, Seek, Write};
@@ -307,9 +309,11 @@ fn is_removed_variable(name: &str) -> bool {
     let name = name.to_ascii_uppercase();
     name.starts_with("ANTHROPIC_")
         || name.starts_with("CLAUDE_CODE_USE_")
+        // With these, a job in GitHub Actions can sign in as its workflow.
+        || name.starts_with("ACTIONS_")
         || matches!(
             name.as_str(),
-            "CLAUDECODE" | "GITHUB_TOKEN" | "GITLAB_TOKEN" | "OPENAI_API_KEY" | "LLM_API_KEY"
+            "CLAUDECODE" | "GITHUB_TOKEN" | "GH_TOKEN" | "GITLAB_TOKEN" | "OPENAI_API_KEY" | "LLM_API_KEY"
         )
 }
 
@@ -332,6 +336,9 @@ struct Report {
     rejected: bool,
     extra_usage: bool,
     usage: Usage,
+    /// The answer in the form of a schema, if one was asked for.
+    structured: Option<Value>,
+    stop_reason: Option<String>,
 }
 
 impl Report {
@@ -388,6 +395,11 @@ impl Report {
                         .collect::<Vec<_>>()
                         .join("\n"),
                 };
+                self.structured = event
+                    .get("structured_output")
+                    .filter(|value| !value.is_null())
+                    .cloned();
+                self.stop_reason = event["stop_reason"].as_str().map(str::to_owned);
                 let count = |name: &str| event["usage"][name].as_u64().unwrap_or(0) as u32;
                 self.usage = Usage {
                     input_tokens: count("input_tokens"),

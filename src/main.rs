@@ -16,6 +16,7 @@ mod prompt;
 mod providers;
 mod release;
 mod retry;
+mod review;
 mod tools;
 mod usage;
 mod workflow;
@@ -77,6 +78,21 @@ async fn main() -> ExitCode {
         Command::Init(init_args) => init(init_args.force),
         Command::Changelog(args) => changelog(args.command, cli.config.as_deref()),
         Command::Release(args) => release(args.command, cli.config.as_deref()).await,
+        Command::Review(args) => {
+            review::run(review::Options {
+                commit: args.commit,
+                base: args.base,
+                repo: args.repo,
+                output: args.output,
+                model: args.model,
+                claude: args.claude,
+                max_cost: args.max_cost,
+                base_url: args.base_url,
+                dry_run: args.dry_run,
+                config: cli.config,
+            })
+            .await
+        }
         Command::Generate(g) => {
             generate::run(generate::GenerateOptions {
                 tag: g.tag,

@@ -75,6 +75,22 @@ pub struct TurnResponse {
     pub usage: Usage,
 }
 
+/// One question that needs no tools, with an answer in a given form.
+pub struct Question<'a> {
+    pub system: &'a str,
+    pub text: &'a str,
+    /// JSON schema of the answer.
+    pub schema: &'a Value,
+    pub effort: &'a str,
+}
+
+#[derive(Debug)]
+pub struct Answer {
+    /// The answer, or why the model gave none, for example because it refused.
+    pub value: std::result::Result<Value, String>,
+    pub usage: Usage,
+}
+
 pub trait LlmClient: Send + Sync {
     fn new_conversation(&self, user_message: &str) -> Conversation;
     fn append_tool_results(&self, conversation: &mut Conversation, results: &[ToolResult]);

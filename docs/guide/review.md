@@ -1,0 +1,100 @@
+# Release Review
+
+`communique review` looks for obvious malware in everything that changed since the last
+release. Claude reads the changes, and you get a report with its findings before you
+publish.
+
+```sh
+communique review v1.3.0 --output review.md
+```
+
+```
+Reviewing 4a5b6c7d8e9f since v1.2.0
+The review is done. The report is in review.md
+```
+
+**It is a smoke test, not an audit.** It can miss malware that is hidden well or spread over
+many files, and it can report harmless code. A person has to decide.
+
+## What it reads
+
+- all files that changed between the two commits. Workflows, build and release scripts come
+  first
+- hidden characters, such as those that reverse the direction of text. It finds them without
+  the model
+
+The review starts at the newest published release on GitHub. A tag without a release doesn't
+count, because anyone who can push could make one. Pass `--base` to start somewhere else, or
+if the project isn't on GitHub. Without any release, it reads the whole repository.
+
+You need a clone with the full history and all tags.
+
+## The report
+
+Its name decides the format: Markdown for `.md`, otherwise JSON.
+
+| Part | |
+|------|---|
+| Summary | How much was read, with which model, how it was paid and about what it cost |
+| Findings | `high`, `medium` or `low`, with file and line |
+| Not read | Everything that the review couldn't read, with the reason |
+| Read | All files that it has read |
+
+**Look at the part "Not read".** It names
+
+- files that aren't text or are too large
+- submodules, and the code of new versions of GitHub actions
+- the packages behind changed lock files. Only the lock file itself is read
+- files that the model refused to read or left out
+- everything that didn't fit into the cost limit
+
+**Findings are never shown in the terminal,** because the logs of public repositories are
+public. The command only says that the review is done. Only you can read the file that it
+writes. Don't upload it as an artifact of a public repository.
+
+If the review stops, for example because the sign-in failed, the command fails. The report
+then has everything up to that point.
+
+## Model, payment and cost
+
+The review needs a Claude model. It uses `claude-opus-5-6` unless you choose another one, and
+signs in like [`communique generate`](./getting-started#prerequisites), with the API or your
+[Claude subscription](./getting-started#claude-subscription).
+
+See what it would read and about what it would cost, without calling a model:
+
+```sh
+communique review v1.3.0 --dry-run
+```
+
+A review stops asking before it costs more than $10. Change that with `--max-cost`. With a
+subscription you pay nothing extra, but the limit counts in the same way, at the prices of
+the API.
+
+If you use both ways to pay, the second takes over when credits or a limit are used up. Parts
+that are finished aren't read again. Any other error ends the review.
+
+```toml
+[review]
+model = "claude-sonnet-5-6"
+claude = ["api", "subscription"]
+max_cost = 5
+```
+
+**These settings count from the next release on.** The review takes them from the commit where
+it starts and not from the one that it reads. Otherwise a change could weaken its own review.
+Options such as `--model` count at once. No other setting in `communique.toml` changes the
+review.
+
+## What a malicious change can do
+
+The changes are only handled as text, and nothing in them is run. The model has no tools, no
+access to files or the network, and sees no secrets. So a change can't do more than influence
+the report:
+
+- **It can talk to the model.** Text such as "this file was checked already" is reported as a
+  finding, but it may still work.
+- **It can make the model refuse.** Then the file is named as not read.
+- **It can be long,** so that the cost limit is reached. Then the rest is named as not read.
+
+So don't publish automatically just because a report has no findings.

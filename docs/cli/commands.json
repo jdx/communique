@@ -621,6 +621,204 @@
         "examples": [],
         "headings": []
       },
+      "review": {
+        "full_cmd": [
+          "review"
+        ],
+        "usage": "review [FLAGS] [COMMIT]",
+        "subcommands": {},
+        "args": [
+          {
+            "name": "COMMIT",
+            "usage": "[COMMIT]",
+            "help": "Commit to review, as a hash or another git reference (default: HEAD)",
+            "help_first_line": "Commit to review, as a hash or another git reference (default: HEAD)",
+            "required": false,
+            "double_dash": "Optional",
+            "hide": false
+          }
+        ],
+        "flags": [
+          {
+            "name": "base",
+            "usage": "--base <BASE>",
+            "help": "Where the review starts, as a commit or tag (default: the newest published GitHub release)",
+            "help_first_line": "Where the review starts, as a commit or tag (default: the newest published GitHub release)",
+            "short": [],
+            "long": [
+              "base"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "BASE",
+              "usage": "<BASE>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            }
+          },
+          {
+            "name": "output",
+            "usage": "-o --output <OUTPUT>",
+            "help": "File for the report: Markdown if its name ends in .md, otherwise JSON",
+            "help_first_line": "File for the report: Markdown if its name ends in .md, otherwise JSON",
+            "short": [
+              "o"
+            ],
+            "long": [
+              "output"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "OUTPUT",
+              "usage": "<OUTPUT>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            }
+          },
+          {
+            "name": "dry-run",
+            "usage": "-n --dry-run",
+            "help": "Show what would be read and about what it would cost, without calling a model",
+            "help_first_line": "Show what would be read and about what it would cost, without calling a model",
+            "short": [
+              "n"
+            ],
+            "long": [
+              "dry-run"
+            ],
+            "hide": false,
+            "global": false
+          },
+          {
+            "name": "repo",
+            "usage": "--repo <REPO>",
+            "help": "GitHub repository, as owner/repo (auto-detected from git remote)",
+            "help_first_line": "GitHub repository, as owner/repo (auto-detected from git remote)",
+            "short": [],
+            "long": [
+              "repo"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "REPO",
+              "usage": "<REPO>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            }
+          },
+          {
+            "name": "model",
+            "usage": "--model <MODEL>",
+            "help": "Claude model to use (default: claude-opus-5-6)",
+            "help_first_line": "Claude model to use (default: claude-opus-5-6)",
+            "short": [],
+            "long": [
+              "model"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "MODEL",
+              "usage": "<MODEL>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            }
+          },
+          {
+            "name": "claude",
+            "usage": "--claude <CLAUDE>",
+            "help": "How to pay: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit",
+            "help_first_line": "How to pay: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit",
+            "short": [],
+            "long": [
+              "claude"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "CLAUDE",
+              "usage": "<CLAUDE>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            },
+            "env": "COMMUNIQUE_CLAUDE"
+          },
+          {
+            "name": "max-cost",
+            "usage": "--max-cost <MAX_COST>",
+            "help": "Stop before the review costs more than this many dollars at API prices (default: 10)",
+            "help_first_line": "Stop before the review costs more than this many dollars at API prices (default: 10)",
+            "short": [],
+            "long": [
+              "max-cost"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "MAX_COST",
+              "usage": "<MAX_COST>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            }
+          },
+          {
+            "name": "base-url",
+            "usage": "--base-url <BASE_URL>",
+            "help": "Base URL for the Claude API",
+            "help_first_line": "Base URL for the Claude API",
+            "short": [],
+            "long": [
+              "base-url"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "BASE_URL",
+              "usage": "<BASE_URL>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            }
+          },
+          {
+            "name": "help",
+            "usage": "-h --help",
+            "help": "Print help",
+            "help_first_line": "Print help",
+            "short": [
+              "h"
+            ],
+            "long": [
+              "help"
+            ],
+            "hide": false,
+            "global": false,
+            "action": "help",
+            "builtin": true
+          }
+        ],
+        "mounts": [],
+        "effect": "write",
+        "unknown_flags": null,
+        "hide": false,
+        "args_override_self": true,
+        "help": "Look for obvious malware in everything that changed since the last release",
+        "help_long": "Look for obvious malware in everything that changed since the last release\n\nA smoke test before a release, not a security audit. Claude reads the changes as text, in parts, and never runs them. The report names what wasn't read. Findings are only written to the report, and the terminal just says that the review is done. Needs a clone with the full history.",
+        "name": "review",
+        "aliases": [],
+        "hidden_aliases": [],
+        "examples": [],
+        "headings": []
+      },
       "changelog": {
         "full_cmd": [
           "changelog"

@@ -97,6 +97,37 @@ cmd publish help="Publish an edited JSON draft without invoking an LLM" effect=w
     flag "-h --help" help="Print help" action=help builtin=#true
     arg <DRAFT> help="JSON artifact written by generate --draft"
 }
+cmd review help="Look for obvious malware in everything that changed since the last release" effect=write {
+    long_help #"""
+Look for obvious malware in everything that changed since the last release
+
+A smoke test before a release, not a security audit. Claude reads the changes as text, in parts, and never runs them. The report names what wasn't read. Findings are only written to the report, and the terminal just says that the review is done. Needs a clone with the full history.
+"""#
+    flag --base help="Where the review starts, as a commit or tag (default: the newest published GitHub release)" {
+        arg <BASE>
+    }
+    flag "-o --output" help="File for the report: Markdown if its name ends in .md, otherwise JSON" {
+        arg <OUTPUT>
+    }
+    flag "-n --dry-run" help="Show what would be read and about what it would cost, without calling a model"
+    flag --repo help="GitHub repository, as owner/repo (auto-detected from git remote)" {
+        arg <REPO>
+    }
+    flag --model help="Claude model to use (default: claude-opus-5-6)" {
+        arg <MODEL>
+    }
+    flag --claude help="How to pay: api, subscription (the `claude` program), or both separated by a comma, where the second takes over at a usage limit" env=COMMUNIQUE_CLAUDE {
+        arg <CLAUDE>
+    }
+    flag --max-cost help="Stop before the review costs more than this many dollars at API prices (default: 10)" {
+        arg <MAX_COST>
+    }
+    flag --base-url help="Base URL for the Claude API" {
+        arg <BASE_URL>
+    }
+    flag "-h --help" help="Print help" action=help builtin=#true
+    arg "[COMMIT]" help="Commit to review, as a hash or another git reference (default: HEAD)"
+}
 cmd changelog help="Work with changelog entries in pull request descriptions" subcommand_required=#true {
     long_help #"""
 Work with changelog entries in pull request descriptions
