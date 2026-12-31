@@ -1016,6 +1016,248 @@
             "examples": [],
             "headings": []
           },
+          "stage": {
+            "full_cmd": [
+              "release",
+              "stage"
+            ],
+            "usage": "release stage <FLAGS> <RELEASE>",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "RELEASE",
+                "usage": "<RELEASE>",
+                "help": "Version, tag or release branch, such as release/1.2.3",
+                "help_first_line": "Version, tag or release branch, such as release/1.2.3",
+                "required": true,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "commit",
+                "usage": "--commit <COMMIT>",
+                "help": "Full hash of the tested commit",
+                "help_first_line": "Full hash of the tested commit",
+                "short": [],
+                "long": [
+                  "commit"
+                ],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "COMMIT",
+                  "usage": "<COMMIT>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "dir",
+                "usage": "--dir <DIR>",
+                "help": "Folder with the files of the release and nothing else",
+                "help_first_line": "Folder with the files of the release and nothing else",
+                "short": [],
+                "long": [
+                  "dir"
+                ],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "DIR",
+                  "usage": "<DIR>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "files",
+                "usage": "--files <FILES>",
+                "help": "List of these files in the format of `sha256sum`, from the job that made them",
+                "help_first_line": "List of these files in the format of `sha256sum`, from the job that made them",
+                "short": [],
+                "long": [
+                  "files"
+                ],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "FILES",
+                  "usage": "<FILES>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "packslip",
+                "usage": "--packslip <PACKSLIP>",
+                "help": "Signed packslip of the release, not in the folder or the list",
+                "help_first_line": "Signed packslip of the release, not in the folder or the list",
+                "short": [],
+                "long": [
+                  "packslip"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "PACKSLIP",
+                  "usage": "<PACKSLIP>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "no-packslip",
+                "usage": "--no-packslip",
+                "help": "Make the draft without a packslip",
+                "help_first_line": "Make the draft without a packslip",
+                "short": [],
+                "long": [
+                  "no-packslip"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "signer",
+                "usage": "--signer <SIGNER>",
+                "help": "Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main",
+                "help_first_line": "Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main",
+                "short": [],
+                "long": [
+                  "signer"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "SIGNER",
+                  "usage": "<SIGNER>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "title",
+                "usage": "--title <TITLE>",
+                "help": "Title of the release (default: the tag)",
+                "help_first_line": "Title of the release (default: the tag)",
+                "short": [],
+                "long": [
+                  "title"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "TITLE",
+                  "usage": "<TITLE>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "notes-file",
+                "usage": "--notes-file <NOTES_FILE>",
+                "help": "File with the release notes; without it, release publish needs them",
+                "help_first_line": "File with the release notes; without it, release publish needs them",
+                "short": [],
+                "long": [
+                  "notes-file"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "NOTES_FILE",
+                  "usage": "<NOTES_FILE>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "dry-run",
+                "usage": "-n --dry-run",
+                "help": "Check everything without touching the draft; works without a packslip too",
+                "help_first_line": "Check everything without touching the draft; works without a packslip too",
+                "short": [
+                  "n"
+                ],
+                "long": [
+                  "dry-run"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the result as JSON, with the list of all files in the draft",
+                "help_first_line": "Print the result as JSON, with the list of all files in the draft",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "repo",
+                "usage": "--repo <REPO>",
+                "help": "GitHub owner/repo (auto-detected from git remote)",
+                "help_first_line": "GitHub owner/repo (auto-detected from git remote)",
+                "short": [],
+                "long": [
+                  "repo"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REPO",
+                  "usage": "<REPO>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "destructive",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Fill the draft of a release on GitHub, without publishing anything",
+            "help_long": "Fill the draft of a release on GitHub, without publishing anything\n\nFirst checks that the release branch is still at the commit, that the folder has exactly the listed files, and that the packslip is signed. Then it makes a new draft, uploads the files, and compares GitHub's checksums with the list. An older draft of the same release is deleted.",
+            "name": "stage",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "publish": {
             "full_cmd": [
               "release",

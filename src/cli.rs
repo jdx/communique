@@ -170,6 +170,7 @@ pub struct Release {
 #[derive(Debug, Subcommands)]
 pub enum ReleaseCommand {
     Start(Box<ReleaseStart>),
+    Stage(Box<ReleaseStage>),
     Publish(Box<ReleasePublish>),
     Finish(Box<ReleaseFinish>),
     Plan(Box<ReleasePlan>),
@@ -203,6 +204,64 @@ pub struct ReleaseStart {
     pub dry_run: bool,
 
     /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+
+    /// GitHub owner/repo (auto-detected from git remote)
+    #[usage(long)]
+    pub repo: Option<String>,
+}
+
+/// Fill the draft of a release on GitHub, without publishing anything
+///
+/// First checks that the release branch is still at the commit, that the folder
+/// has exactly the listed files, and that the packslip is signed. Then it makes
+/// a new draft, uploads the files, and compares GitHub's checksums with the
+/// list. An older draft of the same release is deleted.
+#[derive(Debug, Args)]
+#[usage(effect = "destructive")]
+pub struct ReleaseStage {
+    /// Version, tag or release branch, such as release/1.2.3
+    #[usage(arg)]
+    pub release: String,
+
+    /// Full hash of the tested commit
+    #[usage(long)]
+    pub commit: String,
+
+    /// Folder with the files of the release and nothing else
+    #[usage(long)]
+    pub dir: PathBuf,
+
+    /// List of these files in the format of `sha256sum`, from the job that made them
+    #[usage(long)]
+    pub files: PathBuf,
+
+    /// Signed packslip of the release, not in the folder or the list
+    #[usage(long)]
+    pub packslip: Option<PathBuf>,
+
+    /// Make the draft without a packslip
+    #[usage(long)]
+    pub no_packslip: bool,
+
+    /// Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main
+    #[usage(long)]
+    pub signer: Option<String>,
+
+    /// Title of the release (default: the tag)
+    #[usage(long)]
+    pub title: Option<String>,
+
+    /// File with the release notes; without it, release publish needs them
+    #[usage(long)]
+    pub notes_file: Option<PathBuf>,
+
+    /// Check everything without touching the draft; works without a packslip too
+    #[usage(long, short = 'n')]
+    pub dry_run: bool,
+
+    /// Print the result as JSON, with the list of all files in the draft
     #[usage(long)]
     pub json: bool,
 

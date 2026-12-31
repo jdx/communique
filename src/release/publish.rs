@@ -2,7 +2,7 @@
 
 use std::path::PathBuf;
 
-use super::api::{ReleaseInfo, ReleaseText};
+use super::api::{NO_NOTES, ReleaseInfo, ReleaseText};
 use super::crates::{Cargo, join};
 use super::draft::{self, Packslip, State, is_packslip};
 use super::files::FileList;
@@ -45,17 +45,7 @@ pub(super) async fn publish_with(
     let list = |path: &Option<PathBuf>| path.as_deref().map(FileList::read).transpose();
     let crate_files = list(&opts.crates)?;
     let files = list(&opts.files)?.unwrap_or_default();
-    let text = ReleaseText {
-        title: opts.title.clone().filter(|t| !t.trim().is_empty()),
-        notes: opts
-            .notes_file
-            .as_ref()
-            .map(std::fs::read_to_string)
-            .transpose()?,
-    };
-    if text.notes.as_ref().is_some_and(|n| n.trim().is_empty()) {
-        return Err(Error::Config("the release notes are empty".into()));
-    }
+    let text = ReleaseText::read(opts.title.as_deref(), opts.notes_file.as_deref())?;
 
     let state = draft::state(api, &target).await?;
     match &state {
@@ -69,6 +59,12 @@ pub(super) async fn publish_with(
             draft::check_branch(api, &target).await?;
             check_draft(release, &files, &target)?;
             check_packslips(api, &state, &files, &target, opts, packslip).await?;
+            if text.notes.is_none() && release.body.as_deref() == Some(NO_NOTES) {
+                return Err(Error::Config(format!(
+                    "the draft of {} has no release notes yet. Pass them with --notes-file",
+                    target.tag
+                )));
+            }
         }
         State::Nothing if files.len() > 0 => {
             return Err(Error::GitHub(format!(

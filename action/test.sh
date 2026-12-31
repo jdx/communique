@@ -13,7 +13,7 @@ if [[ $* == "release start --help" || $* == "release finish --help" ]]; then
 fi
 printf '[%s]' "$@" >"$ARGS_FILE"
 [[ -z ${BUILT_IN_TOKEN:-} ]] || exit 9
-echo '{"status":"started","version":"1.3.0","tag":"v1.3.0","pull_request":"https://example.com/1","merge_commit":"abc"}'
+echo '{"status":"started","version":"1.3.0","tag":"v1.3.0","pull_request":"https://example.com/1","merge_commit":"abc","files":"abc  a\ndef  b"}'
 exit "${STUB_EXIT:-0}"
 STUB
 chmod +x "$dir/communique"
@@ -39,6 +39,7 @@ expect "$dir/args" '[release][start][--json][--replace][--version-command][./bum
 expect "$dir/output" "status=started"
 expect "$dir/output" "pull-request=https://example.com/1"
 expect "$dir/output" "merge-commit=abc"
+[[ $(grep -A 2 '^files<<end-' "$dir/output" | tail -n +2) == $'abc  a\ndef  b' ]]
 
 run start GITHUB_TOKEN=built-in
 expect "$dir/log" "::warning::"
@@ -92,6 +93,34 @@ if run publish RUNNER_TEMP="$dir" INPUT_BRANCH=release/1.3.0 INPUT_COMMIT=abc IN
   exit 1
 fi
 expect "$dir/log" "::error::crates is empty"
+
+stage=(RUNNER_TEMP="$dir" INPUT_BRANCH=release/1.3.0 INPUT_COMMIT=abc FILES_DIR=dist INPUT_SIGNER=x)
+run stage "${stage[@]}" INPUT_FILES="$sums" INPUT_PACKSLIP=true INPUT_DRY_RUN=true
+expect "$dir/args" "[--dir][dist][--commit][abc][--signer][x][--][release/1.3.0]"
+run stage "${stage[@]}" INPUT_FILES="$sums" INPUT_PACKSLIP=true PACKSLIP=out/packslip.sigstore.json
+expect "$dir/args" "[--packslip][out/packslip.sigstore.json][--signer][x][--][release/1.3.0]"
+run stage "${stage[@]}" INPUT_FILES="$sums" INPUT_PACKSLIP=false
+expect "$dir/args" "[--no-packslip][--][release/1.3.0]"
+if run stage "${stage[@]}" INPUT_FILES=; then
+  echo "an empty list should be refused"
+  exit 1
+fi
+
+packslip_inputs() {
+  : >"$dir/output"
+  env FILES_DIR=/tmp/files GITHUB_OUTPUT="$dir/output" "$@" ./packslip-inputs.sh >"$dir/log" 2>&1
+}
+packslip_inputs IN_ARCHIVES='*.tar.gz tool-*.zip' IN_RESOURCES='completion/bash=asset:tool.bash
+man@linux=archive:tool.1
+skill/tool=repo:skills/tool' IN_PACKSLIP=true
+expect "$dir/output" 'artifacts=/tmp/files/*.tar.gz /tmp/files/tool-*.zip'
+expect "$dir/output" 'completion/bash=asset:/tmp/files/tool.bash'
+expect "$dir/output" 'man@linux=archive:tool.1'
+expect "$dir/output" 'skill/tool=repo:skills/tool'
+if packslip_inputs IN_ARCHIVES='*.zip' IN_RESOURCES= IN_PACKSLIP=no; then
+  echo "packslip should be true or false"
+  exit 1
+fi
 
 run start INPUT_IF_DUE=true INPUT_PUBLISH_WORKFLOW=release-plz.yml
 expect "$dir/args" '[release][start][--json][--if-due]'

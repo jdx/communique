@@ -18,25 +18,32 @@ use super::files::sha256;
 use super::publish::publish_with;
 use super::*;
 
-const SIGNER: &str = ".github/workflows/release.yml@refs/heads/main";
+pub(super) const SIGNER: &str = ".github/workflows/release.yml@refs/heads/main";
 
 #[derive(Default)]
-struct State {
+pub(super) struct State {
     /// Where the release branch is, if it exists.
-    branch: Option<String>,
-    tags: BTreeMap<String, String>,
-    releases: Vec<Value>,
+    pub(super) branch: Option<String>,
+    pub(super) tags: BTreeMap<String, String>,
+    pub(super) releases: Vec<Value>,
     contents: BTreeMap<u64, Vec<u8>>,
     /// Requests that changed something.
-    writes: Vec<String>,
+    pub(super) writes: Vec<String>,
+    url: String,
+    /// Uploads that fail before one works. Each leaves a part of the file.
+    pub(super) broken_uploads: usize,
+    /// Refuses uploads after this many.
+    pub(super) upload_limit: Option<usize>,
+    /// GitHub gets other bytes than were sent.
+    pub(super) damage_uploads: bool,
     refuse_publishing: bool,
     /// Publishes the release, but answers with an error.
     lose_the_answer: bool,
     crates_io_is_down: bool,
     /// Another job changes a file of the draft once a crate is out.
     replace_a_file_meanwhile: bool,
-    /// Somebody gives the draft another tag once a crate is out.
-    rename_meanwhile: bool,
+    /// Somebody gives the draft another tag once a crate or a file is out.
+    pub(super) rename_meanwhile: bool,
     /// Somebody makes the tag on another commit once a crate is out.
     tag_meanwhile: bool,
     /// Somebody publishes the draft by hand once a crate is out.
@@ -52,11 +59,13 @@ struct State {
     /// The tag can't be read once the release is public.
     hide_the_tag: bool,
     /// Makes the draft, but answers with an error.
-    lose_the_new_draft: bool,
+    pub(super) lose_the_new_draft: bool,
+    /// Something else makes a draft with the same tag right after ours.
+    pub(super) add_a_draft_meanwhile: bool,
 }
 
 #[derive(Clone, Default)]
-struct Server(Arc<Mutex<State>>);
+pub(super) struct Server(pub(super) Arc<Mutex<State>>);
 
 fn answer(status: u16, body: Value) -> ResponseTemplate {
     ResponseTemplate::new(status).set_body_json(body)
@@ -87,6 +96,9 @@ impl Respond for Responder {
                 Err(_) => missing(),
             };
         }
+        if let Some(id) = path.strip_prefix("/upload/") {
+            return upload(&mut state, id.parse().unwrap(), request);
+        }
         let path = path.strip_prefix("/repos/o/r").unwrap();
         if method != "GET" {
             state.writes.push(format!("{method} {path}"));
@@ -112,6 +124,14 @@ impl Respond for Responder {
             };
         }
         if let Some(id) = path.strip_prefix("/releases/assets/") {
+            if method == "DELETE" {
+                let id: u64 = id.parse().unwrap();
+                for release in &mut state.releases {
+                    let assets = release["assets"].as_array_mut().unwrap();
+                    assets.retain(|a| a["id"] != id);
+                }
+                return ResponseTemplate::new(204);
+            }
             return ResponseTemplate::new(200)
                 .set_body_bytes(state.contents[&id.parse::<u64>().unwrap()].clone());
         }
@@ -124,7 +144,13 @@ impl Respond for Responder {
             release["id"] = json!(id);
             release["html_url"] = json!(format!("https://github.com/o/r/releases/{id}"));
             release["assets"] = json!([]);
+            release["upload_url"] = json!(format!("{}/upload/{id}{{?name,label}}", state.url));
             state.releases.push(release.clone());
+            if state.add_a_draft_meanwhile {
+                let mut other = release.clone();
+                other["id"] = json!(999);
+                state.releases.push(other);
+            }
             if state.lose_the_new_draft {
                 return answer(502, Value::Null);
             }
@@ -154,6 +180,10 @@ impl Respond for Responder {
             }
             return answer(200, state.releases[index].clone());
         }
+        if method == "DELETE" {
+            state.releases.remove(index);
+            return ResponseTemplate::new(204);
+        }
         assert_eq!(method, "PATCH");
         if state.refuse_publishing || state.refuse_everything {
             return answer(422, json!({"message": "Repository rule violations"}));
@@ -176,7 +206,48 @@ impl Respond for Responder {
     }
 }
 
-fn script(path: &Path, text: &str) {
+fn upload(state: &mut State, release: u64, request: &Request) -> ResponseTemplate {
+    let name = request.url.query_pairs().next().unwrap().1.into_owned();
+    state.writes.push(format!("upload {name}"));
+    let broken = state.broken_uploads > 0;
+    state.broken_uploads = state.broken_uploads.saturating_sub(1);
+    let id = 1000 + state.writes.len();
+    if state.rename_meanwhile {
+        let release = state.releases.iter_mut().find(|r| r["id"] == release);
+        release.unwrap()["tag_name"] = json!("v9.9.9");
+    }
+    let mut content = request.body.clone();
+    if state.damage_uploads {
+        content.push(0);
+    }
+    let assets = state
+        .releases
+        .iter_mut()
+        .find(|r| r["id"] == release)
+        .unwrap()["assets"]
+        .as_array_mut()
+        .unwrap();
+    if state
+        .upload_limit
+        .is_some_and(|limit| assets.len() >= limit)
+    {
+        return answer(403, json!({"message": "Forbidden"}));
+    }
+    if assets.iter().any(|a| a["name"] == name.as_str()) {
+        return answer(422, json!({"errors": [{"message": "already_exists"}]}));
+    }
+    let asset = json!({"id": id, "name": name,
+        "state": if broken { "starter" } else { "uploaded" },
+        "digest": format!("sha256:{}", sha256(&content))});
+    assets.push(asset.clone());
+    state.contents.insert(id as u64, content);
+    if broken {
+        return answer(502, Value::Null);
+    }
+    answer(201, asset)
+}
+
+pub(super) fn script(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
@@ -193,17 +264,17 @@ fn git(dir: &Path, args: &[&str]) -> String {
     String::from_utf8(output.stdout).unwrap().trim().to_string()
 }
 
-struct Fixture {
-    dir: tempfile::TempDir,
+pub(super) struct Fixture {
+    pub(super) dir: tempfile::TempDir,
     server: MockServer,
     state: Server,
-    commit: String,
-    options: PublishOptions,
+    pub(super) commit: String,
+    pub(super) options: PublishOptions,
 }
 
 impl Fixture {
     /// Two crates that were compiled, and nothing on GitHub but the branch.
-    async fn new() -> Self {
+    pub(super) async fn new() -> Self {
         let dir = tempfile::tempdir().unwrap();
         let root = dir.path();
         for folder in ["registry", "work", "work/one/src", "work/two/src"] {
@@ -291,6 +362,7 @@ done
         let state = Server::default();
         state.0.lock().unwrap().branch = Some(commit.clone());
         let server = MockServer::start().await;
+        state.0.lock().unwrap().url = server.uri();
         Mock::given(any())
             .respond_with(Responder {
                 state: state.clone(),
@@ -313,17 +385,17 @@ done
         }
     }
 
-    fn state(&self) -> std::sync::MutexGuard<'_, State> {
+    pub(super) fn state(&self) -> std::sync::MutexGuard<'_, State> {
         self.state.0.lock().unwrap()
     }
 
-    fn write(&self, name: &str, text: &str) -> PathBuf {
+    pub(super) fn write(&self, name: &str, text: &str) -> PathBuf {
         let path = self.dir.path().join(name);
         std::fs::write(&path, text).unwrap();
         path
     }
 
-    fn packslip_for(&self, commit: &str, archive: &[u8]) -> Vec<u8> {
+    pub(super) fn packslip_for(&self, commit: &str, archive: &[u8]) -> Vec<u8> {
         let statement = json!({
             "subject": [{"name": "tool.tar.gz", "digest": {"sha256": sha256(archive)}}],
             "predicate": {"source": {"commit": commit, "tag": "v1.1.0"}},
@@ -363,18 +435,25 @@ done
         f.with_draft(packslip)
     }
 
-    async fn publish(&self) -> Result<Outcome> {
-        let api = GitHubClient::with_base_url("t".into(), "o/r", self.server.uri()).unwrap();
-        let root = self.dir.path();
-        let access = Access {
+    pub(super) fn access(&self) -> Access {
+        Access {
             config: ReleaseConfig::default(),
-            api,
-            root: root.join("work"),
+            api: GitHubClient::with_base_url("t".into(), "o/r", self.server.uri()).unwrap(),
+            root: self.dir.path().join("work"),
             token: "t".into(),
-        };
+        }
+    }
+
+    pub(super) fn packslip(&self, signer: &Option<String>) -> Result<Packslip> {
+        let packslip = Packslip::new("o/r".into(), signer.clone())?;
+        Ok(packslip.with_program(self.dir.path().join("packslip")))
+    }
+
+    pub(super) async fn publish(&self) -> Result<Outcome> {
+        let root = self.dir.path();
+        let access = self.access();
         let cargo = Cargo::for_test(root.join("work"), root.join("cargo"), self.server.uri());
-        let packslip = Packslip::new("o/r".into(), self.options.signer.clone())?
-            .with_program(root.join("packslip"));
+        let packslip = self.packslip(&self.options.signer)?;
         publish_with(&access, &self.options, &cargo, &packslip).await
     }
 
@@ -701,6 +780,16 @@ fn names_the_files_that_no_packslip_signs() {
     };
     assert_eq!(unsigned(&["tool.tar.gz"]), "tool@1.1.0.zip");
     assert_eq!(unsigned(&["tool.tar.gz", "tool@1.1.0.zip"]), "");
+}
+
+#[tokio::test]
+async fn a_draft_without_notes_needs_them() {
+    let mut f = Fixture::ready().await;
+    f.state().releases[0]["body"] = json!("Not published yet");
+    f.refuses("has no release notes yet").await;
+    f.options.notes_file = Some(f.write("notes.md", "Text"));
+    f.publish().await.unwrap();
+    assert_eq!(f.state().releases[0]["body"], "Text");
 }
 
 #[tokio::test]

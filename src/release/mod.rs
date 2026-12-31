@@ -2,8 +2,8 @@
 //!
 //! `release start` cuts `release/<version>` from a fixed commit of the base
 //! branch, `release sign` signs the macOS programs in the finished archives,
-//! `release publish` makes it public, and `release finish` merges it back. No
-//! command calls a model.
+//! `release stage` prepares the draft, `release publish` makes it public, and
+//! `release finish` merges it back. No command calls a model.
 
 mod api;
 mod compare;
@@ -18,6 +18,7 @@ mod publish;
 mod repo;
 pub mod settings;
 mod sign;
+mod stage;
 mod start;
 
 use std::path::{Path, PathBuf};
@@ -36,6 +37,7 @@ pub use files::list_option;
 pub use finish::{FinishOptions, finish};
 pub use publish::{PublishOptions, publish};
 pub use sign::{SignOptions, sign};
+pub use stage::{StageOptions, stage};
 pub use start::{StartOptions, start};
 
 /// Release branches are named `release/<version>`.
@@ -179,6 +181,8 @@ pub enum Status {
     Merged,
     /// The release had been merged back before.
     AlreadyMerged,
+    /// The draft is complete, and nothing is public.
+    Staged,
     /// The crates and the release are public.
     Published,
     /// Everything was public before.
@@ -212,6 +216,9 @@ pub struct Outcome {
     /// Crates that crates.io didn't have when the command started.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub missing_crates: Option<Vec<String>>,
+    /// Files of the draft with their checksums, as `sha256sum` writes them.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub files: Option<String>,
     #[serde(skip)]
     pub message: String,
 }
@@ -229,6 +236,7 @@ impl Outcome {
             pull_request: None,
             release_url: None,
             missing_crates: None,
+            files: None,
             message: message.into(),
         }
     }
@@ -542,3 +550,6 @@ mod tests;
 
 #[cfg(all(test, unix))]
 mod publish_tests;
+
+#[cfg(all(test, unix))]
+mod stage_tests;

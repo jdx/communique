@@ -129,9 +129,10 @@ impl GitHubClient {
         .await?;
         let status = resp.status();
         let text = resp.text().await?;
-        // A gateway error may come with HTML instead of JSON.
+        // A deletion has no answer. A gateway error may come with HTML.
         let body = match serde_json::from_str(&text) {
             Ok(body) => body,
+            Err(_) if text.is_empty() => serde_json::Value::Null,
             Err(err) if status.is_success() => return Err(err.into()),
             Err(_) => serde_json::Value::Null,
         };
