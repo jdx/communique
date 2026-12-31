@@ -1,0 +1,39 @@
+name: communique changelog check
+description: Check that a pull request says in its description what changes for users
+author: jdx
+
+branding:
+  icon: list
+  color: purple
+
+inputs:
+  version:
+    description: Exact communique version to install, such as "1.15.0" (default is the version of this action)
+    required: false
+  warn-only:
+    description: Show the problems without failing
+    default: "false"
+
+outputs:
+  status:
+    description: ok or failed
+    value: ${{ steps.run.outputs.status }}
+  result:
+    description: The entries and problems as JSON
+    value: ${{ steps.run.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/install.sh"'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_VERSION: ${{ inputs.version }}
+    - id: run
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/changelog.sh"'
+      env:
+        COMMUNIQUE: ${{ steps.install.outputs.path }}
+        INPUT_WARN_ONLY: ${{ inputs.warn-only }}
