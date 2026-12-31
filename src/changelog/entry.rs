@@ -88,6 +88,23 @@ pub fn parse(text: &str, source: Source) -> Result<Option<Section>, Vec<String>>
             Err(mut found) => problems.append(&mut found),
         }
     }
+    if source == Source::Description {
+        let around = lines.iter().enumerate().filter(|(i, line)| {
+            // Problems of the entries themselves are already known.
+            line.class == Class::Text && (i + 1 < start || (i + 1 > start && problems.is_empty()))
+        });
+        let hiding = around
+            .filter_map(|(i, line)| hiding_line(line.text, i + 1 < start))
+            .next();
+        if let Some(line) = hiding {
+            problems.push(format!(
+                "GitHub wraps the text in the commit, and a line that starts with `{}` would hide \
+                 the `## Changelog` section or start another one. Use other words, or put it in \
+                 backticks.",
+                shorten(&line).replace('`', "")
+            ));
+        }
+    }
     if count == 0 && problems.is_empty() {
         problems.push("The `## Changelog` section is empty.".into());
     }
@@ -417,13 +434,52 @@ fn field(line: &str) -> Option<(&'static str, &str)> {
 /// The length at which GitHub wraps the text in a squash commit.
 const WRAP: usize = 72;
 
+/// The words of a line with their lengths.
+fn words(text: &str) -> Vec<(&str, usize)> {
+    text.split_whitespace()
+        .map(|word| (word, word.chars().count()))
+        .collect()
+}
+
+/// The line that GitHub writes if it starts one with the first of these words.
+fn wrapped_line(words: &[(&str, usize)]) -> String {
+    let mut line = String::new();
+    let mut width = 0;
+    for (word, length) in words {
+        if width > 0 {
+            if width + 1 + length > WRAP {
+                break;
+            }
+            line.push(' ');
+            width += 1;
+        }
+        line.push_str(word);
+        width += length;
+    }
+    line
+}
+
+/// The first line that would hide the section or start a second one, if GitHub breaks
+/// this line of the text around it there.
+fn hiding_line(text: &str, before: bool) -> Option<String> {
+    let words = words(text);
+    let closed = words.iter().rposition(|(word, _)| word.contains("-->"));
+    (0..words.len()).find_map(|start| {
+        let line = wrapped_line(&words[start..]);
+        let first = *scan(&line).first()?;
+        let hides = match first.class {
+            Class::Fence => before,
+            Class::Comment => before && closed.is_none_or(|end| end < start),
+            Class::Text | Class::Code => first.is_changelog_heading(),
+        };
+        hides.then_some(line)
+    })
+}
+
 /// The first line that would change its meaning, if GitHub breaks this line of an entry
 /// there. How long the text before it is doesn't matter, because people edit commits.
 fn unsafe_line(text: &str, starts_entry_here: bool) -> Option<String> {
-    let words: Vec<(&str, usize)> = text
-        .split_whitespace()
-        .map(|word| (word, word.chars().count()))
-        .collect();
+    let words = words(text);
     // The kind or the name of a field can only be alone if the next word is long. How
     // long depends on the indentation, so half a line is already too much.
     let first = if starts_entry_here || field(text).is_some() {
@@ -433,22 +489,7 @@ fn unsafe_line(text: &str, starts_entry_here: bool) -> Option<String> {
         0
     };
     (first..words.len())
-        .map(|start| {
-            let mut line = String::new();
-            let mut width = 0;
-            for (word, length) in &words[start..] {
-                if width > 0 {
-                    if width + 1 + length > WRAP {
-                        break;
-                    }
-                    line.push(' ');
-                    width += 1;
-                }
-                line.push_str(word);
-                width += length;
-            }
-            line
-        })
+        .map(|start| wrapped_line(&words[start..]))
         .find(|line| {
             field(line).is_some()
                 || scan(line).first().is_some_and(|line| {
@@ -562,6 +603,15 @@ impl Item {
             removal: None,
             package: None,
         };
+        if let Some(number) = header.get(3)
+            && entry.announced_in.is_none()
+        {
+            problems.push(format!(
+                "`#{}` in `{quoted}` isn't the number of a pull request.",
+                number.as_str()
+            ));
+            return Err(problems);
+        }
         if entry.text.is_empty() {
             problems.push(format!("A `{kind}` entry has no text."));
         }

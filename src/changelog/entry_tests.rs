@@ -291,6 +291,14 @@ fn explains_what_is_wrong() {
         ("- Removed: x", "name the pull request"),
         ("- Removed (experimental): x", "`Breaking (experimental)`"),
         ("- Fixed #1: x", "Only `Removed` has a number"),
+        (
+            "- Fixed #18446744073709551616: x",
+            "isn't the number of a pull request",
+        ),
+        (
+            "- Removed #18446744073709551616: x",
+            "isn't the number of a pull request",
+        ),
         ("- None\n- Fixed: x", "can't stand next to"),
         ("- Fixed: x\n  - y", "Lists inside an entry"),
         ("- Fixed: x\n\n  More.", "one paragraph"),
@@ -384,6 +392,30 @@ fn long_words_decide_where_a_line_ends() {
     }
 }
 
+#[test]
+fn wrapping_the_text_around_the_section_keeps_it() {
+    let entry = "## Changelog\n\n- Fixed: x";
+    let (words, long) = ("a".repeat(72), "b".repeat(72));
+    for text in [
+        format!("{words} ~~~\n\n{entry}"),
+        format!("{words} <!-- b\n\n{entry}"),
+        format!("{words} ## Changelog {long}\n\n{entry}"),
+        format!("{entry}\n\n## Other\n\n{words} ## Changelog"),
+    ] {
+        let found = parse(&text, Source::Description)
+            .expect_err(&text)
+            .join("\n");
+        assert!(found.contains("would hide"), "{text}\n{found}");
+    }
+    for text in [
+        format!("{words} ```b``` <!-- b --> `## Changelog` ## Other\n\n{entry}"),
+        format!("{entry}\n\n## Other\n\n{words} ~~~ <!-- b"),
+    ] {
+        let section = parse(&text, Source::Description).expect(&text);
+        assert_eq!(parse(&squash(&text), Source::Commit), Ok(section), "{text}");
+    }
+}
+
 /// An accepted description has to mean the same in the commit. This tries many
 /// combinations of signs that have a meaning at the start of a line.
 #[test]
@@ -437,6 +469,8 @@ fn accepted_descriptions_survive_wrapping() {
         "Changelog",
     ];
     words.extend(long.iter().map(String::as_str));
+    let mut around_words = words.clone();
+    around_words.extend(["## Changelog", "<!-- a -->"]);
     let mut seed = 1_u64;
     let mut next = |limit: usize| {
         seed = seed.wrapping_mul(6_364_136_223_846_793_005).wrapping_add(1);
@@ -452,7 +486,17 @@ fn accepted_descriptions_survive_wrapping() {
     };
     let mut accepted = 0;
     for _ in 0..10_000 {
-        let mut text = String::from("## Changelog\n\n");
+        let mut text = String::new();
+        let around = |text: &mut String, next: &mut dyn FnMut(usize) -> usize| {
+            text.push_str(&"plain ".repeat(next(14)));
+            for _ in 0..next(3) {
+                text.push_str(around_words[next(around_words.len())]);
+                text.push(' ');
+            }
+            text.push_str("end\n\n");
+        };
+        around(&mut text, &mut next);
+        text.push_str("## Changelog\n\n");
         for start in ["- Changed: ", "  Upgrade: ", "- Fixed: "] {
             text.push_str(start);
             // Plain words in front, so that the others get to every place in a line.
@@ -463,6 +507,8 @@ fn accepted_descriptions_survive_wrapping() {
             }
             text.push_str("end\n");
         }
+        text.push_str("\n## Other\n\n");
+        around(&mut text, &mut next);
         let Ok(Some(section)) = parse(&text, Source::Description) else {
             continue;
         };
