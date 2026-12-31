@@ -38,6 +38,9 @@ const under = (rules) => (changes) => reporter({ ...claims(site), ...changes }, 
 const from = under(null), limited = under(rules);
 const everywhere = (ref, repository) => ({ ref, workflow_ref: at("release.yml", ref, repository), job_workflow_ref: at("release.yml", ref, repository) });
 
+const sharedAt = (ref, repository = "example/shared") =>
+  ({ job_workflow_ref: at("library.yml", ref, repository), job_workflow_sha: "d".repeat(40) });
+
 /** Refused with and without the setting. */
 const NEVER = {
   "a stranger's repository": { repository: "stranger/widget", ...everywhere("refs/heads/main", "stranger/widget") },
@@ -50,6 +53,15 @@ const NEVER = {
   "a workflow of another repository": { workflow_ref: at("release.yml", undefined, "example/shared") },
   "a called workflow of another repository": { job_workflow_ref: at("release.yml", undefined, "example/shared") },
   "a called workflow of a stranger": { job_workflow_ref: at("release.yml", undefined, "stranger/widget") },
+  "a stranger's workflow by its commit": sharedAt("d".repeat(40), "stranger/shared"),
+  "a shared workflow by a branch": sharedAt("refs/heads/main"),
+  "a shared workflow by a tag": sharedAt("refs/tags/v1.2.3"),
+  "a shared workflow by a short commit": sharedAt("d".repeat(7)),
+  "a shared workflow that ran another commit": { ...sharedAt("d".repeat(40)), job_workflow_sha: "e".repeat(40) },
+  "a shared workflow without its commit": { ...sharedAt("d".repeat(40)), job_workflow_sha: undefined },
+  "this repository by another commit": sharedAt("d".repeat(40), "example/widget"),
+  "a shared workflow in a folder": { job_workflow_ref: `example/shared/.github/workflows/a/library.yml@${"d".repeat(40)}`, job_workflow_sha: "d".repeat(40) },
+  "a shared workflow called by a topic branch's file": { ...sharedAt("d".repeat(40)), workflow_ref: at("release.yml", "refs/heads/topic") },
   "a file elsewhere": { workflow_ref: "example/widget/dynamic/release.yml@refs/heads/main" },
   "a file in a folder": { workflow_ref: at("a/release.yml") },
   "no workflow": { workflow_ref: undefined },
@@ -66,11 +78,16 @@ for (const event of ["pull_request_target", "pull_request", "pull_request_review
 test("a workflow of the repository's own branch may report, without being listed", () => {
   assert.deepEqual(from(), {
     repository: 1, name: "example/widget", ref: "refs/heads/main", event: "workflow_dispatch", workflow: "release.yml",
-    called: "release.yml", program: M, run: 7, attempt: 1, job: 70,
+    called: "release.yml", shared: null, program: M, run: 7, attempt: 1, job: 70,
   });
   for (const event of ["push", "schedule"]) assert.equal(from({ event_name: event }).event, event);
   assert.equal(from({ workflow_ref: at("ci.yml") }).workflow, "ci.yml");
   assert.equal(from({ job_workflow_ref: at("publish.yml") }).called, "publish.yml");
+  const shared = from(sharedAt("d".repeat(40)));
+  assert.equal(shared.called, "example/shared/library.yml");
+  // Its commit is another one than that of the calling file.
+  assert.deepEqual([shared.workflow, shared.program], ["release.yml", M]);
+  assert.deepEqual(shared.shared, { name: "example/shared", file: "library.yml", commit: "d".repeat(40) });
   // Which branch is the default one is GitHub's to say, so this is compared later.
   assert.equal(from(everywhere("refs/heads/trunk")).ref, "refs/heads/trunk");
   const upper = { repository: "Example/widget", ...everywhere("refs/heads/main", "Example/widget") };
@@ -81,6 +98,8 @@ test("a workflow of the repository's own branch may report, without being listed
 test("REPORTERS limits it further, and allows nothing else", () => {
   assert.deepEqual(limited(), from());
   assert.equal(limited({ job_workflow_ref: at("publish.yml") }).called, "publish.yml");
+  assert.equal(limited(sharedAt("d".repeat(40))).called, "example/shared/library.yml");
+  assert.throws(() => limited({ ...sharedAt("d".repeat(40)), workflow_ref: at("ci.yml") }), { status: 403 });
   assert.equal(limited(everywhere("refs/heads/release/1.2.3")).ref, "refs/heads/release/1.2.3");
   const generous = under({ ...rules, "stranger/widget": rules["example/widget"],
     "example/widget": { workflows: ["release.yml", "publish.yml"], refs: ["refs/heads/*", "refs/tags/*"] } });

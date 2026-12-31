@@ -1,0 +1,168 @@
+# For other repositories: publishes a tested release that consists of crates only, and
+# merges it back. docs/guide/shared-workflows.md shows the file that calls this.
+name: shared-crates
+
+on:
+  workflow_call:
+    inputs:
+      branch:
+        description: Release branch, such as release/1.2.3
+        required: true
+        type: string
+      commit:
+        description: Output `commit` of release-commit
+        required: true
+        type: string
+      tag:
+        description: Output `tag` of release-commit
+        required: true
+        type: string
+      publish:
+        description: Whether the output `publish` of release-commit is true. Otherwise the release is only merged back
+        required: true
+        type: boolean
+      packages:
+        description: Packages to publish, separated by spaces. The default is what `cargo package` takes
+        type: string
+        default: ""
+      environment:
+        description: Environment of the job that publishes. If it doesn't exist, GitHub makes one without any protection
+        type: string
+        default: release
+      site:
+        description: Address of the release site, which then shows the notes and a review
+        type: string
+        default: ""
+      max-cost:
+        description: Dollars that the review may cost at most
+        type: string
+        default: "5"
+      anthropic-federation-rule-id:
+        description: Rule that lets this workflow sign in to Claude without a stored key
+        required: true
+        type: string
+      anthropic-organization-id:
+        description: Organization of that rule
+        required: true
+        type: string
+    secrets:
+      token:
+        description: Token with write access to contents and pull requests, and read access to checks and commit statuses. Not the built-in one
+        required: true
+
+permissions: {}
+
+env:
+  CARGO_TERM_COLOR: always
+
+jobs:
+  # Compiles the crates as crates.io will get them. Build scripts of dependencies
+  # run here, so this job has no token to publish or sign in with.
+  crates:
+    name: Crates
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+    outputs:
+      sums: ${{ steps.crates.outputs.sums }}
+    steps:
+      - uses: $/release-crates
+        id: crates
+        with:
+          commit: ${{ inputs.commit }}
+          packages: ${{ inputs.packages }}
+
+  # Its own job, so that repeating a failed publish doesn't pay for new notes.
+  notes:
+    name: Release notes
+    if: inputs.publish
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # signs in to Claude and to the release site
+      issues: read
+      pull-requests: read
+    steps:
+      - uses: $/release-notes
+        with:
+          tag: ${{ inputs.tag }}
+          commit: ${{ inputs.commit }}
+          site: ${{ inputs.site }}
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
+
+  # Looks for obvious malware and shows its report on the release site, never in
+  # this log. It only informs, so nothing waits for it.
+  review:
+    name: Review
+    if: inputs.publish && inputs.site != ''
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # signs in to Claude and to the release site
+    steps:
+      - uses: $/release-review
+        with:
+          commit: ${{ inputs.commit }}
+          site: ${{ inputs.site }}
+          max-cost: ${{ inputs.max-cost }}
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ inputs.anthropic-federation-rule-id }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ inputs.anthropic-organization-id }}
+
+  publish:
+    name: Publish
+    needs: [crates, notes]
+    # Waits here if the environment asks for a confirmation.
+    environment: ${{ inputs.environment }}
+    # Shared with the start, so that this release isn't replaced meanwhile.
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      id-token: write # crates.io trusted publishing
+    steps:
+      # GitHub refuses the built-in token here if workflows have changed on the
+      # default branch since the release started.
+      - uses: $/release-publish
+        with:
+          token: ${{ secrets.token }}
+          branch: ${{ inputs.branch }}
+          commit: ${{ inputs.commit }}
+          crates: ${{ needs.crates.outputs.sums }}
+          files: none
+          notes: notes
+
+  finish:
+    name: Merge back
+    needs: publish
+    if: >-
+      !cancelled() && (needs.publish.result == 'success' ||
+      (needs.publish.result == 'skipped' && !inputs.publish))
+    runs-on: ubuntu-latest
+    timeout-minutes: 40
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          ref: ${{ inputs.commit }}
+          persist-credentials: false
+      # With the built-in token, the merge would start no checks, and the next
+      # release couldn't start from it.
+      - uses: $/release-finish
+        with:
+          token: ${{ secrets.token }}
+          release: ${{ inputs.tag }}
+          tested-commit: ${{ inputs.commit }}
+          wait: true

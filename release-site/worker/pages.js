@@ -154,7 +154,8 @@ const SEVERITY = { high: "bad", medium: "careful", low: "" };
 
 /** Which job sent something, so that a report from an unexpected one stands out. */
 const origin = ({ repository }, { from, at }) => html`<p class="meta">Sent by <a href="${github}${repository.name}/actions/runs/${from.run}">run ${from.run}</a>,
-  ${from.workflow} at ${commitLink(repository, from.program)}, ${time(at)}</p>`;
+  ${from.workflow} at ${commitLink(repository, from.program)}${from.shared && html`,
+  which calls ${from.shared.name}/${from.shared.file} at ${commitLink(from.shared, from.shared.commit)}`}, ${time(at)}</p>`;
 
 /** One of several runs that has sent nothing. */
 const silent = ({ repository, waits }, { run }) => {

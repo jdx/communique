@@ -404,6 +404,23 @@ test("reports from a wrong repository, workflow, branch or commit are refused", 
   assert.deepEqual(await site.test("sql", ["SELECT * FROM run_reports"]), []);
 });
 
+test("a report from a shared workflow is shown with the commit of both files", async () => {
+  await state();
+  const commit = "d".repeat(40);
+  const shared = { job_workflow_ref: `example/shared/.github/workflows/library.yml@${commit}`, job_workflow_sha: commit };
+  const send = async (...calls) => {
+    await site.hub((hub) => { hub.repositories[0].runs[0].referenced_workflows = calls.map((path) => ({ path, sha: path.split("@")[1] })); });
+    return (await site.job("/api/v1/reports", review(), shared)).status;
+  };
+  // The token doesn't say what called the shared workflow. GitHub does.
+  assert.equal(await send(), 403);
+  assert.equal(await send(shared.job_workflow_ref, "example/other/.github/workflows/between.yml@main"), 403);
+  assert.equal(await send(shared.job_workflow_ref), 201);
+  const page = await pageOf((await site.look()).releases[0].key);
+  const at = (repository, commit) => `<a class="path" href="https://github.com/${repository}/commit/${commit}">[0-9a-f]+</a>`;
+  assert.match(page, new RegExp(`release.yml at ${at("example/widget", M)},\\s+which calls example/shared/library.yml at ${at("example/shared", commit)}`));
+});
+
 /** What a job of another repository says about itself. */
 const elsewhere = (repository, id, run, ref = "refs/heads/main") => {
   const file = `${repository}/.github/workflows/release.yml@${ref}`;
