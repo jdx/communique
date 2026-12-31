@@ -592,6 +592,13 @@ test("another page can read what waits, and nothing else", async () => {
   assert.equal((await ask("x".repeat(64))).status, 403);
   for (const path of ["/", "/vetted", "/confirm/start"]) assert.equal((await ask(statusKey, path)).status, 403);
   assert.equal((await ask(statusKey, "/api/v1/reports", "POST")).status, 401);
+  // An incomplete look isn't an empty list, also when it is asked again.
+  await site.hub((hub) => { hub.repositories[0].broken = true; });
+  await site.look();
+  for (let i = 0; i < 2; i++) assert.equal((await ask(statusKey)).status, 503);
+  await site.hub((hub) => { hub.repositories[0].broken = false; });
+  await site.test("ahead", 61_000);
+  assert.equal((await ask(statusKey)).status, 200);
 });
 
 test("only the owner and this site itself can use the pages", async () => {
