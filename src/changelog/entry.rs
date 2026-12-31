@@ -175,11 +175,22 @@ fn opens_comment(line: &str, open: bool) -> bool {
     }
 }
 
-/// Whether a line starts with an HTML tag. In other text, a heading ends the
-/// paragraph, so a comment that starts there can't hide it.
+/// The tags that start a block of HTML in CommonMark, where nothing is Markdown.
+static HTML_BLOCK: LazyLock<Regex> = LazyLock::new(|| {
+    Regex::new(
+        r"(?ix)^</?(?:address|article|aside|base|basefont|blockquote|body|caption|center|col
+        |colgroup|dd|details|dialog|dir|div|dl|dt|fieldset|figcaption|figure|footer|form|frame
+        |frameset|h[1-6]|head|header|hr|html|iframe|legend|li|link|main|menu|menuitem|nav
+        |noframes|ol|optgroup|option|p|param|pre|script|search|section|style|summary|table
+        |tbody|td|textarea|tfoot|th|thead|title|tr|track|ul)(?:\s|/?>|$)",
+    )
+    .unwrap()
+});
+
+/// Whether a line starts a block of HTML. Other text is a paragraph, even after a tag
+/// such as `<span>`. A heading ends it, so a comment that starts there can't hide one.
 fn starts_html(line: &str) -> bool {
-    line.strip_prefix('<')
-        .is_some_and(|rest| rest.starts_with(|c: char| c == '/' || c.is_ascii_alphabetic()))
+    HTML_BLOCK.is_match(line)
 }
 
 impl<'a> Line<'a> {

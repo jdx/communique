@@ -190,6 +190,7 @@ fn ignores_headings_in_code_and_comments() {
         "<!--\n## Changelog\n-->",
         "<!-- a --> <!--\n## Changelog\n-->",
         "<div><!--\n## Changelog\n- Fixed: Hidden.\n--></div>",
+        "<details open><summary>`a`</summary><!--\n## Changelog\n- Fixed: Hidden.\n-->",
         "##Changelog",
     ] {
         assert_eq!(parse(text, Source::Description), Ok(None), "{text}");
@@ -198,6 +199,7 @@ fn ignores_headings_in_code_and_comments() {
         "```text```\n\n## Changelog\n- Fixed: x",
         "<div><!-- a --></div>\n\n## Changelog\n- Fixed: x",
         "Write `<!--` first.\n## Changelog\n- Fixed: x",
+        "<span>Write</span> `<!--` first.\n\n## Changelog\n- Fixed: x",
     ] {
         let section = parse(text, Source::Description).unwrap();
         assert_eq!(section.expect(text).entries.len(), 1, "{text}");
