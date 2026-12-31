@@ -124,6 +124,11 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
              terminal"
         ));
     }
+    if let Some(output) = options.output.as_ref().filter(|_| !options.dry_run) {
+        // Before anything is paid for.
+        Report::check_place(output)
+            .map_err(|err| jdx_err::err!("can't write {}: {err}", output.display()))?;
+    }
     let root = crate::git::repo_root()?;
     let repo = Repo::new(&root);
     let commit = repo.commit(options.commit.as_deref().unwrap_or("HEAD"))?;

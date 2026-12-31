@@ -355,6 +355,10 @@ impl Material {
         if mode(&change.new, EXECUTABLE) && !mode(&change.old, EXECUTABLE) {
             note.push_str(", now executable");
         }
+        // A file and a link can have the same content. It means something else then.
+        let new_meaning = mode(&change.new, SYMLINK) != mode(&change.old, SYMLINK);
+        let same = old == new;
+        let old = old.filter(|_| !(new_meaning && same));
         self.add_text(name, group, note, old.as_deref(), new.as_deref())
     }
 
@@ -489,8 +493,12 @@ fn is_other_lock_file(path: &str) -> bool {
 /// Actions and workflows of others, such as `actions/checkout@v7`.
 fn used_actions(text: &str) -> impl Iterator<Item = String> {
     static USES: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r#"(?m)^[\s-]*["']?uses["']?\s*:\s*["']?([^\s"'#.][^\s"'#]*@[^\s"'#]+)"#)
-            .unwrap()
+        Regex::new(
+            r#"(?mx)
+            (?: ^[\s-]* | [{,]\s* ) ["']?uses["']? \s*:\s* ["']?
+            ( docker://[^\s"'\#,}]+ | [^\s"'\#.][^\s"'\#,}]*@[^\s"'\#,}]+ )"#,
+        )
+        .unwrap()
     });
     let found: Vec<String> = USES
         .captures_iter(text)
@@ -583,6 +591,30 @@ mod tests {
                 "the code of the action actions/checkout@v2"
             ]
         );
+    }
+
+    #[test]
+    fn actions_are_found_in_all_ways_to_write_them() {
+        let text = "- uses: docker://alpine:3.8 # why\n\
+                    steps: [{uses: a/b@v1}, {name: x, \"uses\": 'c/d@v2'}]\n\
+                    - uses: ./local\n  # it uses: nothing\n";
+        let found: Vec<_> = used_actions(text).collect();
+        assert_eq!(found, ["docker://alpine:3.8", "a/b@v1", "c/d@v2"]);
+    }
+
+    #[cfg(unix)]
+    #[test]
+    fn a_file_that_becomes_a_link_is_shown() {
+        let found = material(
+            |repo| repo.write_file("settings", "/tmp/settings"),
+            |repo| {
+                let path = repo.path().join("settings");
+                std::fs::remove_file(&path).unwrap();
+                std::os::unix::fs::symlink("/tmp/settings", path).unwrap();
+            },
+        );
+        assert_eq!(found.items[0].text, "   1 +/tmp/settings\n");
+        assert!(found.items[0].note.contains("symbolic link"));
     }
 
     #[test]
