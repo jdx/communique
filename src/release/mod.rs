@@ -196,8 +196,12 @@ impl ReleaseConfig {
     /// Whether a tag is one of the `moving_tags`, for any version.
     pub fn is_moving_tag(&self, tag: &str) -> bool {
         // Only the first number of the version can be in the name.
-        let numbers = tag.split(|c: char| !c.is_ascii_digit());
-        let numbers: Vec<_> = numbers.filter(|n| !n.is_empty()).chain(["0"]).collect();
+        // Other digits can be next to it.
+        let mut numbers = vec!["0"];
+        for digits in tag.split(|c: char| !c.is_ascii_digit()) {
+            let starts = 0..digits.len();
+            numbers.extend(starts.flat_map(|a| (a + 1..=digits.len()).map(move |b| &digits[a..b])));
+        }
         self.moving_tags.iter().any(|template| {
             numbers.iter().any(|major| {
                 let name = self.moving_tag(template, &format!("{major}.0.0"));
