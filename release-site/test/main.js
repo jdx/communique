@@ -24,6 +24,24 @@ export class ReleaseDesk extends Desk {
       }
       case "ahead": this.ahead += value; return null;
       case "alarm": await this.alarm(); return this.ctx.storage.getAlarm();
+      // Two looks at once, of which the older one takes longer and still finds everything.
+      case "overlap": {
+        const { github } = this, { waitingRuns } = github;
+        let go;
+        const held = new Promise((resolve) => { go = resolve; });
+        try {
+          github.waitingRuns = () => held;
+          const older = this.refresh();
+          await new Promise((resolve) => setTimeout(resolve, 20));
+          github.waitingRuns = async () => { throw new Error("made up"); };
+          await this.refresh();
+          go([]);
+          await older;
+        } finally {
+          github.waitingRuns = waitingRuns;
+        }
+        return null;
+      }
       case "sql": return this.rows(...value);
       case "settings":
         this.env = { ...this.env, ...value };
