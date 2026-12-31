@@ -5,8 +5,8 @@
 fn main() {}
 
 #[cfg(not(target_arch = "wasm32"))]
-fn main() -> jdx_err::Result<()> {
-    native::main()
+fn main() -> std::process::ExitCode {
+    jdx_err::Renderer::new().handle_exit(native::main())
 }
 
 #[cfg(not(target_arch = "wasm32"))]
