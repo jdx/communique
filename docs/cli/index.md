@@ -21,6 +21,7 @@
 - [`communique publish [--dry-run] <DRAFT>`](/cli/publish.md)
 - [`communique changelog <SUBCOMMAND>`](/cli/changelog.md)
 - [`communique changelog check [FLAGS] [DESCRIPTION]`](/cli/changelog/check.md)
+- [`communique changelog preview [FLAGS] [TO]`](/cli/changelog/preview.md)
 - [`communique changelog guide`](/cli/changelog/guide.md)
 - [`communique release <SUBCOMMAND>`](/cli/release.md)
 - [`communique release start [FLAGS]`](/cli/release/start.md)

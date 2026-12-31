@@ -313,3 +313,20 @@ fn a_shallow_clone_is_an_error() {
 fn the_guide_has_no_metadata() {
     assert!(guide().starts_with("# Pull request descriptions"));
 }
+
+#[test]
+fn entries_after_an_unindented_code_block_are_not_lost() {
+    let code = |indent: &str| {
+        format!(
+            "## Changelog\n\n- Changed: x\n  Upgrade: y\n\n{indent}```sh\n{indent}z\n{indent}```\n\n\
+             - Added: w\n"
+        )
+    };
+    let repo = repo();
+    assert_report(
+        &run(&repo, "feat: x", &code("")),
+        Status::Failed,
+        "This entry isn't read",
+    );
+    assert_eq!(run(&repo, "feat: x", &code("  ")).entries.len(), 2);
+}

@@ -6,6 +6,7 @@
 
 mod entry;
 mod history;
+mod preview;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -16,6 +17,7 @@ use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
 use entry::{Entry, Kind, Section, Source};
+pub use preview::preview;
 
 /// The skill for agents is also the guide for everybody else.
 const SKILL: &str = include_str!("../../skills/communique-pr/SKILL.md");

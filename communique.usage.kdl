@@ -101,7 +101,7 @@ cmd changelog help="Work with changelog entries in pull request descriptions" su
     long_help #"""
 Work with changelog entries in pull request descriptions
 
-Neither command calls a model or needs a token.
+None of the commands calls a model or needs a token.
 """#
     flag "-h --help" help="Print help" action=help builtin=#true
     cmd check help="Check the `## Changelog` section of a pull request description" effect=read {
@@ -117,6 +117,20 @@ Needs a clone with the full history. In GitHub Actions it reads the pull request
         flag --json help="Print the result as JSON"
         flag "-h --help" help="Print help" action=help builtin=#true
         arg "[DESCRIPTION]" help="File with the description, or - for standard input (default: the pull request of the GitHub Actions run)"
+    }
+    cmd preview help="Show what the changelog of the next release says" effect=read {
+        long_help #"""
+Show what the changelog of the next release says
+
+Collects the entries from the commit messages since the last release. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.
+"""#
+        flag --from help="Release before it, as a tag or another git reference (default: the last one that it contains)" {
+            arg <FROM>
+        }
+        flag --explain help="List the changes that are left out, and why"
+        flag --json help="Print the result as JSON"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg "[TO]" help="Release to show instead of the next one, as a tag or another git reference (default: HEAD)"
     }
     cmd guide help="Explain how to write a pull request description with changelog entries" effect=read {
         flag "-h --help" help="Print help" action=help builtin=#true

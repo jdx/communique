@@ -719,6 +719,98 @@
             "examples": [],
             "headings": []
           },
+          "preview": {
+            "full_cmd": [
+              "changelog",
+              "preview"
+            ],
+            "usage": "changelog preview [FLAGS] [TO]",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "TO",
+                "usage": "[TO]",
+                "help": "Release to show instead of the next one, as a tag or another git reference (default: HEAD)",
+                "help_first_line": "Release to show instead of the next one, as a tag or another git reference (default: HEAD)",
+                "required": false,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "from",
+                "usage": "--from <FROM>",
+                "help": "Release before it, as a tag or another git reference (default: the last one that it contains)",
+                "help_first_line": "Release before it, as a tag or another git reference (default: the last one that it contains)",
+                "short": [],
+                "long": [
+                  "from"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "FROM",
+                  "usage": "<FROM>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "explain",
+                "usage": "--explain",
+                "help": "List the changes that are left out, and why",
+                "help_first_line": "List the changes that are left out, and why",
+                "short": [],
+                "long": [
+                  "explain"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the result as JSON",
+                "help_first_line": "Print the result as JSON",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "read",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Show what the changelog of the next release says",
+            "help_long": "Show what the changelog of the next release says\n\nCollects the entries from the commit messages since the last release. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.",
+            "name": "preview",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "guide": {
             "full_cmd": [
               "changelog",
@@ -783,7 +875,7 @@
         "subcommand_required": true,
         "args_override_self": true,
         "help": "Work with changelog entries in pull request descriptions",
-        "help_long": "Work with changelog entries in pull request descriptions\n\nNeither command calls a model or needs a token.",
+        "help_long": "Work with changelog entries in pull request descriptions\n\nNone of the commands calls a model or needs a token.",
         "name": "changelog",
         "aliases": [],
         "hidden_aliases": [],
