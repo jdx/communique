@@ -11,7 +11,7 @@ import enrollScript from "./enroll-script.js" with { type: "text" };
 import { isCommit } from "./gate.js";
 import { visible } from "./html.js";
 import { reporter, verifyToken } from "./oidc.js";
-import { enrollPage, frame, listPage, problemPage, releasePage, setupPage, vettedPage } from "./pages.js";
+import { enrollPage, frame, listPage, problemPage, releasePage, setupPage, startPage, vettedPage } from "./pages.js";
 import { Problem, must } from "./problem.js";
 import { MAX_BODY } from "./reports.js";
 import { accounts, reporters, wrong } from "./settings.js";
@@ -149,7 +149,8 @@ async function pages(request, env, ctx, url) {
     case "/enroll.js": return reply(enrollScript, "text/javascript");
     case "/enroll": return reply(enrollPage(env), "text/html");
   }
-  if (!["/", "/release", "/vetted"].includes(pathname)) return reply("There is nothing here", "text/plain", 404);
+  const [start, , named] = /^\/vetted\/start(\/(.*))?$/.exec(pathname) ?? [];
+  if (!start && !["/", "/release", "/vetted"].includes(pathname)) return reply("There is nothing here", "text/plain", 404);
   const problems = wrong(env);
   if (problems.length) return reply(setupPage(env, problems), "text/html");
   if (pathname === "/") {
@@ -159,8 +160,22 @@ async function pages(request, env, ctx, url) {
     return stream(ctx, env, "Release", "Reading this release from GitHub…",
       async () => releasePage(env, await desk(env, "release", key(searchParams.get("key")))));
   }
+  if (start) {
+    // The form sends the name as a parameter if the page's script didn't run.
+    const name = (named ? decoded(named) : searchParams.get("repository") ?? "").trim().slice(0, 200);
+    return stream(ctx, env, "Starting point", name ? "Reading the newest release from GitHub…" : "Reading the repositories…",
+      async () => startPage(await desk(env, "starting", name), name));
+  }
   const search = (searchParams.get("search") ?? "").slice(0, 100);
   return stream(ctx, env, "Vetted versions", "Reading the list…", async () => vettedPage(await desk(env, "vettedList", search), search));
+}
+
+function decoded(text) {
+  try {
+    return decodeURIComponent(text);
+  } catch {
+    return text;
+  }
 }
 
 function key(text) {

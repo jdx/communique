@@ -15,8 +15,9 @@ beforeEach(async () => {
     await site.test("sql", [`DELETE FROM ${name}`]);
   }
   await site.test("hub", { jwks, ...example() });
-  // What was read a minute ago is read again.
+  // What was read a minute ago is read again, and the list of repositories in any case.
   await site.test("ahead", 2 * 60_000);
+  await site.test("settings", {});
 });
 
 const run = (id, change = {}) => ({ id, head_sha: M, environments: ["release"], ...change });
@@ -846,12 +847,134 @@ test("an own crate is vetted if a confirmed run has published it", async () => {
   assert.equal(await vetted(), 0);
 });
 
+const begin = (commit, repository = 1) => site.post("/confirm/start", { action: "baseline", repository, commit });
+const listed = () => site.test("sql", ["SELECT name, state, origin FROM vetted"]);
+const install = (id, name) => site.hub((hub) => { hub.repositories.push({ ...structuredClone(hub.repositories[1]), id, name }); });
+
 test("the newest release can be the starting point, with the passkey", async () => {
-  const question = await (await site.post("/confirm/start", { action: "baseline", repository: 1 })).json();
-  assert.equal(question.covers, "1 versions from example/widget 1.2.2");
-  assert.equal((await site.test("sql", ["SELECT * FROM vetted"])).length, 0);
-  await site.post("/confirm/finish", { id: question.id, credential: credential(question.options) });
+  const { html } = await site.look("/vetted/start/example/widget");
+  assert.match(html, /Starting point for <a href="https:\/\/github\.com\/example\/widget">example\/widget<\/a>/);
+  assert.match(html, /Newest release: <b>1\.2\.2<\/b>.*This adds <b>1 version<\/b>/s);
+  const [, id, commit] = /data-start="(\d+)" .*data-commit="(\w+)"/.exec(html);
+  assert.deepEqual([id, commit], ["1", LAST]);
+  // Neither the link nor the question changes anything.
+  const question = await (await begin(commit)).json();
+  assert.deepEqual(await listed(), []);
+  const done = await site.post("/confirm/finish", { id: question.id, credential: credential(question.options) });
+  assert.deepEqual(await done.json(), { added: 1 });
+  assert.deepEqual(await listed(), [{ name: "alpha", state: "baseline", origin: "example/widget 1.2.2" }]);
   assert.match((await site.look("/vetted")).html, /alpha 1\.0\.0.*starting point, not reviewed/s);
+  const again = (await site.look("/vetted/start/example/widget")).html;
+  assert.match(again, /There is nothing to add.*1 version is on your list already/s);
+  assert.doesNotMatch(again, /data-start/);
+  assert.match((await (await begin(commit)).json()).error, /on the list already/);
+  // What was taken off stays off.
+  await site.post("/vetted/take-off", { name: "alpha", version: "1.0.0", checksum: checksum("alpha", "1.0.0") });
+  assert.match((await site.look("/vetted/start/example/widget")).html, /nothing to add.*You took off 1 version/s);
+});
+
+test("a starting point is only about the release that the page showed", async () => {
+  await site.hub((hub) => Object.assign(hub.repositories[0], { releases: ["v1.2.3", "v1.2.2"], refs: { ...hub.repositories[0].refs, "tags/v1.2.3": R } }));
+  for (const commit of [LAST, undefined]) {
+    const response = await begin(commit);
+    assert.equal(response.status, 422);
+    assert.match((await response.json()).error, /newest release is another one now/);
+  }
+  assert.equal((await begin(R)).status, 200);
+});
+
+test("a repository is found by its name, however the address says it", async () => {
+  for (const path of ["/vetted/start/Example/WIDGET", "/vetted/start/example%2Fwidget", "/vetted/start?repository=+example/widget"]) {
+    assert.match((await site.look(path)).html, />example\/widget<\/a><\/h1>.*data-start="1"/s, path);
+  }
+  for (const path of ["/vetted/start", "/vetted/start/"]) {
+    const { html } = await site.look(path);
+    assert.match(html, /<option value="example\/gadget"><\/option><option value="example\/widget">/);
+    assert.doesNotMatch(html, /stranger|There is no repository/);
+  }
+  assert.match((await site.look("/vetted")).html, /href="\/vetted\/start".*<form/s);
+  assert.equal((await site.look("/vetted/started")).status, 404);
+});
+
+test("a link to something that can't be a starting point says why, and has no button", async () => {
+  const show = async (path) => {
+    const { html } = await site.look("/vetted/start/" + path);
+    assert.doesNotMatch(html, /data-start/, path);
+    return html;
+  };
+  for (const name of ["example/nothing", "stranger/thing"]) assert.match(await show(name), new RegExp(`no repository “<bdi>${name}</bdi>” here`));
+  assert.match(await show("example/gadget"), /can't be one: this repository has no published release yet/);
+  assert.match(await show("%3Cscript%3E/%E2%80%AEx"), /“<bdi>&lt;script&gt;\/⟨U\+202E⟩x<\/bdi>”/);
+  assert.match(await show("%E0%A4%A"), /“<bdi>%E0%A4%A<\/bdi>”/);
+  await site.hub((hub) => { hub.repositories[0].trees[LAST] = { "Cargo.lock": "version = 4\n" }; });
+  assert.match(await show("example/widget"), /has no dependencies in a Cargo\.lock/);
+  await site.hub((hub) => { hub.repositories[0].trees[LAST] = { "Cargo.lock": "?" }; });
+  assert.match(await show("example/widget"), /unexpected form/);
+  assert.deepEqual(await listed(), []);
+});
+
+test("a waiting release links to the starting point until there is one, or a confirmed release", async () => {
+  await state();
+  const [{ key }] = (await site.look()).releases;
+  const link = async () => (await site.look("/release?key=" + encodeURIComponent(key))).html.includes('href="/vetted/start/example/widget"');
+  assert.ok(await link());
+  const question = await (await begin(LAST)).json();
+  await site.post("/confirm/finish", { id: question.id, credential: credential(question.options) });
+  assert.ok(!await link());
+  await site.test("sql", ["DELETE FROM vetted"]);
+  assert.ok(await link());
+  await confirmed();
+  assert.ok(!await link());
+});
+
+test("the list of repositories is kept, and one that was just added is still found", async () => {
+  const asked = async () => (await site.hub()).lists ?? 0;
+  await site.look("/vetted/start");
+  const first = await asked();
+  assert.ok(first > 0);
+  await install(9, "example/new");
+  // Within a minute, GitHub isn't asked again.
+  await site.look("/vetted/start");
+  assert.equal(await asked(), first);
+  await site.test("ahead", 61_000);
+  assert.match((await site.look("/vetted/start/example/new")).html, />example\/new<\/a><\/h1>/);
+  // A new start of the site has only what is stored.
+  await install(10, "example/newer");
+  await site.test("ahead", 61_000);
+  await site.test("forget");
+  await site.hub((hub) => { hub.slow = 300; });
+  assert.match((await site.look("/vetted/start")).html, /example\/new"/);
+  await site.hub((hub) => { hub.slow = 0; });
+  await site.test("listed");
+  assert.match((await site.look("/vetted/start")).html, /example\/newer"/);
+  // With other settings, it doesn't count.
+  await site.test("settings", { ACCOUNTS: "stranger" });
+  try {
+    const { html } = await site.look("/vetted/start");
+    assert.match(html, /stranger\/thing/);
+    assert.doesNotMatch(html, /example\/widget/);
+  } finally {
+    await site.test("settings", { ACCOUNTS: "example" });
+  }
+});
+
+test("a repository that GitHub's webhooks name is looked for once if it isn't there", async () => {
+  await site.hub((hub) => { hub.deliveries = [{ event: "deployment_protection_rule", repository_id: 77, status_code: 502 }]; });
+  await site.look();
+  await site.test("ahead", 61_000);
+  await site.look();
+  await site.test("listed");
+  const { lists } = await site.hub();
+  // One read behind the scenes for the second look, and none that it waits for.
+  assert.equal(lists, 2);
+  // One that was added since is found at once.
+  await install(9, "example/new");
+  await site.hub((hub) => {
+    hub.deliveries = [];
+    hub.repositories.at(-1).runs = [run(90, { event: "push" })];
+  });
+  await site.test("ahead", 61_000);
+  assert.match((await site.look()).html, /example\/new main/);
 });
 
 test("another page can read what waits, and nothing else", async () => {
@@ -891,6 +1014,9 @@ test("only the owner and this site itself can use the pages", async () => {
   assert.equal((await site.post("/confirm/list", {})).status, 403);
   assert.equal((await get("/release?key=[1]", {})).status, 200);
   assert.equal((await get("/nothing", {})).status, 404);
+  assert.equal((await get("/vetted/start/example/widget", { "x-test": "signed-out" })).status, 403);
+  assert.equal((await get("/vetted/start/example/widget", { "sec-fetch-site": "cross-site", "sec-fetch-dest": "iframe" })).status, 403);
+  assert.equal((await site.post("/vetted/start/example/widget", {})).status, 403);
 });
 
 test("a confirmed commit that is gone isn't compared with", async () => {

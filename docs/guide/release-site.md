@@ -167,6 +167,9 @@ backed up; if you lose it, run these two commands again.
 6. Move the secrets for publishing from the repository into this environment. With trusted
    publishing, require the environment `release` at the registry.
 
+If the repository already has a release, you can now add a [starting point](#starting-point), so
+that its first review doesn't read every dependency.
+
 Every job that publishes needs `environment: release`. A job without it isn't asked about.
 The rule doesn't work with `deployment: false`.
 
@@ -402,10 +405,31 @@ entry is the name, version and checksum of a crate.
 - A version gets on the list when you confirm a release whose review names it in
   `packages`. The site checks that it is really in the `Cargo.lock` of that release.
 - **Confirm without review** adds nothing.
-- As a starting point, you can add everything that the newest release of a repository
-  contains. Those entries are marked as not reviewed.
+- A [starting point](#starting-point) adds what the newest release of a repository contains.
+  Those entries are marked as not reviewed.
 - Your own crates count as vetted if a run that you confirmed after a review published them.
 - You can take a version off. The page then says which confirmed releases contain it.
+
+### Starting point
+
+Without one, the first review of a repository reads all of its dependencies. To begin with those
+of its newest release as known, open **Vetted versions** → **Add a starting point**, type any
+part of the repository's name and choose it. Or open its own address:
+
+```text
+https://releases.example.org/vetted/start/example/widget
+```
+
+The page says which release it is, and how many versions it would add. Nothing changes until you
+press the button and use your passkey, so you can link to this address from anywhere. As long as
+a repository has neither a starting point nor a confirmed release, the page of a release that
+waits links to it too.
+
+There can only be a starting point if the repository has a published release with dependencies in a
+`Cargo.lock`. Drafts and prereleases don't count. Versions that you took off the list stay off.
+
+**No review has read these versions.** If that release already contained something bad, later
+reviews skip it.
 
 ## Show it on another page
 
@@ -504,6 +528,7 @@ open `http://localhost:8896`.
 | The site says `Not available` | You aren't signed in through Access, `OWNER` is another address, or `ORIGIN` isn't the address in your browser |
 | A job waits but isn't listed | Load the page again. It then also asks GitHub itself, about repositories that stated a release in the last 35 days or are in the App's newest webhooks. If it still isn't there, repeat the webhook in the App's settings under **Advanced**. GitHub keeps it for 3 days, so after that, cancel the run and start it again. Also check that the App is installed in this repository, its account is in `ACCOUNTS`, and the environment is in `ENVIRONMENTS` |
 | GitHub shows failed webhooks | `403`: the secrets don't match. A page of Cloudflare: `/webhook` isn't public in Access. You can see and repeat them in the App's settings under **Advanced** |
+| A repository is missing in the box for a starting point | The site keeps the list of repositories for up to a day, and reads it again in the background when you open a page. Type the complete name, such as `example/widget`: then it looks again, at most once a minute. If it still isn't there, the App isn't installed in it, or its account isn't in `ACCOUNTS` |
 | A job can't state its release | The answer says why. Usually [the workflow can't send anything](#which-workflows-can-send-something), such as one of another branch, the App isn't installed in the repository, or the job has no `id-token: write` |
 | The page shows no review, but one was sent | Another run has sent it. The review has to be a job of the workflow that waits |
 | A job waits again after you confirmed | The commit, version or workflow is another one, or 24 hours are over |

@@ -64,6 +64,7 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS details (id TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT);
+  CREATE TABLE IF NOT EXISTS lists (id TEXT PRIMARY KEY, text TEXT NOT NULL);
   CREATE TABLE IF NOT EXISTS counters (credential TEXT PRIMARY KEY, value INTEGER NOT NULL);
 `;
 
@@ -80,7 +81,7 @@ const COPY = `
 
 /** What the Worker may call. */
 const CALLS = new Set([
-  "hint", "state", "scope", "report", "waiting", "list", "release", "vettedList", "start", "finish", "takeOff",
+  "hint", "state", "scope", "report", "waiting", "list", "release", "vettedList", "starting", "start", "finish", "takeOff",
 ]);
 
 export class ReleaseDesk extends DurableObject {
@@ -88,7 +89,14 @@ export class ReleaseDesk extends DurableObject {
     super(ctx, env);
     this.sql = ctx.storage.sql;
     this.prepare();
-    this.github = new GitHub(env, () => this.now());
+    this.github = new GitHub(env, () => this.now(), {
+      load: (id) => this.rows("SELECT text FROM lists WHERE id = ?", id)[0]?.text ?? null,
+      save: (id, text) => ctx.storage.transactionSync(() => {
+        this.sql.exec("DELETE FROM lists");
+        if (fits(text)) this.sql.exec("INSERT INTO lists VALUES (?, ?)", id, text);
+      }),
+      later: (work) => ctx.waitUntil(work),
+    });
     this.looks = new Map();
     this.reading = new Map();
     this.refreshed = -Infinity;
@@ -163,7 +171,7 @@ export class ReleaseDesk extends DurableObject {
 
   async lookNow(wait, hinted) {
     const { environment } = wait;
-    const repository = (await this.github.repositories()).get(wait.repository);
+    const repository = (await this.github.listed([wait.repository])).get(wait.repository);
     if (!repository) {
       // The App can have been installed after the list was read.
       const [row] = this.rows("SELECT at FROM waits WHERE repository = ? AND run = ? AND environment = ?",
@@ -250,7 +258,8 @@ export class ReleaseDesk extends DurableObject {
     const names = environments(this.env);
     const turn = only ? 0 : ++this.begun;
     const failed = [];
-    const [all, some] = await Promise.all([this.github.repositories(), only ?? this.busy(failed)]);
+    const [, some] = await Promise.all([this.github.listed(), only ?? this.busy(failed)]);
+    const all = await this.github.listed([...some]);
     const repositories = [...all.values()].filter(({ id }) => some.has(id));
     await Promise.all(repositories.map(async (repository) => {
       try {
@@ -536,7 +545,7 @@ export class ReleaseDesk extends DurableObject {
         unread: review.state === "done" ? unknown.filter((version) => !named.has(packageId(version))).length : 0,
       };
       return {
-        ...one, id, found, vetted: { known, unknown }, doubts,
+        ...one, id, found, vetted: { known, unknown }, doubts, begun: this.hasBegun(repository),
         closely: closely(found) || about.only !== null || review.state !== "done" ||
           review.findings.length > 0 || review.unread.length > 0 || unknown.some(({ removed }) => removed) ||
           doubts.calls.length > 0 || doubts.unread > 0,
@@ -581,7 +590,7 @@ export class ReleaseDesk extends DurableObject {
 
   async list() {
     const failed = await this.refresh();
-    const repositories = await this.github.repositories();
+    const repositories = await this.github.listed();
     const releases = await Promise.all([...this.groups(repositories).values()].map(({ repository, about, waits }) =>
       this.view(repository, about, waits)));
     const now = this.now();
@@ -601,7 +610,7 @@ export class ReleaseDesk extends DurableObject {
   async release(key) {
     const [id, commit, name, program, only] = JSON.parse(key);
     const about = { commit, name, program, only };
-    const repositories = await this.github.repositories();
+    const repositories = await this.github.listed([id]);
     const repository = repositories.get(id);
     must(repository && keyOf(id, about) === key, "There is no such release", 404);
     await Promise.all(this.waits().filter((wait) => wait.repository === id).map((wait) => this.look(wait).catch(() => {})));
@@ -616,7 +625,7 @@ export class ReleaseDesk extends DurableObject {
     if (this.now() - this.refreshed > MINUTE) await this.refresh();
     // Also if the last look is still new: it was as incomplete then.
     must(!this.incomplete, "GitHub can't be read completely now", 503);
-    const repositories = await this.github.repositories();
+    const repositories = await this.github.listed();
     return [...this.groups(repositories)].map(([key, { repository, about, waits }]) => ({
       repository: repository.name, name: about.name, commit: about.commit,
       since: new Date(Math.min(...waits.map(({ at }) => at))).toISOString(), jobs: waits.length,
@@ -633,7 +642,7 @@ export class ReleaseDesk extends DurableObject {
     return ["failed", "running", "none"].find((one) => states.includes(one)) ?? "done";
   }
 
-  async vettedList(search) {
+  vettedList(search) {
     const pattern = "%" + String(search ?? "").replace(/[\\%_]/g, "\\$&") + "%";
     const versions = this.rows("SELECT * FROM vetted WHERE name LIKE ? ESCAPE '\\' ORDER BY name, version LIMIT 300", pattern)
       .map((one) => ({
@@ -643,7 +652,45 @@ export class ReleaseDesk extends DurableObject {
         one.name, one.version, one.checksum),
       }));
     const [{ count }] = this.rows("SELECT COUNT(*) AS count FROM vetted WHERE state != 'removed'");
-    return { versions, count, repositories: [...(await this.github.repositories()).values()] };
+    return { versions, count };
+  }
+
+  /** Whether a confirmed release or a starting point of this repository says what is known. */
+  hasBegun({ id, name }) {
+    const from = name + " ";
+    return this.rows("SELECT 1 FROM decisions WHERE repository = ? AND state = 'confirmed' LIMIT 1", id).length > 0 ||
+      this.rows("SELECT 1 FROM vetted WHERE state = 'baseline' AND substr(origin, 1, ?) = ? LIMIT 1", from.length, from).length > 0;
+  }
+
+  /**
+   * What the starting point of a repository would be. `name` comes from a link that anybody
+   * can have made, so this changes nothing. Without such a repository, it is all names.
+   */
+  async starting(name) {
+    const find = (all) => [...all.values()].find((one) => one.name.toLowerCase() === name.toLowerCase());
+    const all = await this.github.listed();
+    // It can have been added just now.
+    const repository = name && (find(all) ?? find(await this.github.repositories()));
+    if (!repository) return { names: [...(await this.github.listed()).values()].map((one) => one.name).sort() };
+    try {
+      return { repository, ...await this.beginning(repository) };
+    } catch (error) {
+      if (error instanceof Problem) return { repository, problem: error.message };
+      throw error;
+    }
+  }
+
+  /** The newest release of a repository, and which of its versions aren't on the list yet. */
+  async beginning(repository) {
+    const newest = await published(this.github, repository, { name: null, commit: null });
+    must(newest, "this repository has no published release yet. Drafts and prereleases don't count");
+    const all = (await lockedAt(this.github, repository, newest.commit)).filter(({ checksum }) => checksum);
+    must(all.length, `the newest release, ${newest.name}, has no dependencies in a Cargo.lock`);
+    const rows = all.map((one) => this.vetted(one));
+    return {
+      release: { name: newest.name, commit: newest.commit }, count: all.length,
+      versions: all.filter((_, i) => !rows[i]), removed: rows.filter((row) => row?.state === "removed").length,
+    };
   }
 
   /** This only makes the next review read more, so it needs no passkey. */
@@ -667,8 +714,8 @@ export class ReleaseDesk extends DurableObject {
   }
 
   /** Ask for the passkey. What it is about stays here and is never sent back by the browser. */
-  async start({ action, page, releases, repository }) {
-    if (action === "baseline") return this.startBaseline(repository);
+  async start({ action, page, releases, repository, commit }) {
+    if (action === "baseline") return this.startBaseline(repository, commit);
     must(["confirm", "confirm-unreviewed", "reject"].includes(action), "this isn't possible");
     const [saved] = this.rows("SELECT text FROM pages WHERE id = ? AND at > ?", String(page), this.now() - DAY);
     must(saved, "this page is too old. Load it again");
@@ -713,17 +760,14 @@ export class ReleaseDesk extends DurableObject {
     must(this.isNewest(target, every), "the review has changed, or another run waits without one. Load the page again");
   }
 
-  async startBaseline(id) {
-    const repository = (await this.github.repositories()).get(id);
+  /** `commit` is the release that the page showed. */
+  async startBaseline(id, commit) {
+    const repository = (await this.github.listed([id])).get(id);
     must(repository, "this repository isn't known");
-    const newest = await published(this.github, repository, { name: null, commit: null });
-    must(newest, "this repository has no release yet");
-    const versions = (await lockedAt(this.github, repository, newest.commit)).filter(({ checksum }) => checksum);
-    must(versions.length, "the newest release has no dependencies in a Cargo.lock");
-    return {
-      ...this.ask({ action: "baseline", versions, origin: `${repository.name} ${newest.name}` }),
-      covers: visible(`${versions.length} versions from ${repository.name} ${newest.name}`),
-    };
+    const { release, versions } = await this.beginning(repository);
+    must(release.commit === commit, "the newest release is another one now. Load the page again");
+    must(versions.length, "all of these versions are on the list already");
+    return this.ask({ action: "baseline", versions, origin: `${repository.name} ${release.name}` });
   }
 
   ask(details) {

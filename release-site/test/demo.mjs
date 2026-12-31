@@ -28,6 +28,18 @@ function repository(id, name, { version, last, packages, before, change = {}, ma
   };
 }
 
+/** So many that nobody wants to look for one in a list. Each has a release, but nothing waits. */
+function many() {
+  const words = ["amber", "birch", "cedar", "delta", "ember", "fjord", "grove", "harbor", "indigo", "juniper"];
+  const crates = (from) => Object.fromEntries(Array.from({ length: 34 }, (_, i) => [`${words[i % 10]}-crate-${from + i}`, `1.${i % 7}.0`]));
+  return Array.from({ length: 1000 }, (_, i) => {
+    const name = `example/${words[i % 10]}-${words[Math.floor(i / 10) % 10]}${i < 100 ? "" : `-${Math.floor(i / 100)}`}`;
+    const commit = sha(name);
+    return { id: 1000 + i, installation: 5, name, releases: i % 25 === 24 ? [] : ["v1.4.0"], refs: { "tags/v1.4.0": commit },
+      trees: { [commit]: { "Cargo.lock": i % 25 === 23 ? "version = 4\n" : lock(crates(i % 20)) } }, compare: {}, pulls: {}, runs: [] };
+  });
+}
+
 export function demo() {
   const all = { serde: "1.0.230", tokio: "1.52.0", toml: "1.1.0" };
   return { ...example(), repositories: [
@@ -41,6 +53,7 @@ export function demo() {
       pulls: [[140, "refactor(store): split reads from writes"], [141, "fix(store): close the file"]] }),
     repository(3, "example/sprocket", { version: "2.0.3", last: "2.0.2", before: all, packages: all,
       pulls: [[58, "fix(cli): say which file couldn't be read"]] }),
+    ...many(),
   ], jobs: { 270: "in_progress" } };
 }
 
@@ -52,7 +65,7 @@ export async function report(site, hub) {
     return site.job(path, body, { repository: name, repository_id: String(id), run_id: String(id * 100), check_run_id: String(id * 70 + 130),
       sha: program, workflow_sha: program, job_workflow_sha: program, workflow_ref: file, job_workflow_ref: file });
   };
-  for (const one of hub.repositories) {
+  for (const one of [widget, gadget, sprocket]) {
     const { release: commit, version, last, old } = one.demo;
     // The owner has confirmed the last release.
     await site.test("sql", ["INSERT INTO decisions (confirmation, state, repository, repository_name, sha, name, program, only, reviewed, waits, at) " +
