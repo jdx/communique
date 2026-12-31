@@ -1,0 +1,61 @@
+name: communique release commit
+description: Find the commit that a run publishes, and tell your release site about it
+author: jdx
+
+branding:
+  icon: git-commit
+  color: purple
+
+inputs:
+  branch:
+    description: Release branch, such as release/1.2.3
+    required: true
+  site:
+    description: "Address of your release site, which asks you to confirm this commit. Needs `id-token: write`"
+    required: false
+  tag:
+    description: Name of the release tag, if communique.toml has another one than the default
+    default: v{version}
+  token:
+    description: Token to read the branch and the tags with
+    default: ${{ github.token }}
+
+outputs:
+  version:
+    description: Version of the release
+    value: ${{ steps.commit.outputs.version }}
+  tag:
+    description: Tag of the release. It may not exist yet
+    value: ${{ steps.commit.outputs.tag }}
+  commit:
+    description: Full hash of the release commit. Use it in all later jobs, because the branch can move
+    value: ${{ steps.commit.outputs.commit }}
+  publish:
+    description: "`true`, or `false` if the tag exists already"
+    value: ${{ steps.commit.outputs.publish }}
+
+runs:
+  using: composite
+  steps:
+    - if: inputs.site != ''
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/site.sh" check'
+      env:
+        INPUT_SITE: ${{ inputs.site }}
+    - id: commit
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/commit.sh"'
+      env:
+        GH_TOKEN: ${{ inputs.token }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_TAG: ${{ inputs.tag }}
+    # GitHub only tells the site which commit the workflow comes from.
+    - if: inputs.site != '' && steps.commit.outputs.publish == 'true'
+      shell: bash
+      run: |
+        jq -n --arg commit "$COMMIT" --arg ref "refs/heads/$INPUT_BRANCH" '{commit: $commit, ref: $ref}' |
+          "$GITHUB_ACTION_PATH/../action/site.sh" send releases
+      env:
+        COMMIT: ${{ steps.commit.outputs.commit }}
+        INPUT_BRANCH: ${{ inputs.branch }}
+        INPUT_SITE: ${{ inputs.site }}

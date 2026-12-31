@@ -16,6 +16,9 @@ inputs:
   package:
     description: Package from communique.toml to write the notes for, in a repository with several
     required: false
+  site:
+    description: "Address of your release site, which shows the notes. Needs `id-token: write`"
+    required: false
   footer:
     description: Markdown file in the repository to add at the end of the notes
     required: false
@@ -45,6 +48,12 @@ runs:
       env:
         INPUT_TAG: ${{ inputs.tag }}
         INPUT_COMMIT: ${{ inputs.commit }}
+    # Before the model is paid for.
+    - if: inputs.site != ''
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/site.sh" check'
+      env:
+        INPUT_SITE: ${{ inputs.site }}
     - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
       with:
         # The previous release is found in the history.
@@ -76,3 +85,11 @@ runs:
         if-no-files-found: error
         retention-days: 14
         overwrite: true
+    # The notes are saved by now.
+    - if: inputs.site != ''
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/notes.sh" show'
+      env:
+        INPUT_COMMIT: ${{ inputs.commit }}
+        INPUT_SITE: ${{ inputs.site }}
+        NOTES_DIR: ${{ steps.run.outputs.path }}
