@@ -1,0 +1,710 @@
+// The only place with a memory: what waits, what was stated, reported and confirmed, and
+// the open question to the passkey. There is one of these, so nothing is decided twice.
+
+import { DurableObject } from "cloudflare:workers";
+import wasm from "../build/communique_release_site_bg.wasm";
+import { Challenge, initSync } from "../build/communique_release_site.js";
+import { publishedBy } from "./crates.js";
+import { DAY, answerFor, keyOf, releaseName, subject } from "./gate.js";
+import { GitHub } from "./github.js";
+import { CRATES_IO } from "./lockfile.js";
+import { sameRun } from "./oidc.js";
+import { Problem, must } from "./problem.js";
+import { closely, details, lockedAt, published } from "./release.js";
+import { report as readReport, statement } from "./reports.js";
+import { environments } from "./settings.js";
+
+initSync({ module: wasm });
+
+const MINUTE = 60_000;
+/** Most releases in one confirmation. */
+const MAX_TARGETS = 50;
+/** The largest value that a row can have is 2 MB. */
+const MAX_ROW = 1_800_000;
+
+const TABLES = `
+  CREATE TABLE IF NOT EXISTS waits (repository INTEGER, run INTEGER, environment TEXT, attempt INTEGER,
+    about TEXT, shown TEXT, at INTEGER NOT NULL, PRIMARY KEY (repository, run, environment));
+  CREATE TABLE IF NOT EXISTS statements (repository INTEGER, run INTEGER, attempt INTEGER, sha TEXT NOT NULL,
+    ref TEXT NOT NULL, workflow TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repository, run, attempt));
+  CREATE TABLE IF NOT EXISTS reports (repository INTEGER, sha TEXT, kind TEXT, state TEXT NOT NULL,
+    origin TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repository, sha, kind));
+  CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, confirmation TEXT NOT NULL,
+    state TEXT NOT NULL, repository INTEGER NOT NULL, repository_name TEXT NOT NULL, sha TEXT NOT NULL,
+    name TEXT NOT NULL, program TEXT NOT NULL, only TEXT, reviewed INTEGER NOT NULL, waits TEXT NOT NULL,
+    at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS decisions_repository ON decisions (repository, sha);
+  CREATE TABLE IF NOT EXISTS answers (id INTEGER PRIMARY KEY AUTOINCREMENT, decision INTEGER NOT NULL,
+    repository INTEGER NOT NULL, run INTEGER NOT NULL, attempt INTEGER NOT NULL, environment TEXT NOT NULL,
+    state TEXT NOT NULL, at INTEGER NOT NULL);
+  CREATE INDEX IF NOT EXISTS answers_run ON answers (repository, run);
+  CREATE TABLE IF NOT EXISTS vetted (name TEXT, version TEXT, checksum TEXT, state TEXT NOT NULL,
+    origin TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (name, version, checksum));
+  CREATE TABLE IF NOT EXISTS contents (name TEXT, version TEXT, checksum TEXT, decision INTEGER,
+    PRIMARY KEY (name, version, checksum, decision)) WITHOUT ROWID;
+  CREATE TABLE IF NOT EXISTS own_crates (name TEXT, version TEXT, repository INTEGER, sha TEXT, looked INTEGER,
+    PRIMARY KEY (name, version, repository, sha));
+  CREATE TABLE IF NOT EXISTS details (id TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS pages (id TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS results (id TEXT PRIMARY KEY, at INTEGER NOT NULL, text TEXT);
+  CREATE TABLE IF NOT EXISTS counters (credential TEXT PRIMARY KEY, value INTEGER NOT NULL);
+`;
+
+/** What the Worker may call. */
+const CALLS = new Set([
+  "hint", "state", "scope", "report", "waiting", "list", "release", "vettedList", "start", "finish", "takeOff",
+]);
+
+export class ReleaseDesk extends DurableObject {
+  constructor(ctx, env) {
+    super(ctx, env);
+    this.sql = ctx.storage.sql;
+    this.sql.exec(TABLES);
+    this.github = new GitHub(env, () => this.now());
+    this.looks = new Map();
+    this.reading = new Map();
+    this.refreshed = -Infinity;
+  }
+
+  now() {
+    return Date.now();
+  }
+
+  /** Errors lose their class on the way to the Worker, so they are part of the answer. */
+  async call(name, ...args) {
+    if (!CALLS.has(name)) throw new Error("unknown call");
+    try {
+      return { value: await this[name](...args) };
+    } catch (error) {
+      if (error instanceof Problem) return { problem: { message: error.message, status: error.status } };
+      // It could quote a setting.
+      console.error("failed:", name, error?.name);
+      return { problem: { message: "the site failed", status: 500 } };
+    }
+  }
+
+  rows(query, ...values) {
+    return this.sql.exec(query, ...values).toArray();
+  }
+
+  // What waits
+
+  /** GitHub says that a job waits. Everything else about it is read from GitHub. */
+  async hint(wait) {
+    if (!environments(this.env).includes(wait.environment)) return;
+    this.remember(wait);
+    // Saved, so that it is tried again if this doesn't work.
+    await this.wake(MINUTE);
+    this.ctx.waitUntil(this.look(wait, true).catch(() => {}).finally(() => this.plan()));
+  }
+
+  remember({ repository, run, environment }) {
+    this.sql.exec("INSERT OR IGNORE INTO waits (repository, run, environment, at) VALUES (?, ?, ?, ?)",
+      repository, run, environment, this.now());
+  }
+
+  forget({ repository, run, environment }) {
+    this.sql.exec("DELETE FROM waits WHERE repository = ? AND run = ? AND environment = ?",
+      repository, run, environment);
+  }
+
+  waits() {
+    return this.rows("SELECT * FROM waits ORDER BY at, run").map(({ about, shown, ...row }) =>
+      ({ ...row, about: JSON.parse(about), shown: JSON.parse(shown) }));
+  }
+
+  /** Read whether a job still waits, and answer GitHub if that is decided. */
+  async look(wait, hinted = false) {
+    const id = `${wait.repository}/${wait.run}/${wait.environment}`;
+    // Two at once could both answer.
+    const work = (this.looks.get(id) ?? Promise.resolve()).catch(() => {}).then(() => this.lookNow(wait, hinted));
+    this.looks.set(id, work);
+    try {
+      return await work;
+    } finally {
+      if (this.looks.get(id) === work) this.looks.delete(id);
+    }
+  }
+
+  async lookNow(wait, hinted) {
+    const { environment } = wait;
+    const repository = (await this.github.repositories()).get(wait.repository);
+    if (!repository) return this.forget(wait);
+    let run;
+    try {
+      run = await this.github.run(repository, wait.run);
+    } catch (error) {
+      if (error.github === 404) return this.forget(wait);
+      throw error;
+    }
+    if (run.status === "completed") return this.forget(wait);
+    if (!await this.isWaiting(repository, run, environment)) {
+      // The webhook can be faster than GitHub's own list, so a new one is tried again.
+      const [row] = this.rows("SELECT about, at FROM waits WHERE repository = ? AND run = ? AND environment = ?",
+        repository.id, run.id, environment);
+      return row && !row.about && this.now() - row.at < 3 * MINUTE ? null : this.forget(wait);
+    }
+    const at = { run: run.id, attempt: run.run_attempt, environment };
+    const about = subject(run, this.stated(repository.id, run.id, run.run_attempt));
+    const shown = {
+      workflow: String(run.path).split("@")[0].split("/").at(-1), event: run.event, branch: run.head_branch,
+      title: run.display_title, actor: run.triggering_actor?.login ?? null,
+    };
+    this.remember(wait);
+    this.sql.exec("UPDATE waits SET attempt = ?, about = ?, shown = ? WHERE repository = ? AND run = ? AND environment = ?",
+      run.run_attempt, JSON.stringify(about), JSON.stringify(shown), repository.id, run.id, environment);
+    const answer = answerFor(this.decisions(repository.id), about, at, this.now());
+    if (!answer) return null;
+    // GitHub can take a moment to notice. A new request always gets its answer.
+    const [last] = this.rows("SELECT at FROM answers WHERE repository = ? AND run = ? AND attempt = ? " +
+      "AND environment = ? ORDER BY id DESC LIMIT 1", repository.id, at.run, at.attempt, environment);
+    if (!hinted && last && this.now() - last.at < MINUTE) {
+      this.forget(wait);
+      return answer.state;
+    }
+    await this.github.answer(repository, at, answer.state,
+      answer.state === "approved" ? `Confirmed ${about.name} at ${about.commit} with a passkey.` : "Rejected with a passkey.");
+    this.ctx.storage.transactionSync(() => {
+      this.sql.exec("INSERT INTO answers (decision, repository, run, attempt, environment, state, at) VALUES (?, ?, ?, ?, ?, ?, ?)",
+        answer.decision.id, repository.id, at.run, at.attempt, environment, answer.state, this.now());
+      this.forget(wait);
+    });
+    return answer.state;
+  }
+
+  async isWaiting(repository, run, environment) {
+    const pending = await this.github.pending(repository, run.id);
+    if (pending.length) return pending.includes(environment);
+    // GitHub doesn't document whether that list has rules of Apps. A waiting job is enough.
+    const known = this.rows("SELECT 1 FROM waits WHERE repository = ? AND run = ? AND environment = ?",
+      repository.id, run.id, environment).length;
+    return known > 0 && (await this.github.jobs(repository, run.id)).some(({ status }) => status === "waiting");
+  }
+
+  /** Find waiting jobs whose webhook got lost, and look at all of them. */
+  async refresh(only) {
+    const names = environments(this.env);
+    const failed = [];
+    const repositories = [...(await this.github.repositories()).values()].filter(({ id }) => !only || only.has(id));
+    await Promise.all(repositories.map(async (repository) => {
+      try {
+        for (const run of await this.github.waitingRuns(repository)) {
+          if (this.rows("SELECT 1 FROM waits WHERE repository = ? AND run = ?", repository.id, run).length) continue;
+          for (const environment of await this.github.pending(repository, run)) {
+            if (names.includes(environment)) this.remember({ repository: repository.id, run, environment });
+          }
+        }
+      } catch (error) {
+        failed.push({ name: repository.name, why: error instanceof Problem ? error.message : "it can't be read" });
+      }
+    }));
+    await Promise.all(this.waits().filter(({ repository }) => !only || only.has(repository)).map(async (wait) => {
+      try {
+        await this.look(wait);
+      } catch (error) {
+        const name = repositories.find(({ id }) => id === wait.repository)?.name ?? "A repository";
+        failed.push({ name, why: error instanceof Problem ? error.message : `run ${wait.run} can't be read` });
+      }
+    }));
+    if (!only) this.refreshed = this.now();
+    return failed;
+  }
+
+  /** What still has to be done without the owner. */
+  open() {
+    const now = this.now();
+    const decided = this.waits().filter(({ repository, run, attempt, environment, about }) =>
+      !about || answerFor(this.decisions(repository), about, { run, attempt, environment }, now));
+    const confirmed = this.rows("SELECT DISTINCT repository FROM decisions WHERE state = 'confirmed' AND at > ?", now - DAY);
+    return { decided, confirmed: new Set(confirmed.map(({ repository }) => repository)) };
+  }
+
+  async plan() {
+    const { decided, confirmed } = this.open();
+    if (decided.length) await this.wake(MINUTE);
+    else if (confirmed.size) await this.wake(5 * MINUTE);
+  }
+
+  /** Look again after `time`, or earlier if that is planned already. */
+  async wake(time) {
+    const planned = await this.ctx.storage.getAlarm();
+    const at = Date.now() + time;
+    if (planned === null || planned > at) await this.ctx.storage.setAlarm(at);
+  }
+
+  async alarm() {
+    // First, so that it goes on whatever happens.
+    const { decided, confirmed } = this.open();
+    if (!decided.length && !confirmed.size) return;
+    await this.ctx.storage.setAlarm(Date.now() + 5 * MINUTE);
+    await Promise.all(decided.map((wait) => this.look(wait).catch(() => {})));
+    if (confirmed.size) await this.refresh(confirmed).catch(() => {});
+    await this.plan();
+  }
+
+  // What jobs say
+
+  stated(repository, run, attempt) {
+    const [found] = this.rows("SELECT * FROM statements WHERE repository = ? AND run = ? ORDER BY attempt DESC LIMIT 1",
+      repository, run);
+    // GitHub's answer about the run was older than the statement.
+    must(!found || found.attempt <= attempt, "the run has just been repeated. Try again", 503);
+    return found && { commit: found.sha, ref: found.ref };
+  }
+
+  /** The repository and the run of a token, compared with GitHub. */
+  async origin(from) {
+    const repository = (await this.github.repositories()).get(from.repository);
+    must(repository && repository.name === from.name, "the App isn't installed in this repository", 403);
+    must(sameRun(await this.github.run(repository, from.run), from), "GitHub knows this run differently", 403);
+    return repository;
+  }
+
+  async state(from, body) {
+    const { commit, ref } = statement(body);
+    const repository = await this.origin(from);
+    // This also refuses a commit that is only in a fork.
+    must(await this.github.tip(repository, ref) === commit, "this branch or tag isn't at this commit", 409);
+    this.sql.exec("INSERT OR IGNORE INTO statements VALUES (?, ?, ?, ?, ?, ?, ?)",
+      repository.id, from.run, from.attempt, commit, ref, from.called, this.now());
+    const [saved] = this.rows("SELECT sha, ref FROM statements WHERE repository = ? AND run = ? AND attempt = ?",
+      repository.id, from.run, from.attempt);
+    must(saved.sha === commit && saved.ref === ref, "this run has already stated something else", 409);
+    return { name: releaseName(ref), commit };
+  }
+
+  /** Refuse a commit that isn't what this run is about. */
+  bound(from, commit) {
+    const stated = this.stated(from.repository, from.run, from.attempt);
+    must(commit === (stated ? stated.commit : from.program), "this run isn't about this commit", 403);
+    return { commit, name: releaseName(stated?.ref ?? from.ref), program: from.program, only: null };
+  }
+
+  async scope(from, commit) {
+    const repository = await this.origin(from);
+    const about = this.bound(from, commit);
+    const { found } = await this.read(repository, about);
+    const { unknown } = await this.sort(found.packages.all);
+    return {
+      name: about.name, commit, base: found.base && { name: found.base.name, commit: found.base.commit },
+      packages: unknown.filter(({ checksum }) => checksum).map(({ name, version, checksum }) => ({ name, version, checksum })),
+    };
+  }
+
+  async report(from, body) {
+    const { commit, kind, state, ...rest } = readReport(body);
+    const repository = await this.origin(from);
+    this.bound(from, commit);
+    const text = JSON.stringify(rest);
+    must(text.length <= MAX_ROW, "the report is too long", 413);
+    const { run, attempt, job, workflow, called, program } = from;
+    this.sql.exec("INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?, ?, ?, ?)", repository.id, commit, kind, state,
+      JSON.stringify({ run, attempt, job, workflow: called ?? workflow, program }), text, this.now());
+    return { kind, state };
+  }
+
+  /** The newest notes or review of a commit. `state` is "none" without any. */
+  async reported(repository, commit, kind) {
+    const [row] = this.rows("SELECT * FROM reports WHERE repository = ? AND sha = ? AND kind = ?",
+      repository.id, commit, kind);
+    if (!row) return { state: "none" };
+    const found = { ...JSON.parse(row.body), state: row.state, at: row.at, from: JSON.parse(row.origin) };
+    if (row.state !== "running") return found;
+    try {
+      const { run, attempt, job } = found.from;
+      const over = job
+        ? (await this.github.find(repository, `actions/jobs/${job}`, `job ${job}`))?.status ?? "completed"
+        : await this.github.run(repository, run).then((now) => now.run_attempt === attempt ? now.status : "completed");
+      if (over === "completed") found.state = "stopped";
+    } catch {
+      // It isn't done either way.
+    }
+    return found;
+  }
+
+  // What the owner sees
+
+  /** Everything decided about a repository, newest first. */
+  decisions(repository) {
+    return this.rows("SELECT * FROM decisions WHERE repository = ? ORDER BY id DESC", repository)
+      .map(({ sha, waits, ...row }) => ({ ...row, commit: sha, waits: JSON.parse(waits) }));
+  }
+
+  /** Where the look at a release begins. */
+  async base(repository, about) {
+    const last = this.decisions(repository.id).find(({ state, only, commit }) =>
+      state === "confirmed" && (only === null || about.only !== null) && commit !== about.commit);
+    // A branch that was never published can be gone, and its commit with it.
+    if (!last || !await this.exists(repository, last.commit)) return published(this.github, repository, about);
+    return { commit: last.commit, name: last.name, program: last.program, kind: "confirmed" };
+  }
+
+  async exists(repository, commit) {
+    return Boolean(await this.github.find(repository, `git/commits/${commit}`, "a commit"));
+  }
+
+  /** Whether further jobs of this release are let through now. */
+  passes(repository, about) {
+    const any = { run: 0, attempt: 0, environment: "" };
+    return answerFor(this.decisions(repository), about, any, this.now())?.state === "approved";
+  }
+
+  /** What a release changes. The commits are fixed, so it only has to be read once. */
+  async read(repository, about) {
+    const base = await this.base(repository, about);
+    const id = JSON.stringify([repository.id, about.commit, about.program, base]);
+    const [saved] = this.rows("SELECT text FROM details WHERE id = ?", id);
+    if (saved) return { id, found: JSON.parse(saved.text) };
+    if (!this.reading.has(id)) {
+      this.reading.set(id, details(this.github, repository, about, base).finally(() => this.reading.delete(id)));
+    }
+    const found = await this.reading.get(id);
+    const text = JSON.stringify(found);
+    if (text.length <= MAX_ROW) this.sql.exec("INSERT OR REPLACE INTO details VALUES (?, ?, ?)", id, this.now(), text);
+    return { id, found };
+  }
+
+  /** Which packages are vetted, and which aren't. */
+  async sort(all) {
+    const known = [], unknown = [];
+    for (const one of all) {
+      let row = one.checksum && this.vetted(one);
+      if (!row && one.checksum && one.source === CRATES_IO && await this.isOwn(one)) row = this.vetted(one);
+      if (row && row.state !== "removed") known.push({ ...one, state: row.state, at: row.at });
+      else unknown.push({ ...one, removed: row?.at ?? null });
+    }
+    return { known, unknown };
+  }
+
+  vetted({ name, version, checksum }) {
+    return this.rows("SELECT * FROM vetted WHERE name = ? AND version = ? AND checksum = ?", name, version, checksum)[0];
+  }
+
+  vet({ name, version, checksum }, state, origin) {
+    // A review counts for more than the starting point, and undoes a removal.
+    this.sql.exec("INSERT INTO vetted VALUES (?, ?, ?, ?, ?, ?) ON CONFLICT DO " +
+      (state === "reviewed" ? "UPDATE SET state = excluded.state, origin = excluded.origin, at = excluded.at WHERE state != 'reviewed'" : "NOTHING"),
+    name, version, checksum, state, origin, this.now());
+  }
+
+  /** Whether a run that the owner let through after a review has published this version. */
+  async isOwn({ name, version, checksum }) {
+    const releases = this.rows("SELECT * FROM own_crates WHERE name = ? AND version = ?", name, version);
+    if (!releases.length || releases.every(({ looked }) => looked && this.now() - looked < 60 * MINUTE)) return false;
+    let by;
+    try {
+      by = await publishedBy(name, version);
+    } catch {
+      return false;
+    }
+    this.sql.exec("UPDATE own_crates SET looked = ? WHERE name = ? AND version = ?", this.now(), name, version);
+    if (!by || by.checksum !== checksum || !Number.isSafeInteger(by.run)) return false;
+    for (const { repository, sha } of releases) {
+      const [passed] = this.rows("SELECT d.repository_name AS repository, d.name FROM answers a JOIN decisions d ON d.id = a.decision " +
+        "WHERE a.state = 'approved' AND a.repository = ? AND a.run = ? AND d.sha = ? AND d.reviewed = 1", repository, by.run, sha);
+      if (passed && passed.repository.toLowerCase() === by.repository.toLowerCase()) {
+        this.vet({ name, version, checksum }, "reviewed", `${passed.repository} ${passed.name}`);
+        return true;
+      }
+    }
+    return false;
+  }
+
+  /** Everything that a page shows about one release. */
+  async view(repository, about, waits) {
+    const [review, notes] = await Promise.all(["review", "notes"].map((kind) =>
+      this.reported(repository, about.commit, kind)));
+    const decisions = this.decisions(repository.id)
+      .filter(({ commit, name, only }) => commit === about.commit && name === about.name && only === about.only);
+    const active = this.passes(repository.id, about);
+    const one = {
+      key: keyOf(repository.id, about), repository, about, waits, review, notes, active,
+      earlier: decisions[0] ? { state: decisions[0].state, at: decisions[0].at } : null,
+    };
+    try {
+      const { id, found } = await this.read(repository, about);
+      const { known, unknown } = await this.sort(found.packages.all);
+      const review = { ...one.review };
+      return {
+        ...one, id, found, vetted: { known, unknown },
+        closely: closely(found) || about.only !== null || review.state !== "done" ||
+          Boolean(review.findings?.length) || unknown.some(({ removed }) => removed),
+      };
+    } catch (error) {
+      return { ...one, closely: true, problem: error instanceof Problem ? error.message : "it can't be read" };
+    }
+  }
+
+  /** Remember what a page shows. Nothing else can be confirmed from it. */
+  save(releases) {
+    const id = crypto.randomUUID();
+    const now = this.now();
+    this.sql.exec("DELETE FROM pages WHERE at < ?", now - DAY);
+    this.sql.exec("DELETE FROM results WHERE at < ?", now - DAY);
+    this.sql.exec("DELETE FROM details WHERE at < ?", now - 30 * DAY);
+    this.sql.exec("INSERT INTO pages VALUES (?, ?, ?)", id, now, JSON.stringify(releases.map((one) => ({
+      key: one.key, repository: one.repository.id, name: one.repository.name, about: one.about,
+      details: one.id ?? null, complete: !one.problem,
+      // A newer report wasn't on the page.
+      review: one.review.state === "done" ? one.review.at : null,
+      waits: one.waits.map(({ run, attempt, environment }) => ({ run, attempt, environment })),
+    }))));
+    return id;
+  }
+
+  /** The waiting jobs of each release. */
+  groups(repositories) {
+    const groups = new Map();
+    for (const { repository, about, shown, at, run, attempt, environment } of this.waits()) {
+      const known = repositories.get(repository);
+      if (!about || !known) continue;
+      const key = keyOf(repository, about);
+      if (!groups.has(key)) groups.set(key, { repository: known, about, waits: [] });
+      groups.get(key).waits.push({ ...shown, at, run, attempt, environment });
+    }
+    return groups;
+  }
+
+  async list() {
+    const failed = await this.refresh();
+    const repositories = await this.github.repositories();
+    const releases = await Promise.all([...this.groups(repositories).values()].map(({ repository, about, waits }) =>
+      this.view(repository, about, waits)));
+    const now = this.now();
+    const confirmed = this.rows("SELECT * FROM decisions WHERE state = 'confirmed' AND at > ? ORDER BY id DESC", now - DAY)
+      .map((row) => ({
+        repository: { id: row.repository, name: row.repository_name }, at: row.at,
+        about: { commit: row.sha, name: row.name, program: row.program, only: row.only },
+        jobs: this.rows("SELECT COUNT(*) AS count FROM answers WHERE decision = ?", row.id)[0].count,
+      }))
+      .filter(({ repository, about }) => this.passes(repository.id, about));
+    return {
+      page: this.save(releases), releases, failed, confirmed, passkey: this.credential(),
+      repositories: [...repositories.values()].map(({ name }) => name).sort(),
+    };
+  }
+
+  async release(key) {
+    const [id, commit, name, program, only] = JSON.parse(key);
+    const about = { commit, name, program, only };
+    const repositories = await this.github.repositories();
+    const repository = repositories.get(id);
+    must(repository && keyOf(id, about) === key, "There is no such release", 404);
+    await Promise.all(this.waits().filter((wait) => wait.repository === id).map((wait) => this.look(wait).catch(() => {})));
+    const waits = this.groups(repositories).get(key)?.waits ?? [];
+    must(waits.length || this.decisions(id).some((one) => keyOf(id, one) === key), "This release doesn't wait anymore", 404);
+    const release = await this.view(repository, about, waits);
+    return { page: this.save([release]), release };
+  }
+
+  /** For another page. It has no reports. */
+  async waiting() {
+    if (this.now() - this.refreshed > MINUTE) {
+      const failed = await this.refresh();
+      must(!failed.length, "GitHub can't be read completely now", 503);
+    }
+    const repositories = await this.github.repositories();
+    return [...this.groups(repositories)].map(([key, { repository, about, waits }]) => ({
+      repository: repository.name, name: about.name, commit: about.commit,
+      since: new Date(Math.min(...waits.map(({ at }) => at))).toISOString(), jobs: waits.length,
+      review: this.rows("SELECT state FROM reports WHERE repository = ? AND sha = ? AND kind = 'review'",
+        repository.id, about.commit)[0]?.state ?? "none",
+      path: "/release?key=" + encodeURIComponent(key),
+    }));
+  }
+
+  async vettedList(search) {
+    const pattern = "%" + String(search ?? "").replace(/[\\%_]/g, "\\$&") + "%";
+    const versions = this.rows("SELECT * FROM vetted WHERE name LIKE ? ESCAPE '\\' ORDER BY name, version LIMIT 300", pattern)
+      .map((one) => ({
+        ...one,
+        releases: one.state !== "removed" ? [] : this.rows("SELECT DISTINCT d.repository_name AS repository, d.name FROM contents c " +
+          "JOIN decisions d ON d.id = c.decision WHERE c.name = ? AND c.version = ? AND c.checksum = ? ORDER BY d.id DESC",
+        one.name, one.version, one.checksum),
+      }));
+    const [{ count }] = this.rows("SELECT COUNT(*) AS count FROM vetted WHERE state != 'removed'");
+    return { versions, count, repositories: [...(await this.github.repositories()).values()] };
+  }
+
+  /** This only makes the next review read more, so it needs no passkey. */
+  takeOff({ name, version, checksum }) {
+    must([name, version, checksum].every((part) => typeof part === "string"), "this version isn't on the list");
+    must(this.vetted({ name, version, checksum }), "this version isn't on the list");
+    this.sql.exec("UPDATE vetted SET state = 'removed', at = ? WHERE name = ? AND version = ? AND checksum = ?",
+      this.now(), name, version, checksum);
+    return {};
+  }
+
+  // The passkey
+
+  credential() {
+    let id;
+    try {
+      id = JSON.parse(this.env.PASSKEY).cred.cred_id;
+    } catch {}
+    must(typeof id === "string" && id, "the setting PASSKEY can't be read", 500);
+    return id;
+  }
+
+  /** Ask for the passkey. What it is about stays here and is never sent back by the browser. */
+  async start({ action, page, releases, repository }) {
+    if (action === "baseline") return this.startBaseline(repository);
+    must(["confirm", "confirm-unreviewed", "reject"].includes(action), "this isn't possible");
+    const [saved] = this.rows("SELECT text FROM pages WHERE id = ? AND at > ?", String(page), this.now() - DAY);
+    must(saved, "this page is too old. Load it again");
+    must(Array.isArray(releases) && releases.length > 0 && releases.length <= MAX_TARGETS &&
+      new Set(releases).size === releases.length, "select at least one release");
+    const shown = JSON.parse(saved.text);
+    const targets = releases.map((key) => {
+      const target = shown.find((one) => one.key === key);
+      must(target, "this page didn't show that release. Load it again");
+      if (action !== "reject") {
+        must(target.waits.length, "nothing waits for this anymore");
+        must(target.complete, "this release can't be read completely, so it can't be confirmed");
+      }
+      if (action === "confirm") {
+        must(this.reviewOf(target), "a release has no finished review, or a newer one. Load the page again");
+      }
+      return target;
+    });
+    return this.ask({ action, targets });
+  }
+
+  /** The finished review that the page showed, if it is still the newest. */
+  reviewOf({ repository, about, review }) {
+    if (review === null) return undefined;
+    return this.rows("SELECT body FROM reports WHERE repository = ? AND sha = ? AND kind = 'review' AND state = 'done' AND at = ?",
+      repository, about.commit, review)[0];
+  }
+
+  async startBaseline(id) {
+    const repository = (await this.github.repositories()).get(id);
+    must(repository, "this repository isn't known");
+    const newest = await published(this.github, repository, { name: null, commit: null });
+    must(newest, "this repository has no release yet");
+    const versions = (await lockedAt(this.github, repository, newest.commit)).filter(({ checksum }) => checksum);
+    must(versions.length, "the newest release has no dependencies in a Cargo.lock");
+    return {
+      ...this.ask({ action: "baseline", versions, origin: `${repository.name} ${newest.name}` }),
+      covers: `${versions.length} versions from ${repository.name} ${newest.name}`,
+    };
+  }
+
+  ask(details) {
+    const challenge = new Challenge(this.env.ORIGIN, this.env.PASSKEY);
+    const id = crypto.randomUUID();
+    const lifetime = challenge.lifetime() * 1000;
+    this.take()?.challenge.free();
+    // The timer also keeps this object in memory while the owner looks at the question.
+    const timer = setTimeout(() => {
+      if (this.question?.id === id) this.take().challenge.free();
+    }, lifetime);
+    this.question = { id, ...details, challenge, timer, until: this.now() + lifetime };
+    return { id, options: JSON.parse(challenge.options()) };
+  }
+
+  /** Remove the open question, and return it. */
+  take() {
+    const { question } = this;
+    clearTimeout(question?.timer);
+    this.question = null;
+    return question;
+  }
+
+  async finish({ id, credential }) {
+    // The browser may send it again if it lost the connection. Nothing is done twice.
+    const [earlier] = this.rows("SELECT text FROM results WHERE id = ?", String(id));
+    if (earlier) {
+      must(earlier.text, "this was confirmed, and is still being carried out. Load the page again", 409);
+      return JSON.parse(earlier.text);
+    }
+    const over = "this question is over. Load the page again";
+    must(this.question && this.question.id === id, over);
+    // It is gone before anything is checked, so there is only one try.
+    const question = this.take();
+    if (this.now() >= question.until) {
+      question.challenge.free();
+      throw new Problem(over);
+    }
+    let counter;
+    try {
+      counter = question.challenge.finish(JSON.stringify(credential ?? null));
+    } catch (error) {
+      throw new Problem(`${error.message}. Nothing was changed`);
+    }
+    const key = this.credential();
+    const [last] = this.rows("SELECT value FROM counters WHERE credential = ?", key);
+    // A synced passkey always says 0. One that counts has to go on counting.
+    must(!last || counter > last.value, "the passkey's counter didn't advance. Nothing was changed");
+    this.ctx.storage.transactionSync(() => {
+      if (counter) this.sql.exec("INSERT OR REPLACE INTO counters VALUES (?, ?)", key, counter);
+      this.sql.exec("INSERT INTO results VALUES (?, ?, NULL)", id, this.now());
+      if (question.action === "baseline") {
+        for (const one of question.versions) this.vet(one, "baseline", question.origin);
+      } else {
+        for (const target of question.targets) target.decision = this.decide(id, question.action, target);
+      }
+    });
+    await this.ctx.storage.sync();
+    const result = question.action === "baseline" ? { added: question.versions.length } : {
+      outcomes: await Promise.all(question.targets.map((target) => this.carryOut(question.action, target))),
+    };
+    this.sql.exec("UPDATE results SET text = ? WHERE id = ?", JSON.stringify(result), id);
+    await this.plan();
+    return result;
+  }
+
+  /** Write a decision down. It counts from here on, also if GitHub can't be reached now. */
+  decide(confirmation, action, target) {
+    const { repository, name, about, waits, details } = target;
+    const now = this.now();
+    const review = action === "confirm" && this.reviewOf(target);
+    const reviewed = Boolean(review);
+    const all = new Map([...waits, ...this.waitsOf(repository, about)].map(({ run, attempt, environment }) =>
+      [`${run}/${attempt}/${environment}`, { run, attempt, environment }]));
+    const { id } = this.sql.exec("INSERT INTO decisions (confirmation, state, repository, repository_name, sha, name, program, only, " +
+      "reviewed, waits, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id", confirmation,
+    action === "reject" ? "rejected" : "confirmed", repository, name, about.commit, about.name, about.program, about.only,
+    Number(reviewed), JSON.stringify([...all.values()]), now).one();
+    if (action === "reject") return id;
+    const [saved] = this.rows("SELECT text FROM details WHERE id = ?", details);
+    if (!saved) return id;
+    const { packages } = JSON.parse(saved.text);
+    const idOf = (one) => JSON.stringify([one.name, one.version, one.checksum]);
+    const read = new Set(reviewed ? JSON.parse(review.body).packages.map(idOf) : []);
+    for (const one of packages.all) {
+      if (!one.checksum) continue;
+      this.sql.exec("INSERT OR IGNORE INTO contents VALUES (?, ?, ?, ?)", one.name, one.version, one.checksum, id);
+      if (read.has(idOf(one))) this.vet(one, "reviewed", `${name} ${about.name}`);
+    }
+    if (reviewed) {
+      for (const one of packages.own) {
+        this.sql.exec("INSERT OR IGNORE INTO own_crates VALUES (?, ?, ?, ?, NULL)", one.name, one.version, repository, about.commit);
+      }
+    }
+    return id;
+  }
+
+  waitsOf(repository, about) {
+    const key = keyOf(repository, about);
+    return this.waits().filter((wait) => wait.repository === repository && wait.about && keyOf(repository, wait.about) === key);
+  }
+
+  /** Tell GitHub about every job that waits for this release. */
+  async carryOut(action, { key, repository, name, about, waits, decision }) {
+    const all = new Map([...waits.map((wait) => ({ ...wait, repository })), ...this.waitsOf(repository, about)]
+      .map((wait) => [`${wait.run}/${wait.environment}`, wait]));
+    const jobs = await Promise.all([...all.values()].map(async ({ run, environment }) => {
+      try {
+        const state = await this.look({ repository, run, environment }) ??
+          // A webhook can have been faster.
+          this.rows("SELECT state FROM answers WHERE decision = ? AND run = ? AND environment = ?", decision, run, environment)[0]?.state;
+        // Without an answer, the job has ended, or it is about another commit by now.
+        return { run, environment, state: state ?? "gone" };
+      } catch (error) {
+        return { run, environment, state: "failed", why: error instanceof Problem ? error.message : "the site failed" };
+      }
+    }));
+    return { key, repository: name, name: about.name, commit: about.commit, jobs };
+  }
+}

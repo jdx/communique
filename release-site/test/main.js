@@ -1,0 +1,48 @@
+// The real Worker, with `hub.js` as GitHub and a clock that the tests can turn.
+import worker, { ReleaseDesk as Desk } from "../worker/index.js";
+import { answer } from "./hub.js";
+
+let hub = null;
+globalThis.fetch = async (url, options) => {
+  // Signals of the real one would keep the timers of a request alive.
+  const response = await answer(hub, url, options);
+  if (hub.slow) await new Promise((resolve) => setTimeout(resolve, hub.slow));
+  return response;
+};
+
+export class ReleaseDesk extends Desk {
+  ahead = 0;
+  now() {
+    return Date.now() + (this.ahead ?? 0);
+  }
+  async test(name, value) {
+    switch (name) {
+      case "hub": {
+        const now = hub;
+        if (value) hub = value;
+        return now;
+      }
+      case "ahead": this.ahead += value; return null;
+      case "alarm": await this.alarm(); return this.ctx.storage.getAlarm();
+      case "sql": return this.rows(...value);
+      case "settings":
+        this.env = { ...this.env, ...value };
+        this.github.env = this.env;
+        this.github.known = undefined;
+        return null;
+      // Wait until what a webhook started is done.
+      case "idle": while (this.looks.size) await Promise.allSettled([...this.looks.values()]); return null;
+    }
+  }
+}
+
+export default {
+  async fetch(request, env, ctx) {
+    const { pathname } = new URL(request.url);
+    const [, name] = /^\/test\/(\w+)$/.exec(pathname) ?? [];
+    if (name) return Response.json(await env.DESK.getByName("owner").test(name, await request.json()) ?? null);
+    // As if nobody was signed in.
+    if (request.headers.get("x-test") === "signed-out") return worker.fetch(request, env, { waitUntil: (work) => ctx.waitUntil(work) });
+    return worker.fetch(request, env, ctx);
+  },
+};
