@@ -2,6 +2,7 @@
 
 import { must } from "./problem.js";
 import { isCommit } from "./gate.js";
+import { WORKFLOW } from "./settings.js";
 
 const ISSUER = "https://token.actions.githubusercontent.com";
 const HOUR = 60 * 60 * 1000;
@@ -61,33 +62,48 @@ const matches = (pattern, ref) => pattern.endsWith("/*")
   : ref === pattern;
 
 /**
- * What a token proves about its job, if the settings list its workflow. `rules` is the
- * setting REPORTERS.
+ * Events that only somebody with write access can cause, and that can have a workflow of the
+ * default branch. `pull_request_target`, `issue_comment` and `workflow_run` have one too, but
+ * a stranger can cause them, and such a run may work with what the stranger wrote.
  */
-export function reporter(claims, rules) {
+const EVENTS = new Set(["push", "schedule", "workflow_dispatch"]);
+
+/**
+ * What a token proves about its job, if it may send something. `accounts` are those whose
+ * repositories count, and `rules` is the setting REPORTERS or null. Only GitHub knows the
+ * rest: whether the App is installed there, and which branch is the default one.
+ */
+export function reporter(claims, accounts, rules) {
   const no = (what) => `${what} isn't listed in the settings of this site`;
-  const { repository, ref } = claims;
-  must(typeof repository === "string" && Object.hasOwn(rules, repository), no("this repository"), 403);
-  const rule = rules[repository];
-  must(typeof ref === "string" && rule.refs.some((one) => matches(one, ref)), no("this branch"), 403);
-  // A pull request can bring its own workflow.
-  must(!String(claims.event_name).startsWith("pull_request"), "a pull request can't send this", 403);
+  const { repository, ref, event_name: event } = claims;
+  must(typeof repository === "string" && accounts.includes(repository.split("/")[0].toLowerCase()),
+    no("the account of this repository"), 403);
+  must(typeof ref === "string" && ref.startsWith("refs/heads/"), "only a workflow of the default branch can send this", 403);
+  must(EVENTS.has(event), `a run that was started by ${event} can't send this`, 403);
   const file = (value) => {
-    const found = rule.workflows.find((name) => value === `${repository}/.github/workflows/${name}@${ref}`);
-    must(found, no("this workflow"), 403);
-    return found;
+    const before = `${repository}/.github/workflows/`, after = `@${ref}`;
+    const name = typeof value === "string" && value.startsWith(before) && value.endsWith(after)
+      ? value.slice(before.length, -after.length) : "";
+    must(WORKFLOW.test(name), "the workflow isn't from this branch of this repository", 403);
+    return name;
   };
   const workflow = file(claims.workflow_ref);
   // The file with the job itself, if another one calls it.
   const called = claims.job_workflow_ref === undefined ? workflow : file(claims.job_workflow_ref);
   must(isCommit(claims.sha) && claims.workflow_sha === claims.sha &&
     [undefined, claims.sha].includes(claims.job_workflow_sha), "the workflow is from another commit", 403);
+  if (rules) {
+    must(Object.hasOwn(rules, repository), no("this repository"), 403);
+    const { workflows, refs } = rules[repository];
+    must(refs.some((one) => matches(one, ref)), no("this branch"), 403);
+    must(workflows.includes(workflow) && workflows.includes(called), no("this workflow"), 403);
+  }
   const number = (value) => {
     must(/^[1-9]\d{0,15}$/.test(String(value)), "the token has an unexpected form", 403);
     return Number(value);
   };
   return {
-    repository: number(claims.repository_id), name: repository, ref, workflow, called,
+    repository: number(claims.repository_id), name: repository, ref, event, workflow, called,
     program: claims.sha, run: number(claims.run_id), attempt: number(claims.run_attempt),
     job: claims.check_run_id === undefined ? null : number(claims.check_run_id),
   };
@@ -96,6 +112,6 @@ export function reporter(claims, rules) {
 /** Compare the run on GitHub with what the token says about it. */
 export function sameRun(run, from) {
   return run.id === from.run && run.repository?.id === from.repository && run.head_sha === from.program &&
-    run.run_attempt === from.attempt && run.status !== "completed" &&
+    run.run_attempt === from.attempt && run.status !== "completed" && run.event === from.event &&
     String(run.path).split("@")[0] === ".github/workflows/" + from.workflow;
 }

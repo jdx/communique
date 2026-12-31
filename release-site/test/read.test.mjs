@@ -181,7 +181,8 @@ test("the settings say what is wrong without quoting it", () => {
   assert.deepEqual(environments({ ENVIRONMENTS: "release, production" }), ["release", "production"]);
   const good = { "example/widget": { workflows: ["release.yml"], refs: ["refs/heads/main", "refs/heads/release/*"] } };
   assert.deepEqual(reporters({ REPORTERS: JSON.stringify(good) }), good);
-  assert.deepEqual(reporters({}), {});
+  assert.deepEqual(reporters({}), null);
+  assert.deepEqual(reporters({ REPORTERS: "{}" }), {});
   for (const bad of ["{", "[]", '{"widget":{"workflows":["a.yml"],"refs":["refs/heads/main"]}}',
     '{"example/widget":{"workflows":["../a.yml"],"refs":["refs/heads/main"]}}', '{"example/widget":{"workflows":["a.yml"],"refs":["*"]}}',
     '{"example/widget":{"workflows":["a.yml"],"refs":["refs/heads/*x"]}}', '{"example/widget":{"workflows":[],"refs":["refs/heads/main"]}}',

@@ -54,7 +54,8 @@ A release is only ticked for you if it has a finished review without findings an
 in it stands out. The first release of a repository never is.
 
 **Confirm** is only there for releases with a finished review. For all others, the button
-says **Confirm without review**.
+says **Confirm without review**. The review has to come from the run that waits. If several
+runs wait for the same release, each needs one of its own.
 
 ## Set it up
 
@@ -78,8 +79,7 @@ Git ignores `wrangler.local.jsonc`. Add your address and settings to it:
     "ORIGIN": "https://releases.example.org",
     "OWNER": "you@example.org",
     "ACCOUNTS": "example",
-    "APP_ID": "123456",
-    "REPORTERS": "{\"example/widget\":{\"workflows\":[\"release.yml\"],\"refs\":[\"refs/heads/main\"]}}"
+    "APP_ID": "123456"
   }
 }
 ```
@@ -233,8 +233,8 @@ Two things matter here:
 - **The run has to stop if the site refuses the statement.** `needs: plan` does that.
 - **Every later job has to use this exact commit,** and not the branch, which can move.
 
-The site only accepts it if the branch or tag is at that commit right now. The workflow,
-its branch and the repository have to be listed in `REPORTERS`.
+The site only accepts it if the branch or tag is at that commit right now, and only from
+[some workflows](#which-workflows-can-send-something). They need no entry in the settings.
 
 A run can't change what it has said, also if you repeat it. If the branch has moved, start
 a new run. Make the statement in the first job, and let all others need it: any job of this
@@ -259,6 +259,26 @@ site's address as the token's audience.
 | `POST /api/v1/releases` | Says what this run publishes. Send `commit` and `ref` |
 | `GET /api/v1/releases/<commit>` | Says where a review should begin, and what it still has to read |
 | `POST /api/v1/reports` | Sends notes or a review |
+
+### Which workflows can send something
+
+A workflow can state a release and send reports if all of this is true:
+
+- **The App is installed in its repository,** and the account is in `ACCOUNTS`.
+- **It comes from the default branch** of this repository. If one workflow calls another, that
+  goes for both, and both have to come from the same commit. A shared workflow of another
+  repository can't send anything.
+- **A push, a schedule or the button started it** (`push`, `schedule` or `workflow_dispatch`).
+  The site refuses all other events. Strangers can cause some of them, such as
+  `pull_request_target`, `issue_comment` and `workflow_run`.
+
+A workflow that runs on a tag or a published release doesn't come from the default branch, so
+it can't send anything. It can still wait for you, and an earlier confirmation of the same
+commit lets it through.
+
+What a job sends only counts for its own run. So the review has to be a job of the workflow that
+publishes, and not of another one. If you want to allow fewer workflows, use the setting
+[`REPORTERS`](#settings).
 
 ### What to read
 
@@ -334,7 +354,7 @@ versions, and they aren't in this answer either. A review has to look for them i
 | `packages` | The dependencies that the review has read. Up to 10,000 |
 
 A request can have up to 1 MB. Unknown fields are refused. A newer report replaces an older
-one of the same kind and commit. If a job ends while its report still says `running`, the
+one of the same kind, commit and run. If a job ends while its report still says `running`, the
 page says that it stopped.
 
 ### How a report is tied to its commit
@@ -342,14 +362,23 @@ page says that it stopped.
 For each request, the site checks that:
 
 1. GitHub signed the token for this site, and it hasn't expired
-2. `REPORTERS` lists its repository, workflow and branch, and it isn't from a pull request
-3. GitHub knows that run, with the same repository, workflow, commit and attempt, and it is
-   still going
+2. the App is installed in its repository, and
+   [its workflow can send something](#which-workflows-can-send-something)
+3. GitHub knows that run, with the same repository, workflow, event, commit and attempt, and
+   it is still going
 4. the run has stated this commit, or runs on it
 
-So a report can't be for another commit than the one that its run publishes. The page also
-shows which run, workflow and commit sent it. A report is still only as honest as that
-workflow: whoever can change it can also change what it says.
+So a report can't be for another commit than the one that its run publishes. The page only
+shows reports of the runs that wait, and which run, workflow and commit sent each. If another
+run states the same commit, its reports don't appear there. After your decision, the page
+keeps showing the reports of the runs that waited then.
+
+If several runs wait for one release, one confirmation lets all of them through. So the page
+shows the findings of all their reviews, and a dependency only counts as read if each review has
+read it.
+
+A report is still only as honest as its workflow: whoever can change that can also change what
+it says.
 
 An error comes as `{"error": "…"}`:
 
@@ -414,7 +443,7 @@ show reports.
 | `ACCOUNTS` | GitHub accounts whose repositories count, separated by commas |
 | `APP_ID` | The number of the GitHub App |
 | `ENVIRONMENTS` | Environments that wait for you, separated by commas. Default: `release` |
-| `REPORTERS` | Which `workflows` and `refs` of each repository may state releases and send reports, as JSON. A ref can end in `/*`, such as `refs/heads/release/*`. If one workflow calls another, list both files. Both have to come from the same repository, branch or tag, and commit, so a shared workflow of another repository can't send anything |
+| `REPORTERS` | Optional. Allows fewer workflows to state releases and send reports, as JSON: `{"example/widget":{"workflows":["release.yml"],"refs":["refs/heads/main"]}}`. Repositories that aren't in it can't send anything then, and `{}` stops all. If one workflow calls another, list both files. It can't allow more than [these rules](#which-workflows-can-send-something), so another branch than the default one has no effect |
 | `BACK_URL` | Optional link to another page of yours |
 | `APP_KEY` | Secret. The private key of the App, as in step 3 |
 | `WEBHOOK_SECRET` | Secret. At least 32 characters |
@@ -428,6 +457,11 @@ show reports.
 - **It can't see what a workflow does.** A changed workflow can state one commit and publish
   something else. The site shows changed workflows and release scripts first and doesn't
   tick that release for you, but you have to read them.
+- **Every workflow of your default branch can speak for its own run,** if one of its jobs has
+  `id-token: write`. If it also has a job that waits for you, it can say what that run publishes
+  and send a review for it. After a confirmation, any such workflow of the same commit can state
+  that release and goes through for 24 hours. `REPORTERS` can limit this to the workflows that
+  you name.
 - **Warnings go by file names.** Any other file can do harm too.
 - **It can't see other inputs.** If your workflow has more inputs than the branch, such as a
   channel, the page doesn't show them. Within the 24 hours, anybody who may start the
@@ -467,5 +501,6 @@ open `http://localhost:8896`.
 | The site says `Not available` | You aren't signed in through Access, `OWNER` is another address, or `ORIGIN` isn't the address in your browser |
 | A job waits but isn't listed | Load the page again. It then also asks GitHub itself. If it still isn't there, check that the App is installed in this repository, its account is in `ACCOUNTS`, and the environment is in `ENVIRONMENTS` |
 | GitHub shows failed webhooks | `403`: the secrets don't match. A page of Cloudflare: `/webhook` isn't public in Access. You can see and repeat them in the App's settings under **Advanced** |
-| A job can't state its release | The answer says why. Usually the workflow or branch isn't in `REPORTERS`, or the job has no `id-token: write` |
+| A job can't state its release | The answer says why. Usually [the workflow can't send anything](#which-workflows-can-send-something), such as one of another branch, the App isn't installed in the repository, or the job has no `id-token: write` |
+| The page shows no review, but one was sent | Another run has sent it. The review has to be a job of the workflow that waits |
 | A job waits again after you confirmed | The commit, version or workflow is another one, or 24 hours are over |

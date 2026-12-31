@@ -33,40 +33,83 @@ test("no other token is accepted", async () => {
 });
 
 const rules = { "example/widget": { workflows: ["release.yml", "publish.yml"], refs: ["refs/heads/main", "refs/heads/release/*"] } };
-const from = (changes) => reporter({ ...claims(site), ...changes }, rules);
-const at = (file, ref = "refs/heads/main") => `example/widget/.github/workflows/${file}@${ref}`;
+const at = (file, ref = "refs/heads/main", repository = "example/widget") => `${repository}/.github/workflows/${file}@${ref}`;
+const under = (rules) => (changes) => reporter({ ...claims(site), ...changes }, ["example"], rules);
+const from = under(null), limited = under(rules);
+const everywhere = (ref, repository) => ({ ref, workflow_ref: at("release.yml", ref, repository), job_workflow_ref: at("release.yml", ref, repository) });
 
-test("only listed repositories, workflows and branches may report", () => {
+/** Refused with and without the setting. */
+const NEVER = {
+  "a stranger's repository": { repository: "stranger/widget", ...everywhere("refs/heads/main", "stranger/widget") },
+  "an account named like a property": { repository: "constructor/widget", ...everywhere("refs/heads/main", "constructor/widget") },
+  "no repository": { repository: undefined },
+  "a tag": everywhere("refs/tags/v1.2.3"),
+  "a pull request's branch": everywhere("refs/pull/3/merge"),
+  "a workflow of another branch": { workflow_ref: at("release.yml", "refs/heads/topic") },
+  "a called workflow of another branch": { job_workflow_ref: at("release.yml", "refs/heads/topic") },
+  "a workflow of another repository": { workflow_ref: at("release.yml", undefined, "example/shared") },
+  "a called workflow of another repository": { job_workflow_ref: at("release.yml", undefined, "example/shared") },
+  "a called workflow of a stranger": { job_workflow_ref: at("release.yml", undefined, "stranger/widget") },
+  "a file elsewhere": { workflow_ref: "example/widget/dynamic/release.yml@refs/heads/main" },
+  "a file in a folder": { workflow_ref: at("a/release.yml") },
+  "no workflow": { workflow_ref: undefined },
+  "a workflow of another commit": { workflow_sha: "c".repeat(40) },
+  "a called workflow of another commit": { job_workflow_sha: "c".repeat(40) },
+  "no commit": { sha: "main" },
+  "no run": { run_id: "x" },
+};
+for (const event of ["pull_request_target", "pull_request", "pull_request_review", "issue_comment", "issues", "workflow_run", "discussion",
+  "discussion_comment", "fork", "watch", "release", "repository_dispatch", "merge_group", "constructor", undefined]) {
+  NEVER[`the event ${event}`] = { event_name: event };
+}
+
+test("a workflow of the repository's own branch may report, without being listed", () => {
   assert.deepEqual(from(), {
-    repository: 1, name: "example/widget", ref: "refs/heads/main", workflow: "release.yml", called: "release.yml",
-    program: M, run: 7, attempt: 1, job: 70,
+    repository: 1, name: "example/widget", ref: "refs/heads/main", event: "workflow_dispatch", workflow: "release.yml",
+    called: "release.yml", program: M, run: 7, attempt: 1, job: 70,
   });
+  for (const event of ["push", "schedule"]) assert.equal(from({ event_name: event }).event, event);
+  assert.equal(from({ workflow_ref: at("ci.yml") }).workflow, "ci.yml");
   assert.equal(from({ job_workflow_ref: at("publish.yml") }).called, "publish.yml");
-  const branch = "refs/heads/release/1.2.3";
-  assert.equal(from({ ref: branch, workflow_ref: at("release.yml", branch), job_workflow_ref: at("release.yml", branch) }).ref, branch);
+  // Which branch is the default one is GitHub's to say, so this is compared later.
+  assert.equal(from(everywhere("refs/heads/trunk")).ref, "refs/heads/trunk");
+  const upper = { repository: "Example/widget", ...everywhere("refs/heads/main", "Example/widget") };
+  assert.equal(from(upper).name, "Example/widget");
+  for (const [what, change] of Object.entries(NEVER)) assert.throws(() => from(change), { status: 403 }, what);
+});
+
+test("REPORTERS limits it further, and allows nothing else", () => {
+  assert.deepEqual(limited(), from());
+  assert.equal(limited({ job_workflow_ref: at("publish.yml") }).called, "publish.yml");
+  assert.equal(limited(everywhere("refs/heads/release/1.2.3")).ref, "refs/heads/release/1.2.3");
+  const generous = under({ ...rules, "stranger/widget": rules["example/widget"],
+    "example/widget": { workflows: ["release.yml", "publish.yml"], refs: ["refs/heads/*", "refs/tags/*"] } });
+  for (const [what, change] of Object.entries(NEVER)) {
+    assert.throws(() => limited(change), { status: 403 }, what);
+    assert.throws(() => generous(change), { status: 403 }, what);
+  }
   for (const [what, change] of Object.entries({
-    "another repository": { repository: "example/other" },
-    "a repository named like a property": { repository: "constructor" },
-    "another branch": { ref: "refs/heads/topic", workflow_ref: at("release.yml", "refs/heads/topic") },
-    "only the folder": { ref: "refs/heads/release/", workflow_ref: at("release.yml", "refs/heads/release/") },
-    "a workflow of another branch": { workflow_ref: at("release.yml", "refs/heads/topic") },
+    "another repository": { repository: "example/other", ...everywhere("refs/heads/main", "example/other") },
+    "another branch": everywhere("refs/heads/topic"),
+    "only the folder": everywhere("refs/heads/release/"),
     "another workflow": { workflow_ref: at("ci.yml") },
     "another called workflow": { job_workflow_ref: at("ci.yml") },
-    "a called workflow of another repository": { job_workflow_ref: "example/shared/.github/workflows/release.yml@refs/heads/main" },
-    "a pull request": { event_name: "pull_request_target" },
-    "a workflow of another commit": { workflow_sha: "c".repeat(40) },
-    "a called workflow of another commit": { job_workflow_sha: "c".repeat(40) },
-    "no commit": { sha: "main" },
-    "no run": { run_id: "x" },
-  })) assert.throws(() => from(change), { status: 403 }, what);
+  })) {
+    assert.throws(() => limited(change), { status: 403 }, what);
+    assert.throws(() => under({})(change), { status: 403 }, what);
+  }
+  assert.throws(() => under({})(), { status: 403 });
+  assert.throws(() => reporter({ ...claims(site), repository: "example/constructor", ...everywhere("refs/heads/main", "example/constructor") },
+    ["example"], {}), { status: 403 });
 });
 
 test("the run on GitHub has to be the one of the token", () => {
-  const run = { id: 7, repository: { id: 1 }, head_sha: M, run_attempt: 1, status: "in_progress", path: ".github/workflows/release.yml" };
+  const run = { id: 7, repository: { id: 1 }, head_sha: M, run_attempt: 1, status: "in_progress", event: "workflow_dispatch",
+    path: ".github/workflows/release.yml" };
   assert.ok(sameRun(run, from()));
   assert.ok(sameRun({ ...run, path: run.path + "@refs/heads/main" }, from()));
   for (const change of [{ id: 8 }, { repository: { id: 2 } }, { head_sha: "c".repeat(40) }, { run_attempt: 2 },
-    { status: "completed" }, { path: ".github/workflows/ci.yml" }]) {
+    { status: "completed" }, { event: "pull_request_target" }, { path: ".github/workflows/ci.yml" }]) {
     assert.ok(!sameRun({ ...run, ...change }, from()), JSON.stringify(change));
   }
 });

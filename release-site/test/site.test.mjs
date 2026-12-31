@@ -218,12 +218,6 @@ test("only a calm release with a complete review is ticked", async () => {
   const shown = await site.look();
   assert.equal(shown.releases[0].ticked, false);
   assert.match(shown.html, /Calls <b>example\/shared\/\.github\/workflows\/b\.yml@v1<\/b>/);
-  await site.hub((hub) => { hub.repositories[0].runs[0].referenced_workflows = []; });
-  // A review from a workflow that isn't the one that waits.
-  await site.test("sql", ["UPDATE reports SET origin = json_set(origin, '$.program', ?)", OTHER]);
-  const other = await site.look();
-  assert.equal(other.releases[0].ticked, false);
-  assert.match(other.html, /comes from another commit of the workflow/);
 });
 
 test("a workflow that comes from the release now is compared with the last one", async () => {
@@ -280,10 +274,10 @@ test("a review that replaces another one in the same moment is told apart", asyn
   await state();
   await site.job("/api/v1/reports", review());
   // As if the first one had come later.
-  await site.test("sql", ["UPDATE reports SET at = at + 600000"]);
-  const [{ at }] = await site.test("sql", ["SELECT at FROM reports"]);
+  await site.test("sql", ["UPDATE run_reports SET at = at + 600000"]);
+  const [{ at }] = await site.test("sql", ["SELECT at FROM run_reports"]);
   await site.job("/api/v1/reports", review({ summary: "Something else." }));
-  assert.equal((await site.test("sql", ["SELECT at FROM reports"]))[0].at, at + 1);
+  assert.equal((await site.test("sql", ["SELECT at FROM run_reports"]))[0].at, at + 1);
 });
 
 test("a run that is repeated just before the answer doesn't get it", async () => {
@@ -387,9 +381,13 @@ test("reports from a wrong repository, workflow, branch or commit are refused", 
   const file = (name, ref = "refs/heads/main", repository = "example/widget") => `${repository}/.github/workflows/${name}@${ref}`;
   const send = async (change, options) => (await site.job("/api/v1/reports", review(), change, options)).status;
   const gadget = file("release.yml", undefined, "example/gadget");
-  assert.equal(await send({ repository: "example/gadget", repository_id: "2", workflow_ref: gadget, job_workflow_ref: gadget }), 403);
+  // This repository has the App too, but no run 7.
+  assert.equal(await send({ repository: "example/gadget", repository_id: "2", workflow_ref: gadget, job_workflow_ref: gadget }), 502);
   assert.equal(await send({ repository_id: "2" }), 403);
+  // GitHub knows that run 7 belongs to another workflow.
   assert.equal(await send({ workflow_ref: file("ci.yml"), job_workflow_ref: file("ci.yml") }), 403);
+  const shared = file("release.yml", undefined, "example/shared");
+  assert.equal(await send({ job_workflow_ref: shared }), 403);
   const branch = "refs/heads/release/1.2.3";
   assert.equal(await send({ ref: branch, workflow_ref: file("release.yml", branch), job_workflow_ref: file("release.yml", branch) }), 403);
   assert.equal(await send({ sha: M2, workflow_sha: M2, job_workflow_sha: M2 }), 403);
@@ -403,7 +401,190 @@ test("reports from a wrong repository, workflow, branch or commit are refused", 
   assert.equal((await site.job("/api/v1/reports", review({ commit: M }))).status, 403);
   await site.hub((hub) => { hub.repositories[0].runs[0].status = "completed"; });
   assert.equal(await send(), 403);
-  assert.deepEqual(await site.test("sql", ["SELECT * FROM reports"]), []);
+  assert.deepEqual(await site.test("sql", ["SELECT * FROM run_reports"]), []);
+});
+
+/** What a job of another repository says about itself. */
+const elsewhere = (repository, id, run, ref = "refs/heads/main") => {
+  const file = `${repository}/.github/workflows/release.yml@${ref}`;
+  return { repository, repository_id: String(id), run_id: String(run), ref, workflow_ref: file, job_workflow_ref: file };
+};
+const own = { commit: M, ref: "refs/heads/main" };
+const nothing = async () => {
+  for (const table of ["statements", "run_reports"]) assert.deepEqual(await site.test("sql", [`SELECT * FROM ${table}`]), [], table);
+};
+
+test("a repository needs the App and a listed account, and no other setting", async () => {
+  await site.hub((hub) => hub.repositories[1].runs.push(run(20)));
+  // Its installation is known to GitHub, but not listed in ACCOUNTS.
+  assert.match((await state(elsewhere("stranger/thing", 3, 30), own)).error, /account of this repository/);
+  // The account is listed, and the App isn't installed there.
+  assert.match((await state(elsewhere("example/without", 77, 7), own)).error, /App isn't installed/);
+  // The name of a repository with the App, and another number.
+  assert.match((await state(elsewhere("example/gadget", 77, 20), own)).error, /App isn't installed/);
+  assert.match((await state(elsewhere("example/gadget", 1, 7), own)).error, /App isn't installed/);
+  await nothing();
+  assert.equal((await state(elsewhere("example/gadget", 2, 20), own)).status, 201);
+});
+
+test("only GitHub says which branch is the default one", async () => {
+  const branch = elsewhere("example/widget", 1, 7, "refs/heads/trunk");
+  assert.match((await state(branch)).error, /default branch/);
+  assert.match((await state(elsewhere("example/widget", 1, 7, "refs/heads/release/1.2.3"))).error, /default branch/);
+  await nothing();
+  await site.hub((hub) => { hub.repositories[0].branch = "trunk"; });
+  await site.test("ahead", 61_000);
+  assert.match((await state()).error, /default branch/);
+  await nothing();
+  assert.equal((await state(branch)).status, 201);
+});
+
+test("a run that a stranger can cause is refused, whatever its token says", async () => {
+  for (const event of ["pull_request_target", "issue_comment", "workflow_run", "release", "repository_dispatch"]) {
+    await site.hub((hub) => { hub.repositories[0].runs[0].event = event; });
+    assert.match((await state({ event_name: event })).error, new RegExp(`started by ${event}`));
+    assert.match((await state()).error, /knows this run differently/);
+  }
+  await nothing();
+});
+
+test("REPORTERS limits further what may be sent, and allows no other branch", async () => {
+  const rule = (workflows, refs) => site.test("settings", { REPORTERS: JSON.stringify({ "example/widget": { workflows, refs } }) });
+  try {
+    await rule(["other.yml"], ["refs/heads/main"]);
+    assert.match((await state()).error, /this workflow isn't listed/);
+    await rule(["release.yml"], ["refs/heads/release/*"]);
+    assert.match((await state()).error, /this branch isn't listed/);
+    assert.match((await state(elsewhere("example/widget", 1, 7, "refs/heads/release/1.2.3"))).error, /default branch/);
+    await nothing();
+    await rule(["release.yml"], ["refs/heads/main"]);
+    assert.equal((await state()).status, 201);
+  } finally {
+    await site.test("settings", { REPORTERS: "" });
+  }
+});
+
+const pageOf = async (key) => (await site.look("/release?key=" + encodeURIComponent(key))).html;
+
+test("a report of another run doesn't count for the one that waits", async () => {
+  await confirmed();
+  await state();
+  // Another run states the same commit, and doesn't wait for anything.
+  await add(run(8, { path: ".github/workflows/ci.yml", environments: [], status: "in_progress" }));
+  const file = "example/widget/.github/workflows/ci.yml@refs/heads/main";
+  const ci = { run_id: "8", check_run_id: "80", workflow_ref: file, job_workflow_ref: file };
+  assert.equal((await state(ci)).status, 201);
+  assert.equal((await site.job("/api/v1/reports", review({ summary: "All is well" }), ci)).status, 201);
+  assert.equal((await site.job("/api/v1/reports", { kind: "notes", commit: R, state: "done", text: "Lovely" }, ci)).status, 201);
+  let shown = await site.look();
+  assert.ok(!shown.releases[0].reviewed && !shown.releases[0].ticked);
+  assert.doesNotMatch(await pageOf(shown.releases[0].key), /All is well|Lovely/);
+  assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
+  const waiting = async () => (await (await fetch(origin + "/api/v1/waiting", { headers: { authorization: `Bearer ${statusKey}` } })).json()).waiting[0].review;
+  assert.equal(await waiting(), "none");
+  // Nor does it replace what the waiting run has sent.
+  await site.job("/api/v1/reports", review({ findings: [{ severity: "high", text: "Look here" }], packages: [] }));
+  await site.test("ahead", 1000);
+  await site.job("/api/v1/reports", review({ summary: "All is well" }), ci);
+  shown = await site.look();
+  assert.match(shown.html, /1 finding/);
+  const page = await pageOf(shown.releases[0].key);
+  assert.match(page, /Look here.*Sent by <a href="[^"]*\/actions\/runs\/7">run 7<\/a>/s);
+  assert.doesNotMatch(page, /All is well|runs\/8/);
+  assert.equal(await waiting(), "done");
+  // The version that only the other run claims to have read doesn't get on the list.
+  assert.equal((await site.decide("confirm", { shown })).status, 200);
+  assert.deepEqual(await site.test("sql", ["SELECT * FROM vetted"]), []);
+});
+
+test("if several runs wait for a release, each needs a review of its own", async () => {
+  await confirmed();
+  await state();
+  await add(run(8));
+  const second = { run_id: "8", check_run_id: "80" };
+  await state(second);
+  await site.job("/api/v1/reports", review());
+  let shown = await site.look();
+  assert.equal(shown.releases.length, 1);
+  assert.match(shown.html, /Only 1 of 2 waiting runs have a finished review/);
+  assert.ok(!shown.releases[0].reviewed && !shown.releases[0].ticked);
+  assert.match(await pageOf(shown.releases[0].key), /runs\/8">Run 8<\/a>, release\.yml, has sent none/);
+  assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
+  // What one of them has found counts for both, and so does what one of them hasn't read.
+  await site.job("/api/v1/reports", review({ findings: [{ severity: "high", text: "Look here" }], packages: [] }), second);
+  assert.match((await site.decide("confirm-unreviewed", { shown })).error, /review has changed/);
+  shown = await site.look();
+  assert.ok(shown.releases[0].reviewed && !shown.releases[0].ticked);
+  assert.match(shown.html, /1 finding.*didn't read 1 dependency|1 finding.*didn&#39;t read 1 dependency/s);
+  const page = await pageOf(shown.releases[0].key);
+  assert.match(page, /run 7<\/a>.*Look here.*run 8<\/a>/s);
+  const { outcomes } = await site.decide("confirm", { shown });
+  assert.deepEqual(outcomes[0].jobs.map(({ state }) => state), ["approved", "approved"]);
+  assert.deepEqual(await site.test("sql", ["SELECT * FROM vetted"]), []);
+  // The page of a confirmed release still shows what it was confirmed with.
+  assert.match(await pageOf(shown.releases[0].key), /run 7<\/a>.*Look here.*run 8<\/a>/s);
+});
+
+test("a review of a run that began to wait after the page was shown stops the confirmation", async () => {
+  await state();
+  await site.job("/api/v1/reports", review());
+  const shown = await site.look();
+  await add(run(8));
+  const second = { run_id: "8", check_run_id: "80" };
+  await state(second);
+  await site.webhook(site.asks(8));
+  await site.job("/api/v1/reports", review({ findings: [{ severity: "high", text: "Look here" }] }), second);
+  assert.match((await site.decide("confirm", { shown })).error, /a newer one/);
+  assert.deepEqual(await answers(), []);
+});
+
+test("a run without a review that began to wait after the page was shown stops a confirmation with one", async () => {
+  const second = { run_id: "8", check_run_id: "80" };
+  const arrive = async () => {
+    await add(run(8));
+    await state(second);
+    await site.webhook(site.asks(8));
+  };
+  await state();
+  await site.job("/api/v1/reports", review());
+  // During the passkey prompt.
+  const shown = await site.look();
+  const question = await (await site.start(shown, "confirm")).json();
+  await arrive();
+  const finished = await site.post("/confirm/finish", { id: question.id, credential: credential(question.options) });
+  assert.match((await finished.json()).error, /another run waits without one/);
+  // Before it, and also if its review has only begun or failed.
+  for (const said of [null, "running", "failed"]) {
+    if (said) await site.job("/api/v1/reports", { kind: "review", commit: R, state: said }, second);
+    assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
+  }
+  assert.deepEqual(await answers(), []);
+  assert.deepEqual(await site.test("sql", ["SELECT * FROM vetted"]), []);
+  // Without a review, both can still go on.
+  assert.equal((await site.decide("confirm-unreviewed", { shown })).status, 200);
+  assert.deepEqual((await answers()).sort(), ["7 approved", "8 approved"]);
+  assert.deepEqual(await site.test("sql", ["SELECT * FROM vetted"]), []);
+});
+
+test("reports that an older version of the site has saved are still there", async () => {
+  await state();
+  const { kind, commit, state: said, ...body } = review({ summary: "From before" });
+  const old = (at, run, text) => site.test("sql", ["INSERT OR REPLACE INTO reports VALUES (1, ?, ?, ?, ?, ?, ?)", commit, kind, said,
+    JSON.stringify({ run, attempt: 1, job: 70, workflow: "release.yml", program: M }), JSON.stringify({ ...body, summary: text }), at]);
+  await old(1000, 7, "From before");
+  await site.test("prepare");
+  const [{ key, reviewed }] = (await site.look()).releases;
+  assert.ok(reviewed);
+  assert.match(await pageOf(key), /From before/);
+  // Starting again doesn't bring it back once there is a newer one.
+  await site.job("/api/v1/reports", review({ summary: "From now" }));
+  await site.test("prepare");
+  assert.match(await pageOf(key), /From now/);
+  // One of another run doesn't count here either.
+  await site.test("sql", ["DELETE FROM run_reports"]);
+  await old(2000, 8, "From another run");
+  await site.test("prepare");
+  assert.ok(!(await site.look()).releases[0].reviewed);
 });
 
 test("a run can only state where a branch or tag is, and only once", async () => {

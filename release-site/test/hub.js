@@ -46,7 +46,7 @@ export async function answer(hub, address, options = {}) {
   if (kind !== "read" && kind !== "write") return json({ message: "Bad credentials" }, 401);
   const allowed = hub.repositories.filter((one) => one.installation === Number(installation) && (!only || one.id === Number(only)));
   if (path === "/installation/repositories") {
-    return page(allowed.map((one) => ({ id: one.id, full_name: one.name })), (repositories) => ({ repositories }));
+    return page(allowed.map((one) => ({ id: one.id, full_name: one.name, default_branch: one.branch ?? "main" })), (repositories) => ({ repositories }));
   }
   if (path === "/graphql") {
     const { owner, name } = body.variables;

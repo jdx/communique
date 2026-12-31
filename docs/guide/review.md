@@ -108,7 +108,7 @@ The action checks out the commit with its whole history, so the job needs no
 | Input | Description |
 |-------|-------------|
 | `commit` | Full hash of the release commit. The default is the commit of the workflow run |
-| `site` | Address of your release site. The workflow has to be in its `REPORTERS` |
+| `site` | Address of your release site. The review has to be a job of the workflow that waits there, and [that workflow has to come from the default branch](./release-site.md#which-workflows-can-send-something) |
 | `base` | Commit or tag where the review starts. The default is what the site says, or the newest published release |
 | `claude` | `api`, `subscription`, or `api,subscription`. The default is `api`. The setting in `communique.toml` doesn't count here |
 | `model`, `max-cost` | As [below](#model-payment-and-cost) |
