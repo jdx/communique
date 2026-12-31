@@ -479,7 +479,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         .output()
         .unwrap();
     let base = String::from_utf8(base.stdout).unwrap().trim().to_string();
-    let run = async |base: String, args: &[&str]| {
+    let run = async |base: String, kind: &str, args: &[&str]| {
         let site = MockServer::start().await;
         Mock::given(path("/token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": "job" })))
@@ -488,7 +488,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "name": "2", "commit": "x", "packages": [],
-                "base": { "name": "1", "commit": base },
+                "base": { "name": "1", "commit": base, "kind": kind },
             })))
             .mount(&site)
             .await;
@@ -521,7 +521,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         (output, reports)
     };
 
-    let (output, reports) = run(base.clone(), &[]).await;
+    let (output, reports) = run(base.clone(), "confirmed", &[]).await;
     assert!(output.status.success(), "{}", shown(&output));
     assert!(shown(&output).contains("The report is on the release site"));
     assert_eq!(reports.len(), 2);
@@ -532,18 +532,33 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         reports[1]["read"],
         json!(["scripts/publish", "src/main.rs"])
     );
+    let warns = |report: &Value| {
+        report["summary"]
+            .as_str()
+            .unwrap()
+            .contains("moved its tag")
+    };
+    assert!(!warns(&reports[1]));
+
+    let (_, reports) = run(base.clone(), "published", &[]).await;
+    assert!(warns(&reports[1]));
 
     // The site gets the report, even if the file can't be written.
-    let (output, reports) = run(base.clone(), &["--output", "missing/report.json"]).await;
+    let (output, reports) = run(
+        base.clone(),
+        "confirmed",
+        &["--output", "missing/report.json"],
+    )
+    .await;
     assert!(!output.status.success());
     assert_eq!(reports[1]["state"], "done");
 
-    let (output, reports) = run(base, &["--dry-run"]).await;
+    let (output, reports) = run(base, "confirmed", &["--dry-run"]).await;
     assert!(shown(&output).contains("since 1\n"), "{}", shown(&output));
     assert!(shown(&output).contains("Would read 2 files"));
     assert!(reports.is_empty());
 
-    let (output, reports) = run("1".repeat(40), &[]).await;
+    let (output, reports) = run("1".repeat(40), "confirmed", &[]).await;
     assert!(!output.status.success());
     assert_eq!(reports[1]["state"], "failed");
     let summary = reports[1]["summary"].as_str().unwrap();

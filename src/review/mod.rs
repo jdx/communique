@@ -196,7 +196,7 @@ async fn prepare(
             Some(base) => Some(Base {
                 commit: repo.commit(&base.commit)?,
                 name: text::name(&base.name),
-                movable: false,
+                movable: base.kind.as_deref() != Some("confirmed"),
             }),
             None => None,
         },
@@ -239,8 +239,9 @@ async fn review_commit(
     let (mut report, failure) = review(commit.into(), material, model, &payment, max_cost).await;
     if let Some(base) = base.filter(|base| base.movable) {
         report.summary.push_str(&format!(
-            " It started at the tag {}, which is on {}. That release isn't immutable, so \
-             somebody could have moved its tag in order to hide changes.",
+            " It started at the tag {}, which is on {}. Nobody confirmed that commit, and the \
+             release isn't known to be immutable. So somebody could have moved its tag in order \
+             to hide changes.",
             base.name,
             &base.commit[..12]
         ));

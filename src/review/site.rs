@@ -44,6 +44,8 @@ pub struct Release {
 pub struct ReleaseBase {
     pub name: String,
     pub commit: String,
+    /// `confirmed` by a person, or only `published` on GitHub.
+    pub kind: Option<String>,
 }
 
 impl Site {
