@@ -11,7 +11,7 @@ inputs:
     description: Full hash of the release commit (default is the commit of the workflow run)
     default: ${{ github.sha }}
   site:
-    description: Address of your release site, which shows the report. Needs `id-token: write`
+    description: "Address of your release site, which shows the report. Needs `id-token: write`"
     required: false
   base:
     description: Commit or tag where the review starts (default is what the release site says, or the newest published release)

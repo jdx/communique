@@ -5,6 +5,12 @@ cd "$(dirname "$0")"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
+# GitHub only notices when somebody uses the action.
+if grep -nE "^ *[a-z-]+: [^\"'|>{[].*: " ../*/action.yml; then
+  echo "a value with a colon and a space needs quotes"
+  exit 1
+fi
+
 cat >"$dir/communique" <<'STUB'
 #!/usr/bin/env bash
 if [[ $* == "release start --help" || $* == "release finish --help" ]]; then
