@@ -497,6 +497,8 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         .output()
         .unwrap();
     let base = String::from_utf8(base.stdout).unwrap().trim().to_string();
+    // Is there when a review starts and gone when it ends.
+    let folder = setup.repo().join("lost");
     let run = async |base: String, kind: &str, args: &[&str]| {
         let site = MockServer::start().await;
         Mock::given(path("/token"))
@@ -512,7 +514,13 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
             .await;
         Mock::given(method("POST"))
             .and(path("/api/v1/reports"))
-            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .respond_with({
+                let folder = folder.clone();
+                move |_: &wiremock::Request| {
+                    let _ = std::fs::remove_dir(&folder);
+                    ResponseTemplate::new(200).set_body_json(json!({}))
+                }
+            })
             .mount(&site)
             .await;
         let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
@@ -562,15 +570,12 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
     assert!(warns(&reports[1]));
 
     // The site gets the report, even if the file can't be written.
-    let (output, reports) = run(
-        base.clone(),
-        "confirmed",
-        &["--output", "missing/report.json"],
-    )
-    .await;
+    std::fs::create_dir(&folder).unwrap();
+    let args = ["--output", "lost/report.json"];
+    let (output, reports) = run(base.clone(), "confirmed", &args).await;
     assert!(!output.status.success());
     assert_eq!(reports[1]["state"], "done");
-    assert!(shown(&output).contains("missing/report.json"));
+    assert!(shown(&output).contains("could not write lost/report.json"));
 
     let (output, reports) = run(base, "confirmed", &["--dry-run"]).await;
     assert!(shown(&output).contains("since 1\n"), "{}", shown(&output));
@@ -588,6 +593,9 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
 async fn both_lost_copies_of_the_report_are_named() {
     let setup = Setup::new(answer).await;
     let site = MockServer::start().await;
+    // It is there when the review starts.
+    let folder = setup.repo().join("lost");
+    std::fs::create_dir(&folder).unwrap();
     Mock::given(path("/token"))
         .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": "job" })))
         .mount(&site)
@@ -603,7 +611,10 @@ async fn both_lost_copies_of_the_report_are_named() {
         .and(wiremock::matchers::body_partial_json(
             json!({ "state": "running" }),
         ))
-        .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+        .respond_with(move |_: &wiremock::Request| {
+            std::fs::remove_dir(&folder).unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({}))
+        })
         .mount(&site)
         .await;
     Mock::given(method("POST"))
@@ -613,7 +624,7 @@ async fn both_lost_copies_of_the_report_are_named() {
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
         .args(["review", "--claude", "api", "--site", &site.uri()])
         .args(["--base-url", &setup.api.uri()])
-        .args(["--output", "missing/report.json"])
+        .args(["--output", "lost/report.json"])
         .current_dir(setup.repo())
         .env("ANTHROPIC_API_KEY", "test-key")
         .env(
@@ -626,7 +637,10 @@ async fn both_lost_copies_of_the_report_are_named() {
         .unwrap();
     assert!(!output.status.success());
     let shown = shown(&output);
-    assert!(shown.contains("missing/report.json"), "{shown}");
+    assert!(
+        shown.contains("could not write lost/report.json"),
+        "{shown}"
+    );
     assert!(shown.contains("not this one"), "{shown}");
     assert!(!shown.contains(SECRET));
 }
