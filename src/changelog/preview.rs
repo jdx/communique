@@ -509,9 +509,9 @@ fn is_withdrawn_in(
         for revert in reverts.all.get(change).into_iter().flatten() {
             let revert = &changes[*revert].commit.sha;
             let merge = history::merged_by(root, revert, head)?;
-            if !has_file(merge.as_ref().unwrap_or(revert))?
-                && !(history::contains(root, release, revert)? && has_file(release)?)
-            {
+            let is_left = has_file(merge.as_ref().unwrap_or(revert))?
+                || history::contains(root, release, revert)? && has_file(release)?;
+            if !is_left {
                 return Ok(true);
             }
         }
@@ -892,15 +892,15 @@ impl Preview {
             let is_about_removals = about_removals.contains(&file.path);
             match file.number() {
                 Some(number) if unreleased_numbers.contains(&number) => {}
-                Some(number) => {
-                    if is_about_removals || messages.iter().any(|(n, ..)| *n == Some(number)) {
-                        corrected.insert(number);
-                    }
+                Some(number)
+                    if is_about_removals || messages.iter().any(|(n, ..)| *n == Some(number)) =>
+                {
+                    corrected.insert(number);
                 }
                 None if is_about_removals && !unreleased.contains(file.commit.as_str()) => {
                     added.push(file);
                 }
-                None => {}
+                _ => {}
             }
         }
         let known = entries.iter().map(|(_, entry)| entry);
