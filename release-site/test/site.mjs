@@ -88,17 +88,20 @@ export async function serve(hub, { settings = {}, passkey } = {}) {
     await closed;
     rmSync(dir, { recursive: true, force: true });
   } };
-  for (let i = 0, others = 0; ; i++) {
-    const said = await fetch(origin + "/test/ready").then((response) => response.text(), () => null);
-    if (said === ready) break;
-    if (said !== null) others++;
-    if (others > 10 || child.exitCode !== null || i === 250) {
-      await site.stop();
-      throw new Error(others ? `something else already uses ${origin}` : "wrangler didn't start: " + log);
+  try {
+    for (let i = 0, others = 0; ; i++) {
+      const said = await fetch(origin + "/test/ready").then((response) => response.text()).catch(() => null);
+      if (said === ready) break;
+      if (said !== null) others++;
+      if (others > 10) throw new Error(`something else already uses ${origin}`);
+      if (child.exitCode !== null || i === 250) throw new Error("wrangler didn't start: " + log);
+      await delay(300);
     }
-    await delay(300);
+    await site.test("hub", { jwks, ...hub });
+  } catch (error) {
+    await site.stop();
+    throw error;
   }
-  await site.test("hub", { jwks, ...hub });
   return site;
 }
 
