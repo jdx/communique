@@ -65,11 +65,15 @@ def request(method, **params):
     server.stdin.flush()
     return json.loads(server.stdout.readline())
 
-if scenario == "broken-link":
+if scenario in ("broken-link", "uncorrected-link"):
     def submit(body):
         return request("tools/call", name="submit_release_notes",
                        arguments={"release_title": 5, "release_body": body})["result"]
     link = os.environ["TEST_BROKEN_LINK"]
+    if scenario == "uncorrected-link":
+        for _ in range(3):
+            submit("See " + link)
+        finish("# Notes\n\nSee " + link)
     record["answers"] = [submit("See " + link) for _ in range(3)] + [submit("Without the link")]
     json.dump(record, open(here + "/record", "w"))
     finish("Done")
@@ -322,6 +326,15 @@ async fn links_in_salvaged_notes_are_checked() {
     assert!(third.contains("links are broken"), "{third}");
     assert_eq!(answers[2]["isError"], true);
     assert_eq!(answers[3]["isError"], false);
+}
+
+#[tokio::test]
+async fn text_does_not_replace_rejected_notes() {
+    let (setup, api) = (Setup::new("uncorrected-link"), working_api().await);
+    let output = setup.generate_with(&[], "subscription", &api).await;
+    let (stdout, stderr) = text(&output);
+    assert!(!output.status.success(), "{stdout}");
+    assert!(stderr.contains("without correcting"), "{stderr}");
 }
 
 #[tokio::test]

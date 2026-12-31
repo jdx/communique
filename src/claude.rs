@@ -262,7 +262,8 @@ impl ClaudeProgram {
         };
         drop(child);
 
-        if let Some(mut parsed) = server.into_notes() {
+        let submissions = server.submissions.into_inner();
+        if let Some(mut parsed) = submissions.accepted {
             parsed.usage = report.usage;
             return Ok(parsed);
         }
@@ -277,7 +278,9 @@ impl ClaudeProgram {
         if let Some(reason) = report.limit() {
             return Err(Error::LimitReached(reason));
         }
+        // After a rejected submission, the text is a remark or the same notes.
         if report.succeeded()
+            && !submissions.rejected
             && let Some(parsed) = output::parse_text_fallback(&report.text)
         {
             log::warn!("model did not call submit_release_notes; falling back to text parsing");
@@ -286,8 +289,11 @@ impl ClaudeProgram {
                 ..parsed
             });
         }
+        let uncorrected = submissions.rejected && report.succeeded();
         let mut reason = report.text;
-        if reason.trim().is_empty() {
+        if uncorrected {
+            reason = "it finished without correcting the release notes it submitted".into();
+        } else if reason.trim().is_empty() {
             reason = "it finished without submitting release notes".into();
         }
         Err(Error::Llm(format!("`claude` failed: {reason}")))
@@ -450,6 +456,8 @@ async fn read_events(
 struct Submissions {
     accepted: Option<ParsedOutput>,
     malformed: Vec<String>,
+    /// Whether `claude` was asked to submit again.
+    rejected: bool,
 }
 
 struct ToolServer<'a> {
@@ -472,10 +480,6 @@ impl<'a> ToolServer<'a> {
 
     fn has_notes(&self) -> bool {
         self.submissions.borrow().accepted.is_some()
-    }
-
-    fn into_notes(self) -> Option<ParsedOutput> {
-        self.submissions.into_inner().accepted
     }
 
     /// Serves `claude` until the caller drops this. Returns only for an error
@@ -599,6 +603,7 @@ impl<'a> ToolServer<'a> {
                 let mut submissions = self.submissions.borrow_mut();
                 submissions.malformed.push(message.clone());
                 if submissions.malformed.len() < MAX_MALFORMED_SUBMISSIONS {
+                    submissions.rejected = true;
                     let retry = agent::submission_retry_message(
                         &message,
                         &StopReason::ToolUse,
@@ -614,6 +619,7 @@ impl<'a> ToolServer<'a> {
         if ctx.verify_links {
             ctx.job.prop("message", "Verifying links...");
             if let Some(message) = agent::broken_links_message(&parsed, ctx.known_links).await {
+                self.submissions.borrow_mut().rejected = true;
                 return Ok((message, true));
             }
         }
