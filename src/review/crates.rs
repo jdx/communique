@@ -329,10 +329,17 @@ impl Collected {
         }
         if found.findings.len() > MAX_FINDINGS {
             found.findings.truncate(MAX_FINDINGS);
-            found.unread.push(format!(
-                "{} (more than {MAX_FINDINGS} files with hidden characters, the others aren't listed)",
-                self.name
-            ));
+            // A finding, because the names of unread files can be dropped later.
+            found.findings.push(Finding {
+                severity: Severity::Medium,
+                path: None,
+                line: None,
+                text: format!(
+                    "More than {MAX_FINDINGS} files of {} have hidden characters. The others \
+                     aren't listed.",
+                    self.name
+                ),
+            });
         }
         found
     }

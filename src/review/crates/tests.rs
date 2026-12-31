@@ -261,8 +261,12 @@ fn files_that_take_much_memory_are_not_read() {
 
     let hidden = |n| (format!("{n}"), "a\u{202E}".into());
     let found = compare("a", files((0..200).map(hidden).collect()), None).unwrap();
-    assert_eq!((found.items.len(), found.findings.len()), (200, 100));
-    assert!(found.unread[0].contains("more than 100 files with hidden characters"));
+    assert_eq!((found.items.len(), found.findings.len()), (200, 101));
+    assert!(
+        found.findings[100]
+            .text
+            .contains("More than 100 files of a")
+    );
 }
 
 #[test]
