@@ -30,7 +30,7 @@ You can confirm or reject several at once.
 - Repositories that may use custom deployment protection rules. GitHub calls them a
   [public preview](https://docs.github.com/actions/how-tos/deploy/configure-and-manage-deployments/configure-custom-protection-rules),
   and on the Free, Pro and Team plans they only work in public repositories
-- [mise](https://mise.jdx.dev) and [rustup](https://rustup.rs) on your computer
+- [mise](https://mise.jdx.dev), [rustup](https://rustup.rs) and [Node.js](https://nodejs.org) with npm on your computer
 
 The examples use the address `https://releases.example.org` and the repository
 `example/widget`.
@@ -196,7 +196,7 @@ jobs:
     outputs:
       commit: ${{ steps.state.outputs.commit }}
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: refs/heads/${{ inputs.branch }}
           persist-credentials: false
@@ -221,7 +221,7 @@ jobs:
       contents: read
     environment: release
     steps:
-      - uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
         with:
           ref: ${{ needs.plan.outputs.commit }}
 ```
@@ -360,8 +360,8 @@ entry is the name, version and checksum of a crate.
 
 ## Show it on another page
 
-Set the secret `STATUS_KEY` to a random text with at least 32 characters. Another page can
-then ask what waits:
+Set the secret `STATUS_KEY` to what `openssl rand -hex 32` prints. A key needs at least 32
+characters, and only letters, digits and `-._~+/=`. Another page can then ask what waits:
 
 ```bash
 curl -H "Authorization: Bearer $STATUS_KEY" https://releases.example.org/api/v1/waiting
@@ -424,6 +424,8 @@ show reports.
 - Dependencies are only compared for `Cargo.lock`. Other lock files are listed as changed.
 
 ## Update it
+
+Run this in the folder `communique`, not in `release-site`:
 
 ```bash
 git pull
