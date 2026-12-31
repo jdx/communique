@@ -1,12 +1,14 @@
 //! Releases on a branch of their own.
 //!
 //! `release start` cuts `release/<version>` from a fixed commit of the base
-//! branch, and `release finish` merges it back once it is published. Neither
-//! command calls a model.
+//! branch, and `release finish` merges it back once it is published. In between,
+//! `release sign` signs the macOS programs in the finished archives. No command
+//! calls a model.
 
 mod api;
 mod finish;
 mod repo;
+mod sign;
 mod start;
 
 use std::path::{Path, PathBuf};
@@ -22,6 +24,7 @@ use crate::github::GitHubClient;
 use repo::ReleaseRepo;
 
 pub use finish::{FinishOptions, finish};
+pub use sign::{SignOptions, sign};
 pub use start::{StartOptions, start};
 
 /// Release branches are named `release/<version>`.

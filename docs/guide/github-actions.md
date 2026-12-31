@@ -282,6 +282,11 @@ The outputs are the same, and `merge-commit`. `status` is `merged`,
 The actions run on Linux and on macOS with Apple silicon. They check the download
 against the file list that GitHub signed for the release.
 
+### `release-sign`
+
+Sign the macOS programs in finished archives and have Apple check them, in a job
+without your build. See [Signing for macOS](./signing-macos.md).
+
 ## Dry run in PRs
 
 Run communiqué in `--dry-run` mode on pull requests to preview release notes without publishing. This still invokes the LLM and incurs API charges on each run:

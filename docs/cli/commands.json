@@ -855,6 +855,181 @@
             "hidden_aliases": [],
             "examples": [],
             "headings": []
+          },
+          "sign": {
+            "full_cmd": [
+              "release",
+              "sign"
+            ],
+            "usage": "release sign <FLAGS> [ARCHIVES]…",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "ARCHIVES",
+                "usage": "[ARCHIVES]…",
+                "help": "Archives to sign, .tar.gz or .tgz",
+                "help_first_line": "Archives to sign, .tar.gz or .tgz",
+                "required": false,
+                "double_dash": "Optional",
+                "var": true,
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "bin",
+                "usage": "--bin <BIN>",
+                "help": "Program to sign, by name or by its path in the archive (repeatable). Every archive must have it",
+                "help_first_line": "Program to sign, by name or by its path in the archive (repeatable). Every archive must have it",
+                "short": [],
+                "long": [
+                  "bin"
+                ],
+                "var": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "BIN",
+                  "usage": "<BIN>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "identity",
+                "usage": "--identity <IDENTITY>",
+                "help": "Name of the certificate, or its SHA-1 fingerprint",
+                "help_first_line": "Name of the certificate, or its SHA-1 fingerprint",
+                "short": [],
+                "long": [
+                  "identity"
+                ],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "IDENTITY",
+                  "usage": "<IDENTITY>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "identifier",
+                "usage": "--identifier <IDENTIFIER>",
+                "help": "Name inside the signature, such as `com.example.{{ bin_name }}`",
+                "help_first_line": "Name inside the signature, such as `com.example.{{ bin_name }}`",
+                "short": [],
+                "long": [
+                  "identifier"
+                ],
+                "required": true,
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "IDENTIFIER",
+                  "usage": "<IDENTIFIER>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "entitlements",
+                "usage": "--entitlements <ENTITLEMENTS>",
+                "help": "Plist file with entitlements for the programs",
+                "help_first_line": "Plist file with entitlements for the programs",
+                "short": [],
+                "long": [
+                  "entitlements"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "ENTITLEMENTS",
+                  "usage": "<ENTITLEMENTS>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "no-notarize",
+                "usage": "--no-notarize",
+                "help": "Only sign, without Apple's check. macOS blocks such programs after a download with a browser",
+                "help_first_line": "Only sign, without Apple's check. macOS blocks such programs after a download with a browser",
+                "short": [],
+                "long": [
+                  "no-notarize"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "timeout",
+                "usage": "--timeout <TIMEOUT>",
+                "help": "How long to wait for Apple's check, such as 45m",
+                "help_first_line": "How long to wait for Apple's check, such as 45m",
+                "short": [],
+                "long": [
+                  "timeout"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "TIMEOUT",
+                  "usage": "<TIMEOUT>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                },
+                "default": [
+                  "30m"
+                ]
+              },
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the result as JSON",
+                "help_first_line": "Print the result as JSON",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "write",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Sign the macOS programs in finished archives and have Apple check them",
+            "help_long": "Sign the macOS programs in finished archives and have Apple check them\n\nOnly works on a Mac. Replaces each archive with one where the named programs are signed and nothing else is different. If anything fails, all archives stay as they were.\n\nThe keys come from the environment: APPLE_CERTIFICATE (a .p12 file as base64), APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY (a .p8 file, as text or base64), APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER.",
+            "name": "sign",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
           }
         },
         "args": [],
@@ -882,7 +1057,7 @@
         "subcommand_required": true,
         "args_override_self": true,
         "help": "Make a release on its own branch and merge it back afterwards",
-        "help_long": "Make a release on its own branch and merge it back afterwards\n\nNeither command calls a model. Both need GITHUB_TOKEN and only support GitHub.",
+        "help_long": "Make a release on its own branch and merge it back afterwards\n\nNo command calls a model. `start` and `finish` need GITHUB_TOKEN and only support GitHub.",
         "name": "release",
         "aliases": [],
         "hidden_aliases": [],

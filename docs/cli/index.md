@@ -22,5 +22,6 @@
 - [`communique release <SUBCOMMAND>`](/cli/release.md)
 - [`communique release start [FLAGS]`](/cli/release/start.md)
 - [`communique release finish [FLAGS] [VERSION]`](/cli/release/finish.md)
+- [`communique release sign <FLAGS> [ARCHIVES]…`](/cli/release/sign.md)
 - [`communique init [--force]`](/cli/init.md)
 - [`communique sponsors`](/cli/sponsors.md)

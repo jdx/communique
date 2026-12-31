@@ -5,7 +5,7 @@
 
 Make a release on its own branch and merge it back afterwards
 
-Neither command calls a model. Both need GITHUB_TOKEN and only support GitHub.
+No command calls a model. `start` and `finish` need GITHUB_TOKEN and only support GitHub.
 
 ## Flags
 - **`-h --help`** — Print help
@@ -13,4 +13,5 @@ Neither command calls a model. Both need GITHUB_TOKEN and only support GitHub.
 ## Subcommands
 
 - [`communique release finish [FLAGS] [VERSION]`](/cli/release/finish.md)
+- [`communique release sign <FLAGS> [ARCHIVES]…`](/cli/release/sign.md)
 - [`communique release start [FLAGS]`](/cli/release/start.md)

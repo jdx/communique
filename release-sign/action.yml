@@ -1,0 +1,90 @@
+name: communique release sign
+description: Sign and notarize the macOS programs inside finished archives
+author: jdx
+
+branding:
+  icon: lock
+  color: purple
+
+inputs:
+  archives:
+    description: Archives to sign, .tar.gz or .tgz, one path or glob per line. They are replaced
+    required: true
+  bins:
+    description: Programs to sign, by name or by their path in the archive, one per line. Every archive must have all of them
+    required: true
+  identity:
+    description: Full name of the certificate, which starts with "Developer ID Application", or its SHA-1 fingerprint
+    required: true
+  identifier:
+    description: Name inside the signature, such as "com.example.{{ bin_name }}"
+    required: true
+  entitlements:
+    description: Plist file with entitlements for the programs
+    required: false
+  notarize:
+    description: Have Apple check the programs too. Without it, macOS blocks them after a download with a browser
+    default: "true"
+  timeout:
+    description: How long to wait for Apple's check, such as 45m
+    default: 30m
+  certificate:
+    description: The certificate with its key, a .p12 file as base64
+    required: true
+  certificate-password:
+    description: Password of the .p12 file
+    required: true
+  notary-key:
+    description: Team key for the App Store Connect API, a .p8 file as text or base64. Required unless notarize is false
+    required: false
+  notary-key-id:
+    description: ID of that key. Required unless notarize is false
+    required: false
+  notary-issuer:
+    description: Issuer ID of that key. Required unless notarize is false
+    required: false
+  version:
+    description: Exact communique version to install, such as "1.16.0" (default is the version of this action)
+    required: false
+
+outputs:
+  checksums:
+    description: SHA-256 checksums of the signed archives, one "checksum  file name" per line
+    value: ${{ steps.run.outputs.checksums }}
+  submission:
+    description: Apple's number for the check, empty without notarize
+    value: ${{ steps.run.outputs.submission }}
+  result:
+    description: Everything that was signed, as JSON
+    value: ${{ steps.run.outputs.result }}
+
+runs:
+  using: composite
+  steps:
+    - id: install
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/install.sh"'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_VERSION: ${{ inputs.version }}
+    - id: run
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/run.sh"'
+      env:
+        COMMUNIQUE: ${{ steps.install.outputs.path }}
+        INPUT_ARCHIVES: ${{ inputs.archives }}
+        INPUT_BINS: ${{ inputs.bins }}
+        INPUT_IDENTITY: ${{ inputs.identity }}
+        INPUT_IDENTIFIER: ${{ inputs.identifier }}
+        INPUT_ENTITLEMENTS: ${{ inputs.entitlements }}
+        INPUT_NOTARIZE: ${{ inputs.notarize }}
+        INPUT_TIMEOUT: ${{ inputs.timeout }}
+        APPLE_CERTIFICATE: ${{ inputs.certificate }}
+        APPLE_CERTIFICATE_PASSWORD: ${{ inputs.certificate-password }}
+        APPLE_NOTARY_KEY: ${{ inputs.notary-key }}
+        APPLE_NOTARY_KEY_ID: ${{ inputs.notary-key-id }}
+        APPLE_NOTARY_ISSUER: ${{ inputs.notary-issuer }}
+    # communique deletes its keychain itself. This is for a run that was killed.
+    - if: always()
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/clean-up.sh"'
