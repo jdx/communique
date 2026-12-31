@@ -173,8 +173,9 @@ it starts and not from the one that it reads. Otherwise a change could weaken it
 Options such as `--model` count at once. Without `claude` in `[review]`, the one in
 `[defaults]` counts. No other setting in `communique.toml` changes the review.
 
-The review of a first release has no earlier commit to take settings from. Pass options such as
-`--claude subscription`, or a file that you trust with `--config`.
+The review of a first release has no earlier commit to take settings from, so it uses the
+defaults and pays with the API. Pass options such as `--claude subscription`, or a file that you
+trust with `--config`.
 
 ## What a malicious change can do
 
