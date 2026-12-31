@@ -46,6 +46,12 @@ pub(super) struct State {
     rename_meanwhile: bool,
     /// Somebody makes the tag on another commit once a crate is out.
     tag_meanwhile: bool,
+    /// Somebody publishes the draft by hand once a crate is out.
+    publish_meanwhile: bool,
+    /// Publishes the release, but the answer breaks off.
+    cut_the_answer: bool,
+    /// Refuses to publish the release and to show it afterwards.
+    refuse_everything: bool,
     /// Makes the draft, but answers with an error.
     pub(super) lose_the_new_draft: bool,
     /// Something else makes a draft with the same tag right after ours.
@@ -144,6 +150,15 @@ impl Respond for Responder {
             if state.replace_a_file_meanwhile && crates_are_out {
                 state.releases[index]["assets"][0]["digest"] = json!("sha256:0");
             }
+            if state.refuse_everything && !state.writes.is_empty() {
+                return answer(403, json!({}));
+            }
+            if state.publish_meanwhile && crates_are_out {
+                let commit = state.releases[index]["target_commitish"].clone();
+                let commit = commit.as_str().unwrap().to_string();
+                state.tags.insert("v1.1.0".into(), commit);
+                state.releases[index]["draft"] = json!(false);
+            }
             if state.tag_meanwhile && crates_are_out {
                 state.tags.insert("v1.1.0".into(), "c".repeat(40));
             }
@@ -157,7 +172,7 @@ impl Respond for Responder {
             return ResponseTemplate::new(204);
         }
         assert_eq!(method, "PATCH");
-        if state.refuse_publishing {
+        if state.refuse_publishing || state.refuse_everything {
             return answer(422, json!({"message": "Repository rule violations"}));
         }
         let changes: Value = request.body_json().unwrap();
@@ -168,6 +183,9 @@ impl Respond for Responder {
         let commit = changes["target_commitish"].as_str().unwrap().to_string();
         // GitHub keeps a tag that exists.
         state.tags.entry(tag).or_insert(commit);
+        if state.cut_the_answer {
+            return ResponseTemplate::new(200).set_body_string("{\"id\": 7,");
+        }
         if state.lose_the_answer {
             return answer(504, Value::Null);
         }
@@ -518,6 +536,7 @@ async fn a_run_that_stopped_after_the_crates_only_publishes_the_draft() {
     f.state().refuse_publishing = true;
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("rule violations"), "{err}");
+    assert!(err.contains("is still a draft"), "{err}");
     assert!(err.contains("Its crates are public"), "{err}");
 
     f.state().refuse_publishing = false;
@@ -552,6 +571,38 @@ async fn a_tag_that_appeared_while_the_crates_went_out_stops_the_release() {
     assert!(err.contains("made the tag v1.1.0 at cccccccccc"), "{err}");
     assert!(f.state().writes.is_empty());
     assert_eq!(f.state().releases[0]["draft"], true);
+}
+
+#[tokio::test]
+async fn a_draft_that_somebody_published_meanwhile_is_fine() {
+    let f = Fixture::ready().await;
+    f.state().publish_meanwhile = true;
+    let outcome = f.publish().await.unwrap();
+    assert_eq!(outcome.status, Status::Published);
+    assert!(f.state().writes.is_empty());
+
+    // But not on another commit.
+    let f = Fixture::ready().await;
+    f.state().publish_meanwhile = true;
+    f.state().tag_meanwhile = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(
+        err.contains("is public, but its tag points to ccc"),
+        "{err}"
+    );
+}
+
+#[tokio::test]
+async fn an_answer_that_breaks_off_is_checked() {
+    let f = Fixture::ready().await;
+    f.state().cut_the_answer = true;
+    assert_eq!(f.publish().await.unwrap().status, Status::Published);
+
+    let f = Fixture::ready().await;
+    f.state().refuse_everything = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("It is unknown whether the release"), "{err}");
+    assert!(!err.contains("still a draft"), "{err}");
 }
 
 #[tokio::test]
