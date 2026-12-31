@@ -42,6 +42,10 @@ pub use start::{StartOptions, start};
 
 /// Release branches are named `release/<version>`.
 const BRANCH_PREFIX: &str = "release/";
+/// `refs/communique/publishing/<version>` exists while the crates of a release go
+/// out. There is no tag yet then, so nothing else shows that the version can't
+/// be made again from another commit.
+const PUBLISHING: &str = "refs/communique/publishing/";
 /// Commit trailer naming the base commit that a release was made from.
 const SOURCE_TRAILER: &str = "Release-source";
 

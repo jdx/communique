@@ -9,7 +9,7 @@ use std::process::{Command, Output, Stdio};
 
 use base64::Engine;
 
-use super::{BRANCH_PREFIX, SOURCE_TRAILER};
+use super::{BRANCH_PREFIX, PUBLISHING, SOURCE_TRAILER};
 use crate::error::{Error, Result};
 
 const HEADS: &str = "refs/communique/heads/";
@@ -78,7 +78,8 @@ impl ReleaseRepo {
         read_output(args, command.output()?)
     }
 
-    /// Mirror the base branch, the release branches and all tags.
+    /// Mirror the base branch, the release branches, all tags, and the refs of
+    /// releases that are going out.
     pub fn fetch(&self, base: &str) -> Result<()> {
         self.read_remote(&[
             "fetch",
@@ -89,6 +90,7 @@ impl ReleaseRepo {
             &format!("+refs/heads/{base}:{HEADS}{base}"),
             &format!("+refs/heads/{BRANCH_PREFIX}*:{HEADS}{BRANCH_PREFIX}*"),
             &format!("+refs/tags/*:{TAGS}*"),
+            &format!("+{PUBLISHING}*:{PUBLISHING}*"),
         ])
         .map(drop)
     }
@@ -157,7 +159,17 @@ impl ReleaseRepo {
             .then(|| String::from_utf8_lossy(&output.stdout).trim().to_string()))
     }
 
-    /// Ask the remote whether it has a branch or tag right now.
+    /// Versions whose crates were going out at the last fetch.
+    pub fn publishing(&self) -> Result<Vec<String>> {
+        let out = self.read(&["for-each-ref", "--format=%(refname)", PUBLISHING])?;
+        Ok(out
+            .lines()
+            .filter_map(|line| line.strip_prefix(PUBLISHING))
+            .map(String::from)
+            .collect())
+    }
+
+    /// Ask the remote whether it has a ref right now.
     pub fn exists_on_remote(&self, reference: &str) -> Result<bool> {
         Ok(!self
             .read_remote(&["ls-remote", "origin", reference])?
@@ -327,6 +339,16 @@ impl ReleaseRepo {
             }
         }
         Ok(None)
+    }
+
+    /// The base commit that an open release was made from. Unlike a published
+    /// release, it also counts when the base branch was rewritten since then:
+    /// otherwise nothing would notice that a new release lacks that commit.
+    pub fn open_source(&self, head: &str, base: &str) -> Result<Option<String>> {
+        match self.published_source(head, base)? {
+            Some(source) => Ok(Some(source)),
+            None => self.release_source(head),
+        }
     }
 
     /// Merge two commits in memory. Returns the files that conflict.

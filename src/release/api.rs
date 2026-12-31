@@ -6,6 +6,7 @@ use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::PUBLISHING;
 use crate::error::{Error, Result};
 use crate::forge::encode_path;
 use crate::github::GitHubClient;
@@ -452,6 +453,36 @@ impl GitHubClient {
             _ if status.is_success() => Ok(Some(body)),
             _ => Err(failure(&format!("could not read {name}"), status, &body)),
         }
+    }
+
+    /// The commit whose crates are going out as this version, if there is one.
+    pub async fn publishing(&self, version: &str) -> Result<Option<String>> {
+        let name = PUBLISHING.trim_start_matches("refs/");
+        let reference = self.git_ref(&format!("{name}{version}")).await?;
+        Ok(reference.and_then(|r| r["object"]["sha"].as_str().map(String::from)))
+    }
+
+    /// Note on GitHub that the crates of this version go out from now on.
+    pub async fn mark_publishing(&self, version: &str, commit: &str) -> Result<()> {
+        let reference = format!("{PUBLISHING}{version}");
+        let payload = json!({"ref": reference, "sha": commit});
+        let (status, body) = self
+            .request(Method::POST, "/git/refs", Some(&payload))
+            .await?;
+        // An earlier attempt may have made it although its answer got lost.
+        if status.is_success() || self.publishing(version).await?.as_deref() == Some(commit) {
+            return Ok(());
+        }
+        Err(failure(
+            &format!("could not create {reference}"),
+            status,
+            &body,
+        ))
+    }
+
+    pub async fn unmark_publishing(&self, version: &str) -> Result<()> {
+        let reference = encode_path(&format!("{PUBLISHING}{version}"), true);
+        self.delete(&format!("/git/{reference}")).await
     }
 
     /// All releases of a tag, with drafts. GitHub only finds public ones by
