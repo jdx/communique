@@ -437,20 +437,16 @@ impl Context {
 
     /// Published releases that aren't part of the base branch yet.
     ///
-    /// Only tags on a commit made by `release start` count. Another tag next to
-    /// the base branch, for example of a maintenance release, has nothing to
-    /// merge back.
+    /// Only tags on a commit made by `release start`, or on a later one on top of
+    /// it, count. Another tag next to the base branch, for example of a
+    /// maintenance release, has nothing to merge back.
     fn unmerged_releases(&self) -> Result<Vec<PublishedRelease>> {
         let mut releases = Vec::new();
         for (tag, commit) in self.repo.unmerged_tags(&self.base)? {
             let Some(version) = self.config.version_of_tag(&tag) else {
                 continue;
             };
-            if let Some(source) = self.repo.release_source(&commit)?
-                && self
-                    .repo
-                    .is_ancestor(&source, &self.repo.base_ref(&self.base))?
-            {
+            if let Some(source) = self.repo.published_source(&commit, &self.base)? {
                 releases.push(PublishedRelease {
                     version: version.to_string(),
                     tag,

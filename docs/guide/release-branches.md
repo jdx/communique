@@ -108,8 +108,10 @@ replacing the branch.
 
 ## Publish it
 
-Publish from the release branch, and put the tag on the release commit. Don't merge
-the pull request first: a conflict with `main` can't hold up the release that way.
+Publish from the release branch, and put the tag on the release commit. If your
+release adds another commit to the branch first, for example with the checksums of
+its files, the tag can go on that one. Don't merge the pull request first: a
+conflict with `main` can't hold up the release that way.
 
 How you publish is up to your own workflow. It must
 
@@ -238,8 +240,8 @@ the versions, so a fix for an old version doesn't become the latest release.
 communique release finish # or: communique release finish 1.3.0
 ```
 
-It checks that the tag is on the commit that `release start` made and that this
-commit is on the release branch. Then it merges the pull request into the newest
+It checks that the tag is on the commit that `release start` made, or on a later
+one on top of it, and that the tagged commit is on the release branch. Then it merges the pull request into the newest
 `main` with a merge commit. When no release is waiting, it does nothing and
 succeeds, so it can run on a schedule.
 
