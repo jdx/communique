@@ -98,7 +98,8 @@ moving_tags = ["v{major}"]
 
 Without a list of files that belong to the release, the types of the commits decide: `feat`, `fix`,
 `perf`, `revert`, `security` and everything breaking call for a release, and others such as `chore`
-and `ci` don't. The sizes are the ones in the table above.
+and `ci` don't, unless an entry in [`changes/`](/guide/changelog) says that something breaks. The
+sizes are the ones in the table above.
 
 ### More files with the version
 

@@ -83,7 +83,7 @@ fn set_crates(ctx: &Context, worktree: &Worktree<'_>) -> Result<Option<(String, 
     let cargo_before = Cargo::new(before.path().to_path_buf());
     files.extend(Crates::read(before.path(), &cargo_before)?.files(&cargo_before)?);
     let is_ours = |_: &str, changed: &[String]| changed.iter().any(|file| files.contains(file));
-    let Some(bump) = changelog::bump(root, &released, is_ours)? else {
+    let Some(bump) = changelog::bump(root, &released, false, is_ours)? else {
         return Ok(None);
     };
 
@@ -110,7 +110,7 @@ fn after_tag(ctx: &Context, worktree: &Worktree<'_>) -> Result<Option<(String, S
     let version = finished(current)?;
     check_local_tag(worktree.path(), &tag, &released)?;
     let counts = |message: &str, _: &[String]| changelog::is_for_users(message);
-    let bump = changelog::bump(worktree.path(), &released, counts)?;
+    let bump = changelog::bump(worktree.path(), &released, true, counts)?;
     Ok(bump.map(|bump| (current.to_string(), after(&version, bump).to_string())))
 }
 
