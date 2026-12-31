@@ -12,7 +12,7 @@ import { CRATES_IO } from "./lockfile.js";
 import { sameRun } from "./oidc.js";
 import { Problem, must } from "./problem.js";
 import { closely, details, lockedAt, published } from "./release.js";
-import { report as readReport, statement } from "./reports.js";
+import { packageId, report as readReport, statement, together } from "./reports.js";
 import { environments } from "./settings.js";
 
 initSync({ module: wasm });
@@ -22,8 +22,6 @@ const MINUTE = 60_000;
 const MAX_ROW = 1_800_000;
 /** The database counts bytes, and many characters take more than one. */
 const fits = (text) => new TextEncoder().encode(text).length <= MAX_ROW;
-
-const packageId = ({ name, version, checksum }) => JSON.stringify([name, version, checksum]);
 
 /**
  * Workflows that this one calls by a branch or a tag. Such a call can run something else
@@ -44,6 +42,8 @@ const TABLES = `
     ref TEXT NOT NULL, workflow TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repository, run, attempt));
   CREATE TABLE IF NOT EXISTS reports (repository INTEGER, sha TEXT, kind TEXT, state TEXT NOT NULL,
     origin TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repository, sha, kind));
+  CREATE TABLE IF NOT EXISTS run_reports (repository INTEGER, run INTEGER, sha TEXT, kind TEXT, state TEXT NOT NULL,
+    origin TEXT NOT NULL, body TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (repository, run, sha, kind));
   CREATE TABLE IF NOT EXISTS decisions (id INTEGER PRIMARY KEY AUTOINCREMENT, confirmation TEXT NOT NULL,
     state TEXT NOT NULL, repository INTEGER NOT NULL, repository_name TEXT NOT NULL, sha TEXT NOT NULL,
     name TEXT NOT NULL, program TEXT NOT NULL, only TEXT, reviewed INTEGER NOT NULL, waits TEXT NOT NULL,
@@ -65,6 +65,17 @@ const TABLES = `
   CREATE TABLE IF NOT EXISTS counters (credential TEXT PRIMARY KEY, value INTEGER NOT NULL);
 `;
 
+/**
+ * Up to version 1.17, `reports` had one for each commit, whichever run sent it. Nothing writes
+ * there anymore. It stays, so that the older version still works with this database.
+ */
+const COPY = `
+  INSERT INTO run_reports SELECT repository, json_extract(origin, '$.run'), sha, kind, state, origin, body, at
+    FROM reports WHERE true
+    ON CONFLICT DO UPDATE SET state = excluded.state, origin = excluded.origin, body = excluded.body, at = excluded.at
+    WHERE excluded.at > run_reports.at;
+`;
+
 /** What the Worker may call. */
 const CALLS = new Set([
   "hint", "state", "scope", "report", "waiting", "list", "release", "vettedList", "start", "finish", "takeOff",
@@ -74,13 +85,18 @@ export class ReleaseDesk extends DurableObject {
   constructor(ctx, env) {
     super(ctx, env);
     this.sql = ctx.storage.sql;
-    this.sql.exec(TABLES);
+    this.prepare();
     this.github = new GitHub(env, () => this.now());
     this.looks = new Map();
     this.reading = new Map();
     this.refreshed = -Infinity;
     this.incomplete = false;
     this.begun = this.ended = 0;
+  }
+
+  prepare() {
+    this.sql.exec(TABLES);
+    this.sql.exec(COPY);
   }
 
   now() {
@@ -292,6 +308,7 @@ export class ReleaseDesk extends DurableObject {
   async origin(from) {
     const repository = (await this.github.repositories()).get(from.repository);
     must(repository && repository.name === from.name, "the App isn't installed in this repository", 403);
+    must(repository.branch && from.ref === "refs/heads/" + repository.branch, "only a workflow of the default branch can send this", 403);
     const run = await this.github.run(repository, from.run);
     must(sameRun(run, from), "GitHub knows this run differently", 403);
     return { repository, run };
@@ -340,22 +357,23 @@ export class ReleaseDesk extends DurableObject {
     must(fits(text), "the report is too long", 413);
     const { run, attempt, job, workflow, called, program } = from;
     // The time also tells reports apart.
-    const [last] = this.rows("SELECT at FROM reports WHERE repository = ? AND sha = ? AND kind = ?", repository.id, commit, kind);
+    const [last] = this.rows("SELECT at FROM run_reports WHERE repository = ? AND run = ? AND sha = ? AND kind = ?",
+      repository.id, run, commit, kind);
     const at = Math.max(this.now(), (last?.at ?? 0) + 1);
-    this.sql.exec("INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?, ?, ?, ?)", repository.id, commit, kind, state,
+    this.sql.exec("INSERT OR REPLACE INTO run_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?)", repository.id, run, commit, kind, state,
       JSON.stringify({ run, attempt, job, workflow: called ?? workflow, program }), text, at);
     return { kind, state };
   }
 
-  /** The newest notes or review of a commit. `state` is "none" without any. */
-  async reported(repository, commit, kind) {
-    const [row] = this.rows("SELECT * FROM reports WHERE repository = ? AND sha = ? AND kind = ?",
-      repository.id, commit, kind);
-    if (!row) return { state: "none" };
-    const found = { ...JSON.parse(row.body), state: row.state, at: row.at, from: JSON.parse(row.origin) };
+  /** The newest notes or review that a run has sent about a commit. `state` is "none" without any. */
+  async reported(repository, run, commit, kind) {
+    const [row] = this.rows("SELECT * FROM run_reports WHERE repository = ? AND run = ? AND sha = ? AND kind = ?",
+      repository.id, run, commit, kind);
+    if (!row) return { state: "none", run };
+    const found = { ...JSON.parse(row.body), state: row.state, run, at: row.at, from: JSON.parse(row.origin) };
     if (row.state !== "running") return found;
     try {
-      const { run, attempt, job } = found.from;
+      const { attempt, job } = found.from;
       const over = job
         ? (await this.github.find(repository, `actions/jobs/${job}`, `job ${job}`))?.status ?? "completed"
         : await this.github.run(repository, run).then((now) => now.run_attempt === attempt ? now.status : "completed");
@@ -471,30 +489,32 @@ export class ReleaseDesk extends DurableObject {
 
   /** Everything that a page shows about one release. */
   async view(repository, about, waits) {
-    const [review, notes] = await Promise.all(["review", "notes"].map((kind) =>
-      this.reported(repository, about.commit, kind)));
     const decisions = this.decisions(repository.id)
       .filter(({ commit, name, only }) => commit === about.commit && name === about.name && only === about.only);
     const active = this.passes(repository.id, about);
+    // Only what the waiting runs sent themselves counts. Any other run could have stated the
+    // same commit. If nothing waits, it is what waited when the owner decided.
+    const runs = [...new Set((waits.length ? waits : decisions[0]?.waits ?? []).map(({ run }) => run))];
+    const [reviews, notes] = await Promise.all(["review", "notes"].map((kind) =>
+      Promise.all(runs.map((run) => this.reported(repository, run, about.commit, kind)))));
+    const review = together(reviews);
     const one = {
-      key: keyOf(repository.id, about), repository, about, waits, review, notes, active,
+      key: keyOf(repository.id, about), repository, about, waits, review, reviews, notes, active,
       earlier: decisions[0] ? { state: decisions[0].state, at: decisions[0].at } : null,
     };
     try {
       const { id, found } = await this.read(repository, about);
       const { known, unknown } = await this.sort(found.packages.all);
-      const named = new Set((review.packages ?? []).map(packageId));
+      const named = new Set(review.packages.map(packageId));
       const doubts = {
         calls: [...new Set(waits.flatMap(({ calls }) => calls ?? []))],
-        // Whoever can change a workflow can also change what its review says.
-        elsewhere: review.state === "done" && ![about.program, about.commit].includes(review.from.program),
         unread: review.state === "done" ? unknown.filter((version) => !named.has(packageId(version))).length : 0,
       };
       return {
         ...one, id, found, vetted: { known, unknown }, doubts,
         closely: closely(found) || about.only !== null || review.state !== "done" ||
           review.findings.length > 0 || review.unread.length > 0 || unknown.some(({ removed }) => removed) ||
-          doubts.calls.length > 0 || doubts.elsewhere || doubts.unread > 0,
+          doubts.calls.length > 0 || doubts.unread > 0,
       };
     } catch (error) {
       return { ...one, closely: true, problem: error instanceof Problem ? error.message : "it can't be read" };
@@ -512,7 +532,8 @@ export class ReleaseDesk extends DurableObject {
       key: one.key, repository: one.repository.id, name: one.repository.name, about: one.about,
       details: one.id ?? null, complete: !one.problem,
       // A newer report wasn't on the page.
-      review: one.review.state === "done" ? one.review.at : null,
+      reviewed: one.review.state === "done",
+      reviews: one.reviews.filter(({ state }) => state === "done").map(({ run, at }) => ({ run, at })),
       waits: one.waits.map(({ run, attempt, environment }) => ({ run, attempt, environment })),
     }))));
     return id;
@@ -574,10 +595,17 @@ export class ReleaseDesk extends DurableObject {
     return [...this.groups(repositories)].map(([key, { repository, about, waits }]) => ({
       repository: repository.name, name: about.name, commit: about.commit,
       since: new Date(Math.min(...waits.map(({ at }) => at))).toISOString(), jobs: waits.length,
-      review: this.rows("SELECT state FROM reports WHERE repository = ? AND sha = ? AND kind = 'review'",
-        repository.id, about.commit)[0]?.state ?? "none",
+      review: this.reviewState(repository.id, about.commit, waits),
       path: "/release?key=" + encodeURIComponent(key),
     }));
+  }
+
+  /** What the reviews of the waiting runs say together, without asking GitHub about their jobs. */
+  reviewState(repository, commit, waits) {
+    const states = [...new Set(waits.map(({ run }) => run))].map((run) =>
+      this.rows("SELECT state FROM run_reports WHERE repository = ? AND run = ? AND sha = ? AND kind = 'review'",
+        repository, run, commit)[0]?.state ?? "none");
+    return ["failed", "running", "none"].find((one) => states.includes(one)) ?? "done";
   }
 
   async vettedList(search) {
@@ -631,7 +659,7 @@ export class ReleaseDesk extends DurableObject {
         must(this.rows("SELECT 1 FROM details WHERE id = ?", target.details).length, "this page is too old. Load it again");
       }
       if (action === "confirm") {
-        must(this.reviewOf(target), "a release has no finished review, or a newer one. Load the page again");
+        must(target.reviewed && this.isNewest(target), "a release has no finished review, or a newer one. Load the page again");
       } else if (action !== "reject") {
         this.sameReview(target);
       }
@@ -640,18 +668,23 @@ export class ReleaseDesk extends DurableObject {
     return this.ask({ action, targets });
   }
 
-  /** The finished review that the page showed, if it is still the newest. */
-  reviewOf({ repository, about, review }) {
-    if (review === null) return undefined;
-    return this.rows("SELECT body FROM reports WHERE repository = ? AND sha = ? AND kind = 'review' AND state = 'done' AND at = ?",
-      repository, about.commit, review)[0];
+  /**
+   * Whether the finished reviews that the page showed are still all there are. One of a run
+   * that began to wait since then counts too.
+   */
+  isNewest({ repository, about, waits, reviews }) {
+    // An older version of this site has saved the page.
+    must(Array.isArray(reviews), "this page is too old. Load it again");
+    const runs = new Set([...waits, ...this.waitsOf(repository, about)].map(({ run }) => run));
+    const now = [...runs].flatMap((run) => this.rows("SELECT run, at FROM run_reports WHERE repository = ? AND run = ? " +
+      "AND sha = ? AND kind = 'review' AND state = 'done'", repository, run, about.commit));
+    return now.length === reviews.length &&
+      reviews.every((shown) => now.some(({ run, at }) => run === shown.run && at === shown.at));
   }
 
   /** Refuse if a review has arrived, or changed, since the page was shown. */
-  sameReview({ repository, about, review }) {
-    const [newest] = this.rows("SELECT at FROM reports WHERE repository = ? AND sha = ? AND kind = 'review' AND state = 'done'",
-      repository, about.commit);
-    must((newest?.at ?? null) === review, "the review has changed. Load the page again");
+  sameReview(target) {
+    must(this.isNewest(target), "the review has changed. Load the page again");
   }
 
   async startBaseline(id) {
@@ -739,8 +772,7 @@ export class ReleaseDesk extends DurableObject {
   decide(confirmation, action, target) {
     const { repository, name, about, waits, details } = target;
     const now = this.now();
-    const review = action === "confirm" && this.reviewOf(target);
-    const reviewed = Boolean(review);
+    const reviewed = action === "confirm";
     const all = new Map([...waits, ...this.waitsOf(repository, about)].map(({ run, attempt, environment }) =>
       [`${run}/${attempt}/${environment}`, { run, attempt, environment }]));
     const { id } = this.sql.exec("INSERT INTO decisions (confirmation, state, repository, repository_name, sha, name, program, only, " +
@@ -757,7 +789,11 @@ export class ReleaseDesk extends DurableObject {
     const [saved] = this.rows("SELECT text FROM details WHERE id = ?", details);
     must(saved, "this page is too old. Load it again");
     const { packages } = JSON.parse(saved.text);
-    const read = new Set(reviewed ? JSON.parse(review.body).packages.map(packageId) : []);
+    const read = new Set(reviewed ? together(target.reviews.map(({ run }) => {
+      const [row] = this.rows("SELECT state, body FROM run_reports WHERE repository = ? AND run = ? AND sha = ? AND kind = 'review'",
+        repository, run, about.commit);
+      return { ...JSON.parse(row.body), state: row.state };
+    })).packages.map(packageId) : []);
     for (const one of packages.all) {
       if (!one.checksum) continue;
       this.sql.exec("INSERT OR IGNORE INTO contents VALUES (?, ?, ?, ?)", one.name, one.version, one.checksum, id);

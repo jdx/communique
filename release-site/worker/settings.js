@@ -3,7 +3,7 @@
 import { Problem, must } from "./problem.js";
 
 const REPOSITORY = /^[\w-]+\/(?!\.{1,2}$)[\w.-]+$/;
-const WORKFLOW = /^[\w.-]+\.ya?ml$/;
+export const WORKFLOW = /^[\w.-]+\.ya?ml$/;
 const REF = /^refs\/(heads|tags)\/[\w./+-]+(\/\*)?$/;
 
 const list = (text) => String(text ?? "").split(",").map((part) => part.trim()).filter(Boolean);
@@ -17,9 +17,12 @@ export const environments = (env) => {
   return names.length ? names : ["release"];
 };
 
-/** Which workflows may state what they publish, and send notes and reviews. */
+/**
+ * The setting REPORTERS, which can only limit further who may state what is published, and
+ * send notes and reviews. Without it, this is null, and the rules in oidc.js are all.
+ */
 export function reporters(env) {
-  if (!env.REPORTERS) return {};
+  if (!env.REPORTERS) return null;
   let value;
   try {
     value = JSON.parse(env.REPORTERS);

@@ -86,7 +86,7 @@ async function start(dir, remove, hub, settings, passkey) {
     ORIGIN: origin, OWNER: "owner@example.org", ACCOUNTS: "example", APP_ID: "8",
     APP_KEY: app.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"),
     WEBHOOK_SECRET: secret, STATUS_KEY: statusKey, PASSKEY: passkey,
-    REPORTERS: JSON.stringify({ "example/widget": { workflows: ["release.yml"], refs: ["refs/heads/main"] } }), ...settings,
+    ...settings,
   };
   writeFileSync(join(dir, ".dev.vars"), Object.entries(vars).map(([name, value]) => `${name}='${value}'`).join("\n"));
   const child = spawn("wrangler", ["dev", "--local", "--port", String(port), "--inspector-port", String(port + 1000)],

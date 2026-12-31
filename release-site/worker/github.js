@@ -79,7 +79,10 @@ export class GitHub {
     return input + "." + base64url(new Uint8Array(signature));
   }
 
-  /** Every repository where the App is installed in one of the listed accounts, by its number. */
+  /**
+   * Every repository where the App is installed in one of the listed accounts, by its number.
+   * `branch` is its default branch.
+   */
   async repositories() {
     if (this.known && this.now() - this.known.at < MINUTE) return this.known.repositories;
     // What is installed while this reads may be missing.
@@ -100,7 +103,7 @@ export class GitHub {
         if (!isId(one.id) || !/^[\w-]+\/[\w.-]+$/.test(one.full_name)) {
           throw new GitHubError("the repositories", 0);
         }
-        repositories.set(one.id, { id: one.id, name: one.full_name, installation: id });
+        repositories.set(one.id, { id: one.id, name: one.full_name, branch: one.default_branch, installation: id });
       }
     }));
     this.known = { at, repositories };

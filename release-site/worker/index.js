@@ -14,7 +14,7 @@ import { reporter, verifyToken } from "./oidc.js";
 import { enrollPage, frame, listPage, problemPage, releasePage, setupPage, vettedPage } from "./pages.js";
 import { Problem, must } from "./problem.js";
 import { MAX_BODY } from "./reports.js";
-import { reporters, wrong } from "./settings.js";
+import { accounts, reporters, wrong } from "./settings.js";
 
 export { ReleaseDesk } from "./desk.js";
 
@@ -108,7 +108,7 @@ async function api(request, env, { pathname }) {
     const waiting = await desk(env, "waiting");
     return json({ waiting: waiting.map(({ path, ...one }) => ({ ...one, url: env.ORIGIN + path })) });
   }
-  const from = reporter(await verifyToken(bearer(request), env.ORIGIN), reporters(env));
+  const from = reporter(await verifyToken(bearer(request), env.ORIGIN), accounts(env), reporters(env));
   if (request.method === "POST" && pathname === "/api/v1/releases") {
     return json(await desk(env, "state", from, parse(await read(request, 10_000))), 201);
   }

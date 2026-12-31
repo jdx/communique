@@ -17,8 +17,8 @@ test("the pages say what is missing, and show names only as text", () => {
 test("no more releases are ticked than one passkey prompt can be about", () => {
   const releases = Array.from({ length: MOST + 5 }, (_, i) => ({
     key: String(i), about: { name: "1.0.0", commit: "a".repeat(40), program: "a".repeat(40), only: null },
-    repository: { id: i, name: `example/widget${i}` }, waits: [{ run: i, at: 0 }], notes: { state: "none" },
-    review: { state: "none" }, closely: false, problem: "made up", found: null, doubts: { calls: [] }, vetted: { unknown: [] },
+    repository: { id: i, name: `example/widget${i}` }, waits: [{ run: i, at: 0 }], notes: [], reviews: [],
+    review: { state: "none", done: 0, runs: 1, findings: [], unread: [] }, closely: false, problem: "made up", found: null, doubts: { calls: [] }, vetted: { unknown: [] },
   }));
   const page = listPage({}, { page: "1", releases, confirmed: [], repositories: [], failed: [] });
   assert.equal(page.match(/type="checkbox"/g).length, MOST + 5);

@@ -54,16 +54,21 @@ const REVIEW = {
   stopped: "The review stopped without a report",
 };
 
+/** Every waiting run needs a review of its own, and some can have one while others don't. */
+const reviewState = ({ state, done, runs }) =>
+  done > 0 ? `Only ${done} of ${runs} waiting runs have a finished review` : REVIEW[state];
+
 function reviewLine({ review, doubts }) {
-  if (review.state !== "done") return html`<p class="careful">${REVIEW[review.state]}</p>`;
   const n = review.findings.length;
+  if (review.state !== "done") {
+    return html`<p class="careful">${reviewState(review)}${n > 0 && `, with ${many(n, "finding")}`}</p>`;
+  }
   const missing = [
     review.unread.length && many(review.unread.length, "file or folder", "files or folders"),
     doubts?.unread && many(doubts.unread, "dependency", "dependencies"),
   ].filter(Boolean);
   return html`<p class="${n ? "careful" : "meta"}">Review: ${n ? many(n, "finding") : "no findings"}</p>
-    ${missing.length > 0 && html`<p class="careful">The review didn't read ${missing.join(" and ")}</p>`}
-    ${doubts?.elsewhere && html`<p class="careful">The review comes from another commit of the workflow</p>`}`;
+    ${missing.length > 0 && html`<p class="careful">The review didn't read ${missing.join(" and ")}</p>`}`;
 }
 
 const some = (all) => all.slice(0, 8).join(", ") + (all.length > 8 ? ` and ${all.length - 8} more` : "");
@@ -148,30 +153,43 @@ export function listPage(env, { page, releases, failed, confirmed, repositories 
 const SEVERITY = { high: "bad", medium: "careful", low: "" };
 
 /** Which job sent something, so that a report from an unexpected one stands out. */
-const origin = ({ repository, about }, { from, at }) => html`<p class="meta">Sent by <a href="${github}${repository.name}/actions/runs/${from.run}">run ${from.run}</a>,
-  ${from.workflow} at ${commitLink(repository, from.program)}, ${time(at)}${from.program !== about.program && html`. <span class="careful">The waiting job uses another commit of the workflow</span>`}</p>`;
+const origin = ({ repository }, { from, at }) => html`<p class="meta">Sent by <a href="${github}${repository.name}/actions/runs/${from.run}">run ${from.run}</a>,
+  ${from.workflow} at ${commitLink(repository, from.program)}, ${time(at)}</p>`;
 
-function reviewSection(one) {
-  const { review } = one;
-  if (review.state === "none") return html`<section><h2>Review</h2><p>There is none for this commit.</p></section>`;
-  return html`<section><h2>Review</h2>${review.state !== "done" && html`<p class="careful">${REVIEW[review.state]}.</p>`}
-    ${one.doubts?.unread > 0 && html`<p class="careful">It didn't read ${many(one.doubts.unread, "dependency", "dependencies")} that aren't on your list of vetted versions.</p>`}
+/** One of several runs that has sent nothing. */
+const silent = ({ repository, waits }, { run }) => {
+  const workflow = waits.find((wait) => wait.run === run)?.workflow;
+  return html`<p class="careful"><a href="${github}${repository.name}/actions/runs/${run}">Run ${run}</a>${workflow && `, ${workflow},`} has sent none.</p>`;
+};
+
+const reviewOf = (one, review) => review.state === "none" ? silent(one, review) : html`<div>
+    ${review.state !== "done" && html`<p class="careful">${REVIEW[review.state]}.</p>`}
     ${review.summary && html`<pre class="said">${review.summary}</pre>`}
     ${review.findings?.length > 0 && html`<ul class="rows">${review.findings.map(({ severity, text, path, line }) => html`<li>
       <b class="${SEVERITY[severity]}">${severity}</b> ${path && html`<span class="path">${path}${line && `:${line}`}</span>`}<pre class="said">${text}</pre></li>`)}</ul>`}
     ${review.unread?.length > 0 && html`<details class="fold" open><summary>Not read</summary><ul class="files">${review.unread.map((what) => html`<li>${what}</li>`)}</ul></details>`}
     ${review.read?.length > 0 && html`<details class="fold"><summary>Read</summary><ul class="files">${review.read.map((what) => html`<li>${what}</li>`)}</ul></details>`}
-    ${origin(one, review)}</section>`;
+    ${origin(one, review)}</div>`;
+
+const allSilent = (reports) => reports.every(({ state }) => state === "none");
+
+function reviewSection(one) {
+  const { review, reviews } = one;
+  if (allSilent(reviews)) return html`<section><h2>Review</h2><p>No waiting run has sent one.</p></section>`;
+  return html`<section><h2>Review</h2>${review.state !== "done" && review.done > 0 && html`<p class="careful">${reviewState(review)}.</p>`}
+    ${one.doubts?.unread > 0 && html`<p class="careful">It didn't read ${many(one.doubts.unread, "dependency", "dependencies")} that aren't on your list of vetted versions.</p>`}
+    ${reviews.map((each) => reviewOf(one, each))}</section>`;
 }
 
-function notesSection(one) {
-  const { notes } = one;
-  const states = { running: "They are being written", failed: "Writing them failed", stopped: "The job stopped without sending them" };
-  return html`<section><h2>Release notes</h2>${notes.state === "none" ? html`<p>There are none for this commit.</p>` : html`
-    ${notes.state !== "done" && html`<p class="careful">${states[notes.state]}.</p>`}
+const NOTES = { running: "They are being written", failed: "Writing them failed", stopped: "The job stopped without sending them" };
+
+const notesOf = (one, notes) => notes.state === "none" ? silent(one, notes) : html`<div>
+    ${notes.state !== "done" && html`<p class="careful">${NOTES[notes.state]}.</p>`}
     ${(notes.title || notes.text) && html`<pre class="said">${notes.title && html`<b>${notes.title}</b>
-`}${notes.text}</pre>`}${origin(one, notes)}`}</section>`;
-}
+`}${notes.text}</pre>`}${origin(one, notes)}</div>`;
+
+const notesSection = (one) => html`<section><h2>Release notes</h2>${allSilent(one.notes)
+  ? html`<p>No waiting run has sent any.</p>` : one.notes.map((each) => notesOf(one, each))}</section>`;
 
 const fold = (title, content, open = false) => html`<details class="fold"${open && html` open`}><summary>${title}</summary>${content}</details>`;
 

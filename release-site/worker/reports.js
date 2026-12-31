@@ -73,3 +73,24 @@ export function report(body) {
   must(found.state !== "done" || said, `${kind === "notes" ? "text" : "summary"} is missing`);
   return found;
 }
+
+/** Tells versions of packages apart. */
+export const packageId = ({ name, version, checksum }) => JSON.stringify([name, version, checksum]);
+
+/**
+ * What the reviews of all runs that wait for one release say together. A confirmation lets
+ * all of them go on, so it is only "done" if each run has a finished one of its own. What one
+ * of them has found counts, and a version only counts as read if all have read it.
+ */
+export function together(reviews) {
+  const done = reviews.filter(({ state }) => state === "done");
+  const state = ["failed", "stopped", "running", "none"].find((one) => reviews.some((review) => review.state === one));
+  const [first, ...rest] = done.map(({ packages }) => packages);
+  const others = rest.map((packages) => new Set(packages.map(packageId)));
+  return {
+    state: state ?? (done.length ? "done" : "none"), done: done.length, runs: reviews.length,
+    findings: done.flatMap(({ findings }) => findings),
+    unread: [...new Set(done.flatMap(({ unread }) => unread))],
+    packages: (first ?? []).filter((one) => others.every((packages) => packages.has(packageId(one)))),
+  };
+}

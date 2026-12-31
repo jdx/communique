@@ -73,8 +73,7 @@ export async function report(site, hub) {
 
 if (import.meta.url === pathToFileURL(process.argv[1]).href) {
   const hub = demo();
-  const workflows = { workflows: ["release.yml"], refs: ["refs/heads/main"] };
-  const site = await serve(hub, { settings: { REPORTERS: JSON.stringify(Object.fromEntries(hub.repositories.map(({ name }) => [name, workflows]))) } });
+  const site = await serve(hub);
   await report(site, hub);
   console.log(`Ready at ${origin}`);
   process.on("SIGINT", () => site.stop().then(() => process.exit()));

@@ -3,6 +3,8 @@ import worker, { ReleaseDesk as Desk } from "../worker/index.js";
 import { answer } from "./hub.js";
 
 let hub = null;
+/** What the tests changed in the settings. */
+let settings = {};
 globalThis.fetch = async (url, options) => {
   // Signals of the real one would keep the timers of a request alive.
   const response = await answer(hub, url, options);
@@ -42,8 +44,10 @@ export class ReleaseDesk extends Desk {
         }
         return null;
       }
+      case "prepare": this.prepare(); return null;
       case "sql": return this.rows(...value);
       case "settings":
+        settings = { ...settings, ...value };
         this.env = { ...this.env, ...value };
         this.github.env = this.env;
         this.github.known = undefined;
@@ -62,6 +66,6 @@ export default {
     if (name) return Response.json(await env.DESK.getByName("owner").test(name, await request.json()) ?? null);
     // As if nobody was signed in.
     if (request.headers.get("x-test") === "signed-out") return worker.fetch(request, env, { waitUntil: (work) => ctx.waitUntil(work) });
-    return worker.fetch(request, env, ctx);
+    return worker.fetch(request, { ...env, ...settings }, ctx);
   },
 };
