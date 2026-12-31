@@ -83,8 +83,13 @@ pub fn bump(root: &Path, from: &str, counts: impl Fn(&str) -> bool) -> Result<Op
         if !is_counted && item.file.is_some() {
             // Nothing says what an entry is about if it was added on its own.
             for commit in &item.commits {
-                let files = history::commit_files(root, commit)?;
-                // A merge has none.
+                let mut files = history::commit_files(root, commit)?;
+                // A merge has none itself.
+                if files.is_empty() {
+                    for merged in history::merged_commits(root, commit, None)? {
+                        files.extend(history::commit_files(root, &merged)?);
+                    }
+                }
                 is_counted |= !files.is_empty() && files.iter().all(|file| files::is_file(file));
             }
         }

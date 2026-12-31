@@ -1708,6 +1708,23 @@ async fn start_finds_a_breaking_change_wherever_it_is_named() {
     change(&f, "changes/x.md", Some(entry), "docs: say it").await;
     assert_eq!(version(f).await, "2.0.0");
 
+    // In such an entry that a merge brought in.
+    let f = crate_fixture().await;
+    let work = f.work();
+    change(&f, "src/lib.rs", Some("//! x"), "fix: adjust x").await;
+    git(&work, &["checkout", "-q", "-b", "topic"]);
+    std::fs::create_dir(work.join("changes")).unwrap();
+    std::fs::write(work.join("changes/x.md"), entry).unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "docs: say it"]);
+    git(&work, &["checkout", "-q", "main"]);
+    let message = "docs: say it (#1)";
+    git(&work, &["merge", "-q", "--no-ff", "-m", message, "topic"]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let sha = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&sha, Some("success")).await;
+    assert_eq!(version(f).await, "2.0.0");
+
     // Only in the message of a merge.
     for (file, expected) in [("src/lib.rs", "2.0.0"), ("ci.txt", "1.0.1")] {
         let f = crate_fixture().await;
