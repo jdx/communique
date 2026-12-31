@@ -4,7 +4,7 @@ use std::path::Path;
 use std::process::{Command, Stdio};
 
 use super::api::{Check, CheckState, PullRequest};
-use super::{BRANCH_PREFIX, Context, Outcome, Status, branch_for, is_version, short};
+use super::{BRANCH_PREFIX, Context, Outcome, PUBLISHING, Status, branch_for, is_version, short};
 use crate::error::{Error, Result};
 
 /// How many commits of the base branch to look at for one that passed.
@@ -56,6 +56,16 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
             release.tag, ctx.base, release.version
         )));
     }
+    // Once its tag exists, the check above and the tag itself are enough.
+    for version in ctx.repo.publishing()? {
+        if ctx
+            .repo
+            .remote_tag(&ctx.config.tag_for(&version))?
+            .is_none()
+        {
+            return Err(going_out(&version));
+        }
+    }
     // Git can't store `release` and `release/1.2.3` next to each other.
     let blocker = BRANCH_PREFIX.trim_end_matches('/');
     if ctx
@@ -94,7 +104,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
     // Checks can fail later on, for example when somebody repeats them. The
     // release must not lose commits because of that.
     let previous_source = match &existing {
-        Some(open) => ctx.repo.release_source(&open.pr.head.sha)?,
+        Some(open) => ctx.repo.published_source(&open.pr.head.sha, &ctx.base)?,
         None => None,
     };
     if let (Some(open), Some(previous)) = (&existing, &previous_source)
@@ -159,11 +169,19 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
         )));
     }
 
-    // The version command can take long enough for a release to come out.
+    // The version command can take long enough for a release to come out. The ref
+    // goes away after the tag was made, so it has to be looked at first.
+    let publishing = ctx
+        .repo
+        .exists_on_remote(&format!("{PUBLISHING}{version}"))?;
     if ctx.repo.exists_on_remote(&format!("refs/tags/{tag}"))? {
         return Err(Error::Git(format!(
             "the tag {tag} exists already. The version command has to choose a newer version"
         )));
+    }
+
+    if publishing {
+        return Err(going_out(&version));
     }
 
     let title = ctx.config.title_for(&version)?;
@@ -230,13 +248,27 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
     Ok(outcome)
 }
 
+/// Another commit would give the crates other checksums, and crates.io never
+/// takes a version twice. So this version could never be finished.
+fn going_out(version: &str) -> Error {
+    Error::Git(format!(
+        "crates of {version} may be public already, so this release can't be replaced. Repeat \
+         the run that publishes it. To give up on {version} instead, close its pull request, \
+         delete {PUBLISHING}{version} from the remote, and let the version command choose a \
+         newer version"
+    ))
+}
+
 fn existing_outcome(ctx: &Context, open: &OpenRelease, state: &str) -> Result<Outcome> {
-    let source = ctx.repo.release_source(&open.pr.head.sha)?;
+    let head = &open.pr.head.sha;
+    let source = ctx.repo.published_source(head, &ctx.base)?;
+    // Not a later one, for example with the checksums of the files.
+    let is_release_commit = source.is_some() && ctx.repo.release_source(head)? == source;
     Ok(Outcome {
         version: Some(open.version.clone()),
         tag: Some(ctx.config.tag_for(&open.version)),
         branch: Some(open.pr.head.branch.clone()),
-        commit: source.is_some().then(|| open.pr.head.sha.clone()),
+        commit: is_release_commit.then(|| head.clone()),
         source,
         pull_request: Some(open.pr.html_url.clone()),
         ..Outcome::new(

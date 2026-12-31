@@ -474,6 +474,91 @@ async fn published_with_a_second_commit(f: &Fixture, message: &str) -> String {
 }
 
 #[tokio::test]
+async fn start_never_replaces_a_release_whose_crates_are_going_out() {
+    const MARKER: &str = "refs/communique/publishing/1.1.0";
+    let f = Fixture::new().await;
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    let release = f.start(BUMP).await.unwrap().commit.unwrap();
+    let newer = f.merge("b.txt", "b");
+    f.check(&newer, Some("success")).await;
+    git(&f.origin(), &["update-ref", MARKER, &release]);
+    let replace = || StartOptions {
+        version_command: Some(BUMP.into()),
+        replace: true,
+        ..Default::default()
+    };
+
+    // Without its pull request, and then with it.
+    for _ in 0..2 {
+        for opts in [
+            replace(),
+            StartOptions {
+                replace: false,
+                ..replace()
+            },
+        ] {
+            let err = f.start_with(opts).await.unwrap_err().to_string();
+            assert!(err.contains("Repeat the run that publishes it"), "{err}");
+            assert!(err.contains(MARKER), "{err}");
+            assert!(!err.contains("--replace"), "{err}");
+        }
+        f.open_pr("release/1.1.0", &release).await;
+    }
+    assert_eq!(f.remote("refs/heads/release/1.1.0"), release);
+
+    // Once somebody deletes it, the version is given up.
+    git(&f.origin(), &["update-ref", "-d", MARKER]);
+    let mut dry_run = replace();
+    dry_run.dry_run = true;
+    let outcome = f.start_with(dry_run).await.unwrap();
+    assert!(outcome.message.contains("Would replace"));
+
+    // It can also appear while the version command runs.
+    let mut late = replace();
+    late.version_command = Some(format!(
+        "{BUMP}\ngit --git-dir='{}' update-ref {MARKER} {release}",
+        f.origin().display()
+    ));
+    let err = f.start_with(late).await.unwrap_err().to_string();
+    assert!(err.contains("Repeat the run that publishes it"), "{err}");
+    assert_eq!(f.remote("refs/heads/release/1.1.0"), release);
+
+    // With the tag, it is a release like any other.
+    git(&f.origin(), &["tag", "v1.1.0", &release]);
+    let err = f.start(BUMP).await.unwrap_err().to_string();
+    assert!(err.contains("communique release finish 1.1.0"), "{err}");
+}
+
+#[tokio::test]
+async fn start_replaces_a_release_that_has_a_later_commit() {
+    let f = Fixture::new().await;
+    let head =
+        published_with_a_second_commit(&f, "chore: checksums\n\nRelease-source: {release}").await;
+    git(&f.origin(), &["tag", "-d", "v1.1.0"]);
+    let outcome = f.start(BUMP).await.unwrap();
+    assert_eq!(outcome.status, Status::Exists);
+    let source = git(&f.origin(), &["rev-parse", "main"]);
+    assert_eq!(outcome.source, Some(source));
+    assert_eq!(outcome.commit, None);
+
+    let newer = f.merge("b.txt", "b");
+    f.check(&newer, Some("success")).await;
+    let outcome = f
+        .start_with(StartOptions {
+            version_command: Some(BUMP.into()),
+            replace: true,
+            dry_run: true,
+        })
+        .await
+        .unwrap();
+    assert!(outcome.message.contains("Would replace"));
+    assert_eq!(outcome.source, Some(newer));
+    assert_eq!(f.remote("refs/heads/release/1.1.0"), head);
+}
+
+#[tokio::test]
 async fn an_unmerged_release_is_found_when_its_tag_is_on_a_later_commit() {
     for message in ["checksums", "checksums\n\nRelease-source: {release}"] {
         let f = Fixture::new().await;

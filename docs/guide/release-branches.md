@@ -98,13 +98,28 @@ that doesn't contain the last release yet.
 | One of its checks failed, and there is no newer commit | Nothing changes |
 | `--replace` is passed | The branch is replaced |
 | The last release is published but not merged back | Error |
+| Crates of a release are going out, and it has no tag yet | Error, also with `--replace` |
 | The tag of the new version exists | Error |
 
 So when a check fails, fix the problem on `main` and start again. To give up on a
 release, close its pull request. Nothing was published then, so the next
 `release start` makes the same version again, from the newest commit that passed. Only the tag tells communiqué that a release is
-published. If publishing stopped before the tag was made, repeat it instead of
-replacing the branch.
+published.
+
+**A release whose crates are going out can't be replaced.** crates.io never takes a
+version twice, so the same version from another commit could never be finished.
+`release publish` therefore creates the git ref `refs/communique/publishing/<version>`
+before the first crate, and deletes it once the tag exists. If publishing stops in
+between, `release start` fails until you repeat it. To give up on that version instead, close
+the pull request, delete the ref, and let the version command choose a newer version:
+
+```sh
+git push origin --delete refs/communique/publishing/1.3.0
+```
+
+If you publish crates without `release publish`, only a ref that your own workflow makes
+protects the release like this. Otherwise repeat a run that stopped, and don't replace
+the branch.
 
 ## Publish it
 

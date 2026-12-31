@@ -29,6 +29,12 @@ pub(super) struct State {
     contents: BTreeMap<u64, Vec<u8>>,
     /// Requests that changed something.
     pub(super) writes: Vec<String>,
+    /// The commit that `refs/communique/publishing/1.1.0` names.
+    marker: Option<String>,
+    marker_writes: Vec<String>,
+    refuse_the_marker: bool,
+    /// `release start` replaces the branch just before the marker is there.
+    replace_the_branch_meanwhile: bool,
     url: String,
     /// Uploads that fail before one works. Each leaves a part of the file.
     pub(super) broken_uploads: usize,
@@ -100,6 +106,9 @@ impl Respond for Responder {
             return upload(&mut state, id.parse().unwrap(), request);
         }
         let path = path.strip_prefix("/repos/o/r").unwrap();
+        if path == "/git/refs" || path.ends_with("/communique/publishing/1.1.0") {
+            return marker(&mut state, request, method);
+        }
         if method != "GET" {
             state.writes.push(format!("{method} {path}"));
         }
@@ -243,7 +252,43 @@ fn upload(state: &mut State, release: u64, request: &Request) -> ResponseTemplat
     answer(201, asset)
 }
 
-pub(super) fn script(path: &Path, text: &str) {
+pub(super) fn marker(state: &mut State, request: &Request, method: &str) -> ResponseTemplate {
+    if method != "GET" {
+        state.marker_writes.push(method.into());
+    }
+    match method {
+        "GET" => match &state.marker {
+            Some(sha) => answer(200, json!({"object": {"sha": sha}})),
+            None => answer(404, json!({"message": "Not Found"})),
+        },
+        "POST" if state.refuse_the_marker => answer(403, json!({"message": "Forbidden"})),
+        "POST" if state.marker.is_some() => {
+            answer(422, json!({"message": "Reference already exists"}))
+        }
+        "POST" => {
+            let body: Value = request.body_json().unwrap();
+            assert_eq!(body["ref"], "refs/communique/publishing/1.1.0");
+            state.marker = body["sha"].as_str().map(String::from);
+            if state.replace_the_branch_meanwhile {
+                state.branch = Some("b".repeat(40));
+            }
+            answer(201, body)
+        }
+        "DELETE" => {
+            assert!(
+                request
+                    .url
+                    .path()
+                    .ends_with("/git/refs/communique/publishing/1.1.0")
+            );
+            assert!(state.marker.take().is_some(), "it has to exist");
+            ResponseTemplate::new(204)
+        }
+        _ => unreachable!(),
+    }
+}
+
+fn script(path: &Path, text: &str) {
     std::fs::write(path, text).unwrap();
     std::fs::set_permissions(path, std::fs::Permissions::from_mode(0o755)).unwrap();
 }
@@ -458,6 +503,7 @@ done
         let err = self.publish().await.unwrap_err().to_string();
         assert!(err.contains(reason), "{err}");
         assert_eq!(self.state().writes, Vec::<String>::new());
+        assert_eq!(self.state().marker_writes, Vec::<String>::new());
         assert_eq!(self.uploads(), 0);
     }
 
@@ -512,6 +558,59 @@ async fn a_second_run_changes_nothing() {
     assert_eq!(outcome.missing_crates.unwrap(), Vec::<String>::new());
     assert!(f.state().writes.is_empty());
     assert_eq!(f.uploads(), 1);
+}
+
+#[tokio::test]
+async fn a_marker_exists_from_the_first_crate_until_the_tag() {
+    let f = Fixture::ready().await;
+    f.write("limit", "1");
+    f.publish().await.unwrap_err();
+    assert_eq!(f.state().marker.as_ref(), Some(&f.commit));
+    // Also when only the draft is left to publish.
+    std::fs::remove_file(f.dir.path().join("limit")).unwrap();
+    f.state().refuse_publishing = true;
+    f.publish().await.unwrap_err();
+    assert_eq!(f.state().marker.as_ref(), Some(&f.commit));
+
+    f.state().refuse_publishing = false;
+    f.publish().await.unwrap();
+    assert_eq!(f.state().marker, None);
+    assert_eq!(f.state().marker_writes, ["POST", "DELETE"]);
+
+    // One that a stopped run left behind goes away.
+    f.state().marker = Some(f.commit.clone());
+    let outcome = f.publish().await.unwrap();
+    assert_eq!(outcome.status, Status::AlreadyPublished);
+    assert_eq!(f.state().marker, None);
+}
+
+#[tokio::test]
+async fn no_crate_goes_out_without_a_marker_for_this_commit() {
+    let f = Fixture::ready().await;
+    f.state().refuse_the_marker = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("could not create refs/communique"), "{err}");
+    assert_eq!(f.uploads(), 0);
+
+    f.state().refuse_the_marker = false;
+    f.state().marker_writes.clear();
+    f.state().marker = Some("c".repeat(40));
+    f.refuses("made from cccccccccc").await;
+
+    f.state().marker = None;
+    f.state().replace_the_branch_meanwhile = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("is now at bbbbbbbbbb"), "{err}");
+    assert_eq!(f.uploads(), 0);
+    assert_eq!(f.state().marker, None);
+}
+
+#[tokio::test]
+async fn a_release_without_crates_needs_no_marker() {
+    let mut f = Fixture::ready().await;
+    f.options.crates = None;
+    f.publish().await.unwrap();
+    assert!(f.state().marker_writes.is_empty());
 }
 
 #[tokio::test]

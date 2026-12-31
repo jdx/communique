@@ -6,7 +6,7 @@ use super::api::{NO_NOTES, ReleaseInfo, ReleaseText};
 use super::crates::{Cargo, join};
 use super::draft::{self, Packslip, State, is_packslip};
 use super::files::FileList;
-use super::{Access, Outcome, Status, Target, short};
+use super::{Access, Outcome, PUBLISHING, Status, Target, short};
 use crate::error::{Error, Result};
 use crate::github::GitHubClient;
 
@@ -96,14 +96,31 @@ pub(super) async fn publish_with(
         }
         None => Vec::new(),
     };
+    let public = matches!(state, State::Public(_));
+    let marked = match &crate_files {
+        Some(_) => api.publishing(&target.version).await?,
+        None => None,
+    };
+    if let Some(other) = marked.as_ref().filter(|c| !public && **c != target.commit) {
+        return Err(Error::GitHub(format!(
+            "crates of {} may be public already, made from {}, not from {}. Repeat the run for \
+             that commit, or delete {PUBLISHING}{} if none of them is on crates.io",
+            target.version,
+            short(other),
+            short(&target.commit),
+            target.version
+        )));
+    }
     let mut outcome = target.outcome(Status::Published, "");
     outcome.missing_crates = Some(missing.iter().map(|c| c.name.clone()).collect());
     if let State::Draft(release) | State::Public(release) = &state {
         outcome.release_url = Some(release.html_url.clone());
     }
 
-    let public = matches!(state, State::Public(_));
     if public && missing.is_empty() {
+        if marked.is_some() && !opts.dry_run {
+            unmark(api, &target).await;
+        }
         outcome.status = Status::AlreadyPublished;
         outcome.message = format!("{} is already published", target.tag);
         return Ok(outcome);
@@ -131,6 +148,20 @@ pub(super) async fn publish_with(
         // fails while nothing is public.
         State::Nothing => Some(api.create_draft(&target.tag, &target.commit, &text).await?),
     };
+    // Without a tag, only this keeps `release start` from making the version
+    // again from another commit.
+    if draft.is_some() && !missing.is_empty() {
+        if marked.is_none() {
+            api.mark_publishing(&target.version, &target.commit).await?;
+        }
+        // It may have replaced the branch right before.
+        if let Err(err) = draft::check_branch(api, &target).await {
+            if marked.is_none() {
+                unmark(api, &target).await;
+            }
+            return Err(err);
+        }
+    }
     // From here on, something may be public, so every error says what.
     let mut crates_are_out = false;
     let result = async {
@@ -166,6 +197,9 @@ pub(super) async fn publish_with(
             )));
         }
     }
+    if marked.is_some() || !public && !missing.is_empty() {
+        unmark(api, &target).await;
+    }
     outcome.message = format!(
         "Published {}{}: {}",
         target.tag,
@@ -177,6 +211,13 @@ pub(super) async fn publish_with(
         outcome.release_url.as_deref().unwrap_or_default()
     );
     Ok(outcome)
+}
+
+/// Once the tag exists, a ref that stays behind doesn't matter to anything.
+async fn unmark(api: &GitHubClient, target: &Target) {
+    if let Err(err) = api.unmark_publishing(&target.version).await {
+        log::warn!("{PUBLISHING}{} is left behind: {err}", target.version);
+    }
 }
 
 /// The crates took a while, so the draft is checked once more. The packslip
