@@ -141,8 +141,9 @@ the shared workflow compiles the crates, writes the notes, reviews the changes i
   protection, and then nothing waits for you.
 - **crates.io:** set up [trusted publishing](https://crates.io/docs/trusted-publishing) with your own
   file, `release.yml` here, and the environment.
-- **The token** needs write access to contents and pull requests. GitHub starts no workflows for
-  what the built-in token pushes.
+- **The token** needs write access to contents and pull requests, and read access to checks and
+  commit statuses. Without the last two, a release can go out and then not be merged back. The
+  built-in token doesn't work, because GitHub starts no workflows for what it pushes.
 - **Name the full commit** of a communiqué release in `uses:`, with the version in a comment. The
   release site only accepts a shared workflow by its commit, and only from an account of its own.
   With a site for other accounts, use the [actions](./github-actions.md) in your own workflow.

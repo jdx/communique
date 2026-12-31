@@ -27,7 +27,7 @@ on:
         default: ""
     secrets:
       token:
-        description: Token with write access to contents and pull requests, not the built-in one
+        description: Token with write access to contents and pull requests, and read access to checks and commit statuses. Not the built-in one
         required: true
 
 permissions: {}
