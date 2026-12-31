@@ -409,11 +409,11 @@ async fn review(
             // Before the check, so that no part finishes unnoticed after it.
             let mut one_finished = std::pin::pin!(finished.notified());
             one_finished.as_mut().enable();
-            if failure.lock().expect("no panics").is_some() {
-                return Err(Skipped::Stopped);
-            }
             {
                 let mut budget = budget.lock().expect("no panics");
+                if failure.lock().expect("no panics").is_some() {
+                    return Err(Skipped::Stopped);
+                }
                 if budget.spent + most > budget.max {
                     return Err(Skipped::TooExpensive);
                 }
@@ -426,6 +426,7 @@ async fn review(
             one_finished.await;
         }
         let answer = ask_part(part, &material, &overview, payment).await;
+        // A waiting part only sees all of this together, also a failure.
         let mut budget = budget.lock().expect("no panics");
         budget.reserved -= most;
         finished.notify_waiters();

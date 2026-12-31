@@ -446,6 +446,18 @@ async fn parts_wait_for_each_other_near_the_cost_limit() {
 }
 
 #[tokio::test]
+async fn a_part_that_waits_for_the_cost_limit_stops_with_the_review() {
+    let setup = Setup::new(|_, _| api_error(401, "invalid x-api-key")).await;
+    let (output, report) = setup.review("api", &["--max-cost", "0.5"]).await;
+    assert!(!output.status.success());
+    assert_eq!(setup.requests().await.len(), 1);
+    assert_eq!(
+        report["unread"][1],
+        "src/main.rs (the review stopped before)"
+    );
+}
+
+#[tokio::test]
 async fn a_dry_run_calls_no_model() {
     let setup = Setup::new(answer).await;
     let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
