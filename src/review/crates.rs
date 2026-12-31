@@ -342,10 +342,16 @@ fn uses_all_files(files: &BTreeMap<String, Vec<u8>>) -> bool {
         Some(build) => build != toml::Value::Boolean(false),
         None => files.contains_key("build.rs"),
     };
+    // Without regard to case, like the file systems of macOS and Windows.
     let left_out = |path: &str| {
-        path.split('/')
-            .any(|part| NOT_BUILT.contains(&part) || part.eq_ignore_ascii_case("Cargo.lock"))
+        path.split('/').any(|part| {
+            let mut names = NOT_BUILT.iter().chain(&["Cargo.lock"]);
+            names.any(|name| part.eq_ignore_ascii_case(name))
+        })
     };
+    // From the top folder, a plain `mod tests;` would already reach the tests.
+    let is_usual =
+        |path: &str| path.starts_with("src/") && path.ends_with(".rs") && !path.contains("..");
     if has_build_script
         || manifest.lib.proc_macro == Some(true)
         || manifest
@@ -353,7 +359,7 @@ fn uses_all_files(files: &BTreeMap<String, Vec<u8>>) -> bool {
             .crate_type
             .iter()
             .any(|kind| kind == "proc-macro")
-        || manifest.lib.path.is_some_and(|path| left_out(&path))
+        || manifest.lib.path.is_some_and(|path| !is_usual(&path))
     {
         return true;
     }

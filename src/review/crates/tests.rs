@@ -355,7 +355,8 @@ async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
         assert_eq!(found.packages[0].incomplete, found.items.len() == 3);
         found.items.len()
     };
-    let list = "[[test]]\nname = \"data\"\npath = \"tests/data.rs\"\n";
+    let list =
+        "[lib]\npath = \"src/lib.rs\"\n[[test]]\nname = \"data\"\npath = \"tests/data.rs\"\n";
     for code in [
         "fn a() {}\n",
         "// This has nothing to do with tests/data.rs\n",
@@ -368,6 +369,7 @@ async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
         "include!(\"../tests/data.rs\");\n",
         "include!(\"other\");\n",
         "include_bytes!(\"../tests/data.bin\");\n",
+        "include_bytes!(\"../Tests/data.bin\");\n",
         "include_bytes!(\"../\\x74ests/data.bin\");\n",
         "include!(concat!(\"../te\", \"sts/data.rs\"));\n",
         "use core::include as x;\n",
@@ -384,6 +386,9 @@ async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
     }
     for manifest in [
         "[lib]\npath = \"tests/data.rs\"\n",
+        "[lib]\npath = \"src/lib.txt\"\n",
+        "[lib]\npath = \"lib.rs\"\n",
+        "[lib]\npath = \"src/../lib.rs\"\n",
         "[lib]\nproc-macro = true\n",
         "[lib]\nproc_macro = true\n",
         "[lib]\ncrate-type = [\"proc-macro\"]\n",
