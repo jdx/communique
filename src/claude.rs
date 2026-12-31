@@ -248,7 +248,13 @@ impl ClaudeProgram {
                 &server.accepted,
                 || server.has_notes(),
             );
-            tokio::join!(write, read).1
+            tokio::pin!(write, read);
+            // The events decide when the run is over, even if `claude` never
+            // reads the whole prompt.
+            tokio::select! {
+                report = &mut read => report,
+                () = &mut write => read.await,
+            }
         };
         let mut report = tokio::select! {
             report = session => report?,
@@ -601,16 +607,7 @@ impl<'a> ToolServer<'a> {
                     );
                     return Ok((retry, true));
                 }
-                let salvaged = agent::salvage_submission(
-                    input,
-                    &usage,
-                    notes,
-                    changelog,
-                    &submissions.malformed,
-                )?;
-                submissions.accepted = Some(salvaged);
-                self.accepted.notify_one();
-                return Ok((ACCEPTED.into(), false));
+                agent::salvage_submission(input, &usage, notes, changelog, &submissions.malformed)?
             }
             Err(err) => return Err(err),
         };

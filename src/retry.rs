@@ -6,11 +6,14 @@ use crate::error::Result;
 const MAX_RETRIES: u32 = 10;
 const INITIAL_DELAY_MS: u64 = 1_000;
 const MAX_DELAY_MS: u64 = 60_000;
+/// How long the short body of an error may take to arrive.
+const BODY_TIMEOUT: Duration = Duration::from_secs(10);
 
 pub struct RetryConfig {
     pub max_retries: u32,
     pub initial_delay_ms: u64,
     pub max_delay_ms: u64,
+    pub body_timeout: Duration,
 }
 
 impl Default for RetryConfig {
@@ -19,6 +22,7 @@ impl Default for RetryConfig {
             max_retries: MAX_RETRIES,
             initial_delay_ms: INITIAL_DELAY_MS,
             max_delay_ms: MAX_DELAY_MS,
+            body_timeout: BODY_TIMEOUT,
         }
     }
 }
@@ -59,10 +63,14 @@ where
 }
 
 /// Reads the body, and returns it with a response that still has it. A body
-/// that can't be read counts as empty, so that the request is still retried.
-async fn read_body(resp: reqwest::Response) -> (reqwest::Response, String) {
+/// that can't be read in time counts as empty, so that the request is still
+/// retried.
+async fn read_body(resp: reqwest::Response, timeout: Duration) -> (reqwest::Response, String) {
     let (status, headers) = (resp.status(), resp.headers().clone());
-    let body = resp.text().await.unwrap_or_default();
+    let body = match tokio::time::timeout(timeout, resp.text()).await {
+        Ok(Ok(body)) => body,
+        _ => String::new(),
+    };
     let mut copy = http::Response::new(body.clone());
     *copy.status_mut() = status;
     *copy.headers_mut() = headers;
@@ -102,7 +110,7 @@ where
                     && resp.status() == reqwest::StatusCode::TOO_MANY_REQUESTS
                 {
                     let body;
-                    (resp, body) = read_body(resp).await;
+                    (resp, body) = read_body(resp, config.body_timeout).await;
                     if is_final(resp.status(), &body) {
                         return Ok(resp);
                     }
@@ -167,6 +175,7 @@ mod tests {
             max_retries: 3,
             initial_delay_ms: 1,
             max_delay_ms: 10,
+            body_timeout: Duration::from_millis(200),
         }
     }
 
@@ -315,11 +324,21 @@ mod tests {
 
     #[tokio::test]
     async fn unreadable_429_body_is_retried() {
+        retry_after_cut_off_body(false).await;
+    }
+
+    #[tokio::test]
+    async fn stalled_429_body_is_retried() {
+        retry_after_cut_off_body(true).await;
+    }
+
+    async fn retry_after_cut_off_body(keep_open: bool) {
         use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
         let url = format!("http://{}", listener.local_addr().unwrap());
         let server = async {
+            let mut open = Vec::new();
             for response in [
                 "HTTP/1.1 429 Too Many Requests\r\ncontent-length: 100\r\n\r\ncut",
                 "HTTP/1.1 200 OK\r\ncontent-length: 0\r\n\r\n",
@@ -327,14 +346,21 @@ mod tests {
                 let (mut stream, _) = listener.accept().await.unwrap();
                 let _ = stream.read(&mut [0; 4096]).await.unwrap();
                 stream.write_all(response.as_bytes()).await.unwrap();
+                if keep_open {
+                    open.push(stream);
+                }
             }
+            open
         };
         let client = reqwest::Client::new();
         let config = fast_config();
         let request = retry("test", &config, Some(|_, _| false), || {
             client.get(&url).send()
         });
-        let (_, resp) = tokio::join!(server, request);
+        let both = async { tokio::join!(server, request) };
+        let (_open, resp) = tokio::time::timeout(Duration::from_secs(10), both)
+            .await
+            .expect("still waiting for the body");
         assert_eq!(resp.unwrap().status(), 200);
     }
 }

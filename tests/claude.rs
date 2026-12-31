@@ -5,13 +5,14 @@
 use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Output};
+use std::time::Duration;
 
 use serde_json::{Value, json};
 use wiremock::matchers::{method, path};
 use wiremock::{Mock, MockServer, ResponseTemplate};
 
 const FAKE_CLAUDE: &str = r##"#!/usr/bin/env python3
-import json, os, subprocess, sys
+import json, os, subprocess, sys, time
 
 here = os.path.dirname(os.path.abspath(__file__))
 scenario = open(here + "/scenario").read()
@@ -27,6 +28,10 @@ def finish(text, failed=False, **error):
     emit(type="result", subtype="success", is_error=failed, result=text,
          usage={"input_tokens": 7, "output_tokens": 5})
     sys.exit(int(failed))
+
+if scenario == "unread-prompt":
+    emit(type="system", subtype="init", apiKeySource="user")
+    time.sleep(60)
 
 record = {"args": sys.argv[1:], "env": dict(os.environ), "cwd": os.listdir("."), "prompt": sys.stdin.read()}
 emit(type="system", subtype="init", apiKeySource="none")
@@ -59,6 +64,15 @@ def request(method, **params):
     server.stdin.write(json.dumps(message) + "\n")
     server.stdin.flush()
     return json.loads(server.stdout.readline())
+
+if scenario == "broken-link":
+    def submit(body):
+        return request("tools/call", name="submit_release_notes",
+                       arguments={"release_title": 5, "release_body": body})["result"]
+    link = os.environ["TEST_BROKEN_LINK"]
+    record["answers"] = [submit("See " + link) for _ in range(3)] + [submit("Without the link")]
+    json.dump(record, open(here + "/record", "w"))
+    finish("Done")
 
 record["unknown"] = request("server/discover")
 request("initialize", protocolVersion="2025-06-18")
@@ -110,6 +124,10 @@ impl Setup {
     }
 
     async fn generate(&self, order: &str, api: &MockServer) -> Output {
+        self.generate_with(&["--dry-run"], order, api).await
+    }
+
+    async fn generate_with(&self, args: &[&str], order: &str, api: &MockServer) -> Output {
         let path = std::env::join_paths(
             std::iter::once(self.bin.clone())
                 .chain(std::env::split_paths(&std::env::var_os("PATH").unwrap())),
@@ -117,13 +135,15 @@ impl Setup {
         .unwrap();
         let mut command = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"));
         command
-            .args(["generate", "v2.0.0", "v1.0.0", "--dry-run"])
+            .args(["generate", "v2.0.0", "v1.0.0"])
+            .args(args)
             .args(["--repo", "owner/repo", "--base-url", &api.uri()])
             .current_dir(&self.repo)
             .env("PATH", path)
             .env("COMMUNIQUE_CLAUDE", order)
             .env("ANTHROPIC_API_KEY", "test-key")
             .env("CLAUDE_CODE_USE_BEDROCK", "1")
+            .env("TEST_BROKEN_LINK", format!("{}/missing", api.uri()))
             .env_remove("GITHUB_TOKEN");
         command.output().await.unwrap()
     }
@@ -274,6 +294,34 @@ async fn other_failures_do_not_switch() {
     let output = setup.generate("api,subscription", &api).await;
     assert!(!output.status.success());
     assert!(!setup.claude_wrote_notes());
+}
+
+#[tokio::test]
+async fn unread_prompt_does_not_keep_the_run_open() {
+    let (setup, api) = (Setup::new("unread-prompt"), working_api().await);
+    // More than fits into a pipe.
+    let instructions = "word ".repeat(100_000);
+    let config = format!("context = \"{instructions}\"\n");
+    std::fs::write(setup.repo.join("communique.toml"), config).unwrap();
+    let run = setup.generate("subscription", &api);
+    let output = tokio::time::timeout(Duration::from_secs(30), run).await;
+    let (_, stderr) = text(&output.expect("still writing the prompt"));
+    assert!(stderr.contains("would use an API key"), "{stderr}");
+}
+
+#[tokio::test]
+async fn links_in_salvaged_notes_are_checked() {
+    let (setup, api) = (Setup::new("broken-link"), working_api().await);
+    let output = setup.generate_with(&[], "subscription", &api).await;
+    let (stdout, stderr) = text(&output);
+    assert!(output.status.success(), "{stderr}");
+    assert!(stdout.contains("Without the link"), "{stdout}");
+
+    let answers = &setup.record()["answers"];
+    let third = answers[2]["content"][0]["text"].as_str().unwrap();
+    assert!(third.contains("links are broken"), "{third}");
+    assert_eq!(answers[2]["isError"], true);
+    assert_eq!(answers[3]["isError"], false);
 }
 
 #[tokio::test]
