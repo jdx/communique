@@ -276,8 +276,6 @@ async fn check_packslips(
             "a signer is given, but the release has no packslip".into(),
         ));
     }
-    if found {
-        draft::print_unsigned(files, &signed);
-    }
+    draft::print_unsigned(files, &signed);
     Ok(())
 }
