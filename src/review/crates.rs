@@ -147,10 +147,17 @@ pub async fn add(
             "the packages in {path} (a link, too large, or not a valid lock file)"
         ));
     }
-    let old = match base {
-        Some(base) => locked(repo, base)?.0,
-        None => BTreeMap::new(),
+    let (old, broken) = match base {
+        Some(base) => locked(repo, base)?,
+        None => Default::default(),
     };
+    for path in broken {
+        // Its packages are read whole, but a changed checksum isn't noticed.
+        let path = text::name(&path);
+        material.unread.push(format!(
+            "the earlier packages in {path} (a link, too large, or not a valid lock file)"
+        ));
+    }
     let mut packages = Vec::new();
     for (locked, path) in new.iter().filter(|(locked, _)| !old.contains_key(locked)) {
         // Crates of the repository itself are read as its code.
