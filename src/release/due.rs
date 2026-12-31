@@ -105,9 +105,10 @@ pub(super) fn nothing_worth_releasing(
     // The merge that `release finish` made is part of the last release.
     let merges_release = |subject: &str| {
         subject.split(' ').nth(2).is_some_and(|tag| {
-            subject
-                .strip_prefix(&merge_title(tag, &ctx.base))
-                .is_some_and(|rest| rest.starts_with(" (#"))
+            ctx.config.version_of_tag(tag).is_some()
+                && subject
+                    .strip_prefix(&merge_title(tag, &ctx.base))
+                    .is_some_and(|rest| rest.starts_with(" (#"))
         })
     };
     if subjects

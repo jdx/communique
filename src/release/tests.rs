@@ -810,7 +810,14 @@ async fn merging_a_release_back_makes_no_release_due() {
     git(&work, &["switch", "-q", "main"]);
     git(
         &work,
-        &["merge", "-q", "--no-ff", "-m", "chore: b", "topic"],
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "chore: merge develop back into main (#8)",
+            "topic",
+        ],
     );
     git(&work, &["push", "-q", "origin", "main"]);
     let source = git(&work, &["rev-parse", "HEAD"]);
