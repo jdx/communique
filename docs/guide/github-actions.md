@@ -170,6 +170,12 @@ If you want AI-generated changelog entries before merging, run
 review. This invokes the LLM and updates the changelog; it should not run on every
 push to the release PR.
 
+## Changelog entries in pull requests
+
+The action `changelog-check` checks that a pull request says in its description what
+changes for users. It calls no model. The guide "Changelog Entries" shows the
+workflow and the format.
+
 ## Release branches
 
 `communique release start` makes a release on a branch of its own, and

@@ -2,6 +2,7 @@
 /docs/node_modules
 /docs/.vitepress/dist
 /docs/.vitepress/cache
-# Local link created by mise skills sync for this tool.
+# Local links created by mise skills sync for this tool.
 /.agents/skills/communique
+/.agents/skills/communique-pr
 .claude/settings.local.json

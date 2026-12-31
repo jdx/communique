@@ -59,7 +59,11 @@ mise use packslip:github.com/jdx/communique
 mise skills sync --dir .agents/skills
 ```
 
-The generated link is local to your installation; keep it out of version control
+The skill [communique-pr](skills/communique-pr/SKILL.md) is linked too. It explains how
+to write a pull request description with
+[changelog entries](https://communique.jdx.dev/guide/changelog).
+
+The generated links are local to your installation; keep them out of version control
 and run sync again after changing tool versions.
 
 ## Setup

@@ -1,0 +1,162 @@
+# Changelog Entries
+
+A title such as `feat(proxy): block the Keychain` says what was done, but not what
+users have to do about it. `communique changelog check` lets every pull request say
+that itself, in a short section of its description:
+
+```md
+## Changelog
+
+- Changed: The macOS sandbox now blocks the Keychain, so tools that sign in through
+  it appear signed out.
+  Upgrade: To allow it again, set `sandbox_allow_keychain = true`.
+```
+
+The check needs no model and no API key. It works without the rest of communiqué.
+
+::: warning
+communiqué doesn't write `CHANGELOG.md` from these entries yet. Until then, they are
+in the description and in the squash commit, and `communique generate` reads them
+there like the rest of the description. Keep the tool that writes your changelog.
+:::
+
+## Set it up
+
+Add a workflow:
+
+```yaml
+name: Changelog
+
+on:
+  pull_request:
+    types: [opened, edited, synchronize, reopened]
+
+permissions:
+  contents: read
+
+jobs:
+  changelog:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v7
+        with:
+          fetch-depth: 0
+          filter: blob:none
+          persist-credentials: false
+      - uses: jdx/communique/changelog-check@v1.15.0
+        with:
+          warn-only: true
+```
+
+- **`edited` is important.** GitHub doesn't run workflows for a changed description
+  by default.
+- **The whole history is needed** to know what is released already. `blob:none` leaves
+  out the content of old files.
+- **Remove `warn-only`** when everybody is used to it. Then a missing or wrong entry
+  fails the check.
+- **Pull requests from forks work too,** because the check needs no secret.
+
+| Input | Description |
+|-------|-------------|
+| `version` | Exact communiqué version. The default is the version of the action |
+| `warn-only` | `true` shows the problems without failing |
+
+The outputs are `status`, which is `ok` or `failed`, and `result` with the entries and
+problems as JSON.
+
+In the settings of the repository, choose "Pull request title and description" as the
+default message for squash commits. The entries are then in git.
+
+## Which pull requests need an entry
+
+| Pull request | Entry |
+|--------------|-------|
+| `feat`, `fix`, `perf` and `security` | Required |
+| Any other conventional type, such as `chore` or `docs` | Optional |
+| A title that isn't a conventional commit | Required |
+| Scope `deps`, if only files such as `Cargo.lock` or `package.json` changed | Optional, unless the title names a security advisory |
+| A revert | Required if the reverted change is in a release |
+
+`None` is a valid answer if users don't notice the change:
+
+```md
+## Changelog
+
+None
+```
+
+## Kinds
+
+| Kind | For |
+|------|-----|
+| `Breaking` | A normal setup stops working until the user acts |
+| `Removed` | Something is gone, as an earlier release announced |
+| `Security` | A weakness that affected users is closed |
+| `Added` | Something new |
+| `Changed` | Works differently, or faster |
+| `Deprecated` | Still works, but will go away |
+| `Fixed` | Works as it was meant to |
+
+These lines can follow the text of an entry. Each starts on a new line:
+
+| Line | Meaning |
+|------|---------|
+| `Upgrade:` | What to do. Required for `Breaking` and `Deprecated`. One code block can follow it |
+| `Removal:` | The version or date from which a `Deprecated` thing may be gone |
+| `Package:` | The package, if the change isn't in the main program |
+
+### Breaking changes
+
+`Breaking` and a `!` in the title belong together, and one without the other is an
+error. A change of an experimental feature is `Breaking (experimental)` and has no `!`.
+
+### Planned removals
+
+A deprecation says when the old way ends:
+
+```md
+## Changelog
+
+- Deprecated: `example run --all` is replaced by `example run --every`.
+  Upgrade: Use `--every`. It takes the same values.
+  Removal: 3.0.0
+```
+
+The later removal names that pull request, as in `- Removed #123: …`. The check looks
+for its commit, which has to be in a release. It doesn't check yet whether the version
+or date in `Removal:` has been reached.
+
+### Several pull requests for one change
+
+If a pull request belongs to a change that isn't released yet, it names the one with
+the entry. That includes fixes for bugs that no release had:
+
+```md
+## Changelog
+
+Part of #123
+```
+
+If #123 is in a release already, that's an error, because users have seen the bug.
+
+A release is every tag that ends in a version, such as `v1.2.3` or `cli/v1.2.3`.
+Prereleases and moving tags such as `v1` don't count.
+
+## Check it before you open the pull request
+
+```sh
+communique changelog check description.md --title "fix(proxy): keep connections open"
+```
+
+`-` reads the description from standard input, and `--json` prints the result as JSON.
+
+## Teach your coding agent
+
+`communique changelog guide` prints rules for the title, the description and the
+entries. Agents get the same text as the skill `communique-pr`, which comes with
+communiqué's packslip:
+
+```sh
+mise use packslip:github.com/jdx/communique
+mise skills sync --dir .agents/skills
+```

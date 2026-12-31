@@ -1,4 +1,5 @@
 mod agent;
+mod changelog;
 mod claude;
 mod cli;
 mod config;
@@ -74,6 +75,7 @@ async fn main() -> ExitCode {
             workflow::publish_draft(&draft, dry_run, cli.config.as_deref()).await
         }
         Command::Init(init_args) => init(init_args.force),
+        Command::Changelog(args) => changelog(args.command),
         Command::Release(args) => release(args.command, cli.config.as_deref()).await,
         Command::Generate(g) => {
             generate::run(generate::GenerateOptions {
@@ -142,6 +144,27 @@ async fn release(
         }
     };
     Ok(outcome.print(json)?)
+}
+
+fn changelog(command: cli::ChangelogCommand) -> jdx_err::Result<()> {
+    match command {
+        cli::ChangelogCommand::Check(args) => {
+            let event = std::env::var_os("GITHUB_EVENT_PATH")
+                .filter(|path| !path.is_empty())
+                .map(Into::into);
+            let mut report =
+                changelog::run_check(&git::repo_root()?, args.description, args.title, event)?;
+            if args.warn_only {
+                report.only_warn();
+            }
+            report.print(args.json)?;
+            if report.status == changelog::Status::Failed {
+                return Err(jdx_err::err!("the changelog check failed"));
+            }
+        }
+        cli::ChangelogCommand::Guide => print!("{}", changelog::guide()),
+    }
+    Ok(())
 }
 
 fn init(force: bool) -> jdx_err::Result<()> {

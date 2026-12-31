@@ -1,0 +1,271 @@
+use super::*;
+
+fn section(body: &str) -> Section {
+    let text = format!("Intro.\n\n## Changelog\n\n{body}");
+    let section = parse(&text, Source::Description)
+        .unwrap_or_else(|p| panic!("{body}\n{p:#?}"))
+        .unwrap();
+    let commit = squash(&text);
+    assert_eq!(
+        parse(&commit, Source::Commit).as_ref(),
+        Ok(&Some(parse(&text, Source::Description).unwrap().unwrap())),
+        "differs after squashing:\n{commit}"
+    );
+    section
+}
+
+fn problems(body: &str) -> String {
+    parse(&format!("## Changelog\n\n{body}"), Source::Description)
+        .expect_err(body)
+        .join("\n")
+}
+
+/// What GitHub does to a description in a squash commit: it wraps the text at 72
+/// characters, drops the indentation of the wrapped text and keeps code blocks.
+pub fn squash(text: &str) -> String {
+    let mut out = String::new();
+    for line in scan(text) {
+        if line.class != Class::Text {
+            out.push_str(line.text);
+            out.push('\n');
+            continue;
+        }
+        let mut width = 0;
+        for word in line.text.split_whitespace() {
+            if width > 0 && width + 1 + word.len() > 72 {
+                out.push('\n');
+                width = 0;
+            } else if width > 0 {
+                out.push(' ');
+                width += 1;
+            }
+            out.push_str(word);
+            width += word.len();
+        }
+        out.push('\n');
+    }
+    out
+}
+
+/// The `md` code blocks of a page that contain a section.
+pub fn examples(page: &str) -> Vec<String> {
+    let mut examples = Vec::new();
+    let mut current: Option<String> = None;
+    for line in scan(page) {
+        match (line.class, &mut current) {
+            (Class::Fence, _) => {
+                current = line.text.trim().ends_with("`md").then(String::new);
+            }
+            (Class::Code, Some(text)) => {
+                if line.text.trim_start().starts_with("```") && !text.is_empty() {
+                    let text = current.take().unwrap();
+                    if text.contains("## Changelog") {
+                        examples.push(text);
+                    }
+                } else {
+                    text.push_str(line.text);
+                    text.push('\n');
+                }
+            }
+            _ => {}
+        }
+    }
+    examples
+}
+
+#[test]
+fn examples_in_the_skill_and_the_docs_are_valid() {
+    for (page, count) in [
+        (include_str!("../../skills/communique-pr/SKILL.md"), 6),
+        (include_str!("../../docs/guide/changelog.md"), 4),
+    ] {
+        let examples = examples(page);
+        assert_eq!(examples.len(), count, "{examples:#?}");
+        for example in examples {
+            let parsed = parse(&example, Source::Description).unwrap_or_else(|p| panic!("{p:#?}"));
+            assert!(parsed.is_some(), "{example}");
+            assert_eq!(
+                parse(&squash(&example), Source::Commit).unwrap(),
+                parsed,
+                "{example}"
+            );
+        }
+    }
+}
+
+#[test]
+fn reads_entries_with_all_their_lines() {
+    let section = section(
+        "- Changed: The macOS sandbox now blocks the Keychain, so `gh`, `git` and coding\n  \
+         agents that sign in through it appear signed out.\n  \
+         Upgrade: To allow it again, set `sandbox_allow_keychain = true`.\n\
+         * Deprecated: `run --all` is replaced.\n  \
+         Upgrade: Use `--every`.\n  Removal: 2027-06-01\n  Package: mbx-cache-core\n",
+    );
+    assert_eq!(
+        section.entries,
+        [
+            Entry {
+                kind: Kind::Changed,
+                experimental: false,
+                text:
+                    "The macOS sandbox now blocks the Keychain, so `gh`, `git` and coding agents \
+                       that sign in through it appear signed out."
+                        .into(),
+                upgrade: Some("To allow it again, set `sandbox_allow_keychain = true`.".into()),
+                announced_in: None,
+                removal: None,
+                package: None,
+            },
+            Entry {
+                kind: Kind::Deprecated,
+                experimental: false,
+                text: "`run --all` is replaced.".into(),
+                upgrade: Some("Use `--every`.".into()),
+                announced_in: None,
+                removal: Some("2027-06-01".into()),
+                package: Some("mbx-cache-core".into()),
+            },
+        ]
+    );
+}
+
+#[test]
+fn reads_qualifiers_and_numbers() {
+    let section = section(
+        "- breaking (experimental): Gone.\n  Upgrade: Move it.\n\n- Removed #17792: No token is sent.\n",
+    );
+    assert_eq!(section.entries[0].kind, Kind::Breaking);
+    assert!(section.entries[0].experimental);
+    assert_eq!(section.entries[1].announced_in, Some(17792));
+}
+
+#[test]
+fn an_upgrade_step_keeps_its_code_block() {
+    let section = section(
+        "- Breaking: The table has a new name.\n  Upgrade: Rename it:\n\n  ```toml\n  [new]\n    a = 1\n\n  # ## Changelog\n  ```\n- Fixed: Another.\n",
+    );
+    assert_eq!(
+        section.entries[0].upgrade.as_deref(),
+        Some("Rename it:\n\n```toml\n[new]\n  a = 1\n\n# ## Changelog\n```")
+    );
+    assert_eq!(section.entries.len(), 2);
+}
+
+#[test]
+fn reads_none_and_part_of() {
+    for text in ["None", "none.", "- None"] {
+        assert!(section(text).none, "{text}");
+    }
+    assert_eq!(section("Part of #12").part_of, [12]);
+    assert_eq!(section("- Part of #12.\n- Part of #13").part_of, [12, 13]);
+    let mixed = section("- Part of #12\n- Fixed: Something else.");
+    assert_eq!((mixed.part_of.len(), mixed.entries.len()), (1, 1));
+}
+
+#[test]
+fn the_section_ends_before_what_others_add() {
+    for rest in [
+        "\n*AI-assisted — Tool: example.*",
+        "\n### Notes\n- Fixed: not an entry",
+        "\n---------\n\nCo-authored-by: A <a@example.com>",
+        "\n<!-- summary -->\n- Fixed: written by a bot",
+        "\n```sh\nexample\n```",
+        "## Next",
+    ] {
+        let section = section(&format!("- Fixed: One.\n{rest}\n"));
+        assert_eq!(section.entries.len(), 1, "{rest}");
+        assert_eq!(section.entries[0].text, "One.", "{rest}");
+    }
+}
+
+#[test]
+fn ignores_headings_in_code_and_comments() {
+    for text in [
+        "",
+        "### Changelog\n- Fixed: x",
+        "# Changelog",
+        "````md\n```\n## Changelog\n```\n- Fixed: x\n````",
+        "~~~\n## Changelog\n~~~",
+        "<!--\n## Changelog\n-->",
+        "##Changelog",
+    ] {
+        assert_eq!(parse(text, Source::Description), Ok(None), "{text}");
+    }
+    let template = "## changelog\r\n<!-- Write `None`\r\nif users don't notice it. -->\r\n\r\n- Fixed: x\r\n  y\r\n";
+    let section = parse(template, Source::Description).unwrap().unwrap();
+    assert_eq!(section.entries[0].text, "x y");
+}
+
+#[test]
+fn a_wrapped_line_in_a_commit_can_start_with_a_dash() {
+    let commit = "## Changelog\n\n- Fixed: One thing\n- or another: both work.\nUpgrade: Nothing\n- to do.\n- Added: Two.\n";
+    let section = parse(commit, Source::Commit).unwrap().unwrap();
+    assert_eq!(section.entries.len(), 2);
+    assert_eq!(
+        section.entries[0].text,
+        "One thing - or another: both work."
+    );
+    assert_eq!(
+        section.entries[0].upgrade.as_deref(),
+        Some("Nothing - to do.")
+    );
+}
+
+#[test]
+fn explains_what_is_wrong() {
+    for (body, expected) in [
+        ("", "is empty"),
+        (
+            "Fixed the parser.",
+            "This isn't an entry: `Fixed the parser.`",
+        ),
+        ("- **Fixed:** x", "This isn't an entry"),
+        ("- Improved: x", "`Improved` isn't a kind"),
+        ("- Fixed:", "has no text"),
+        ("- Fixed (beta): x", "Only `(experimental)`"),
+        ("- Breaking: x", "needs an `Upgrade:` line"),
+        ("- Breaking (experimental): x", "needs an `Upgrade:` line"),
+        ("- Deprecated: x", "needs an `Upgrade:` line"),
+        ("- Changed: x\n  Upgrade:", "`Upgrade:` has no text"),
+        (
+            "- Changed: x\n  Upgrade: a\n  Upgrade: b",
+            "more than one `Upgrade:`",
+        ),
+        (
+            "- Changed: x. Upgrade: y",
+            "Start a new line for `Upgrade:`",
+        ),
+        ("- Fixed: x\n  Removal: 3.0.0", "only for `Deprecated`"),
+        (
+            "- Deprecated: x\n  Upgrade: y\n  Removal: soon",
+            "has to be a version",
+        ),
+        ("- Fixed: x\n  Package: a and b", "name of one package"),
+        ("- Removed: x", "name the pull request"),
+        ("- Removed (experimental): x", "`Breaking (experimental)`"),
+        ("- Fixed #1: x", "Only `Removed` has a number"),
+        ("- None\n- Fixed: x", "can't stand next to"),
+        ("- Fixed: x\n  - y", "Lists inside an entry"),
+        ("- Fixed: x\n\n  More.", "one paragraph"),
+        ("- Fixed: x\n\nMore.\n\n- Added: y", "isn't read"),
+        ("- Fixed: x\n  ```\n  y\n  ```", "Only the `Upgrade:` line"),
+        ("```\nx\n```", "starts with a code block"),
+        (
+            "- Changed: x\n  Upgrade: y\n  ```\n  z\n  ```\n  after",
+            "would be lost",
+        ),
+        ("- Fixed: x\n\n## Changelog\n- Added: y", "more than one"),
+    ] {
+        let found = problems(body);
+        assert!(found.contains(expected), "{body}\n{found}");
+    }
+    // Everything at once, so nobody has to fix one problem after the other.
+    assert_eq!(problems("- Breaking: x\n- Foo: y").lines().count(), 2);
+}
+
+#[test]
+fn field_names_in_code_are_text() {
+    let section = section("- Fixed: The check reads `Upgrade: x` in a sentence.");
+    assert_eq!(section.entries[0].upgrade, None);
+}
