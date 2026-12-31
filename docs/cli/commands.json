@@ -2582,7 +2582,7 @@
     "sources": {},
     "files": []
   },
-  "version": "1.18.0",
+  "version": "1.18.1",
   "usage": "Usage: communique [OPTIONS] <COMMAND>",
   "complete": {},
   "about": "Editorialized release notes powered by AI",

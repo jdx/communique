@@ -11,6 +11,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.18.1](https://github.com/jdx/communique/compare/v1.18.0...v1.18.1) - 2026-12-31
+
+### Fixed
+
+- The release site opens much faster if the GitHub App is installed in many repositories. It asks GitHub only about those that have released something lately, and no longer about each one. ([#610](https://github.com/jdx/communique/pull/610))
+
 ## [1.18.0](https://github.com/jdx/communique/compare/v1.17.0...v1.18.0) - 2026-12-31
 
 ### Before you upgrade
