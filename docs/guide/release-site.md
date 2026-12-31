@@ -2,7 +2,8 @@
 
 The release site is a small web page that asks you before a release goes out. A job that
 publishes waits until you have confirmed its release with a passkey, for example on your
-phone. Someone who only has your GitHub login or a token can't confirm it.
+phone. Someone who can push to your repository, or who has stolen a token of yours, can't
+confirm it. [What it can't do](#what-it-can-t-do) names what it doesn't protect against.
 
 It runs as a [Cloudflare Worker](https://developers.cloudflare.com/workers/) in your own
 account. Its source is in
@@ -48,6 +49,9 @@ confirmation lets further jobs through for 24 hours if all of this is the same:
 Any other commit waits again. **Reject** refuses the jobs that wait now, and ends an
 earlier confirmation of that release. If somebody repeats a rejected job, it waits for you
 again.
+
+A release is only ticked for you if it has a finished review without findings and nothing
+in it stands out. The first release of a repository never is.
 
 **Confirm** is only there for releases with a finished review. For all others, the button
 says **Confirm without review**.
@@ -227,9 +231,12 @@ Two things matter here:
 - **The run has to stop if the site refuses the statement.** `needs: plan` does that.
 - **Every later job has to use this exact commit,** and not the branch, which can move.
 
-The site only accepts it if the branch or tag is at that commit right now, and only once
-for each attempt of a run. The workflow, its branch and the repository have to be listed in
-`REPORTERS`.
+The site only accepts it if the branch or tag is at that commit right now. The workflow,
+its branch and the repository have to be listed in `REPORTERS`.
+
+A run can't change what it has said, also if you repeat it. If the branch has moved, start
+a new run. Make the statement in the first job, and let all others need it: any job of this
+workflow with `id-token: write` could make it otherwise.
 
 A run that hasn't said anything can still be confirmed. The page says that it isn't known
 what it publishes, and the confirmation only counts for that one attempt.
@@ -334,7 +341,7 @@ An error comes as `{"error": "…"}`:
 | 400, 422 | The body has an unexpected form |
 | 401 | The token isn't valid or has expired |
 | 403 | This job may not send that. The text says why |
-| 409 | The branch or tag isn't at this commit, or the run has already stated something else |
+| 409 | The branch or tag isn't at this commit, the run has already stated something else, or it was started by a push, a release or a schedule and publishes its own commit |
 | 413 | The body is too long |
 | 502, 503 | GitHub didn't answer. Try again |
 
@@ -403,7 +410,17 @@ show reports.
   something else. The site shows changed workflows and release scripts first and doesn't
   tick that release for you, but you have to read them.
 - **Warnings go by file names.** Any other file can do harm too.
-- Somebody with admin rights in a repository can take the rule off its environment.
+- **It can't see other inputs.** If your workflow has more inputs than the branch, such as a
+  channel, the page doesn't show them. Within the 24 hours, anybody who may start the
+  workflow can run it again for the same commit with other values. Work such values out from
+  the commit instead.
+- **It can't pin what you don't pin.** Actions and workflows of others that you use by a
+  branch or tag, such as `@v1`, can change while your own commit stays the same. The site
+  warns about such workflows, but GitHub doesn't tell it about actions. Use complete commits
+  for both.
+- **Admins can go around it.** Somebody with admin rights in a repository can take the rule
+  off its environment. Whoever is signed in as the owner of the GitHub App may be able to
+  create a new key for it. Protect these accounts with passkeys too.
 - Dependencies are only compared for `Cargo.lock`. Other lock files are listed as changed.
 
 ## Update it
