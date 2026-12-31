@@ -74,8 +74,9 @@ pub fn set(ctx: &Context, worktree: &Worktree<'_>) -> Result<Option<(String, Str
     } else if lock.exists() {
         std::fs::remove_file(&lock)?;
     }
-    let tag = ctx.config.tag_for(&next);
-    let written = changelog::write(root, &tag, None, ctx.links.as_ref())?;
+    let next_tag = ctx.config.tag_for(&next);
+    // Only the remote knows what the last release is.
+    let written = changelog::write(root, &next_tag, Some(&tag), ctx.links.as_ref())?;
     for note in written.preview.iter().flat_map(|p| p.notes(false)) {
         eprintln!("{note}");
     }

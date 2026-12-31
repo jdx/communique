@@ -53,13 +53,14 @@ impl Bump {
 pub fn bump(root: &Path, from: &str, counts: impl Fn(&str) -> bool) -> Result<Option<Bump>> {
     let commits = history::commits(root, Some(from), "HEAD")?;
     let mut counted = HashSet::new();
-    for commit in commits.iter().filter(|commit| !commit.is_merge) {
-        let files = history::commit_files(root, &commit.sha)?;
+    for commit in &commits {
+        let files = history::own_files(root, &commit.sha)?;
         if files.iter().any(|file| counts(file)) {
             counted.insert(commit.sha.as_str());
         }
     }
     // The message of a merge can say more than those of the commits that it brought in.
+    // Commits that are released already don't count, as when a release is merged back.
     let mut merges = HashSet::new();
     for commit in commits.iter().filter(|commit| commit.is_merge) {
         let merged = history::merged_commits(root, &commit.sha, None)?;
@@ -83,11 +84,7 @@ pub fn bump(root: &Path, from: &str, counts: impl Fn(&str) -> bool) -> Result<Op
         if !is_counted && item.file.is_some() {
             // Nothing says what an entry is about if it was added on its own.
             for commit in &item.commits {
-                let mut files = history::commit_files(root, commit)?;
-                // A merge has none itself.
-                if files.is_empty() {
-                    files = history::merged_files(root, commit)?;
-                }
+                let files = history::files_since_parent(root, commit)?;
                 is_counted |= !files.is_empty() && files.iter().all(|file| files::is_file(file));
             }
         }

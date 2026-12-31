@@ -1754,6 +1754,65 @@ async fn start_finds_a_breaking_change_wherever_it_is_named() {
 }
 
 #[tokio::test]
+async fn start_finds_nothing_after_a_release_was_merged_back() {
+    let f = crate_fixture().await;
+    let work = f.work();
+    change(&f, "src/lib.rs", Some("//! x"), "fix: say x").await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.0.1"));
+
+    change(&f, "ci.txt", Some("x"), "ci: adjust").await;
+    git(&work, &["fetch", "-q", "origin"]);
+    git(&work, &["tag", "cargo-v1.0.1", "origin/release/1.0.1"]);
+    git(&work, &["push", "-q", "origin", "cargo-v1.0.1"]);
+    let message = "chore: merge v1.0.1 back into main";
+    git(
+        &work,
+        &["merge", "-q", "--no-ff", "-m", message, "cargo-v1.0.1"],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    let sha = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&sha, Some("success")).await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version, None);
+}
+
+#[tokio::test]
+async fn start_finds_what_only_a_merge_changed_and_ignores_a_local_tag() {
+    let f = crate_fixture().await;
+    let work = f.work();
+    change(&f, "src/lib.rs", Some("//! x"), "feat: add x").await;
+    git(&work, &["tag", "cargo-v1.0.1"]);
+    change(&f, "src/lib.rs", Some("//! y"), "fix: say y").await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.1.0"));
+    let changelog = git(&f.origin(), &["show", "release/1.1.0:CHANGELOG.md"]);
+    assert!(changelog.to_lowercase().contains("add x"), "{changelog}");
+
+    let f = crate_fixture().await;
+    let work = f.work();
+    git(&work, &["checkout", "-q", "-b", "topic"]);
+    std::fs::write(work.join("ci.txt"), "x").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "ci: adjust"]);
+    git(&work, &["checkout", "-q", "main"]);
+    git(&work, &["merge", "-q", "--no-ff", "--no-commit", "topic"]);
+    std::fs::write(work.join("src/lib.rs"), "//! z").unwrap();
+    git(
+        &work,
+        &["commit", "-q", "-a", "-m", "feat!: replace the API"],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    let sha = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&sha, Some("success")).await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("2.0.0"));
+}
+
+#[tokio::test]
 async fn start_adds_no_cargo_lock_and_notices_another_tag() {
     let f = crate_fixture().await;
     change(&f, "Cargo.lock", None, "chore: don't keep it").await;

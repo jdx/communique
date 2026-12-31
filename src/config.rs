@@ -269,6 +269,8 @@ openai_reasoning = "always"
             ("{version}", true),
             ("v1.{version}", false),
             ("v1{version}", false),
+            ("py3.12-{version}", false),
+            ("py3.12-v{version}", true),
         ] {
             let config = format!("[release]\nversion = \"cargo\"\ntag = \"{tag}\"\n");
             assert_eq!(load(&config).is_ok(), ok, "{tag}");

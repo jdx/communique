@@ -269,14 +269,23 @@ pub fn commit_files(root: &Path, commit: &str) -> Result<Vec<String>> {
     Ok(names(&git(root, &args, None)?))
 }
 
-/// The files that are different after a merge from what they were in its first parent.
-pub fn merged_files(root: &Path, merge: &str) -> Result<Vec<String>> {
-    let parents = parents(root, merge)?;
+/// The files that a commit changed itself. For a merge, these are the ones that are
+/// different from what they were in each of its parents.
+pub fn own_files(root: &Path, commit: &str) -> Result<Vec<String>> {
+    let args = ["diff-tree", "--root", "--no-commit-id", "--no-renames"];
+    let args = [&args[..], &["--name-only", "-r", "-c", "-z", commit, "--"]].concat();
+    Ok(names(&git(root, &args, None)?))
+}
+
+/// The files that a commit changed. For a merge, these are the ones that it changed on
+/// the branch that it was made on.
+pub fn files_since_parent(root: &Path, commit: &str) -> Result<Vec<String>> {
+    let parents = parents(root, commit)?;
     let Some(parent) = parents.first() else {
-        return Ok(Vec::new());
+        return commit_files(root, commit);
     };
     let args = ["diff-tree", "--no-renames", "--name-only", "-r", "-z"];
-    let args = [&args[..], &[parent, merge, "--"]].concat();
+    let args = [&args[..], &[parent, commit, "--"]].concat();
     Ok(names(&git(root, &args, None)?))
 }
 
