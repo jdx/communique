@@ -6,15 +6,17 @@
 set -euo pipefail
 
 version=$(sed -n 's/^version = "\(.*\)"$/\1/p' Cargo.toml | head -1)
+body=$(mktemp)
+trap 'rm -f "$body"' EXIT
 
 # The checksum on crates.io, or nothing if it doesn't have this version.
 published() {
-  local answer status
-  answer=$(curl -sS --retry 3 -w '\n%{http_code}' -A "jdx/communique release" \
+  local status
+  # Into a file: on stdout, a retry would leave the failed answer in front.
+  status=$(curl -sS --retry 3 -o "$body" -w '%{http_code}' -A "jdx/communique release" \
     "https://crates.io/api/v1/crates/communique/$version")
-  status=${answer##*$'\n'}
   case $status in
-  200) jq -er .version.checksum <<<"${answer%$'\n'*}" ;;
+  200) jq -er .version.checksum "$body" ;;
   404) ;;
   *)
     echo "::error::crates.io answered $status for communique $version" >&2
