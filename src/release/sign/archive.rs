@@ -71,7 +71,7 @@ impl Archive {
     fn parse(tar: Vec<u8>) -> std::io::Result<Self> {
         let mut entries = Vec::new();
         // Attributes for all files that follow.
-        let mut global_size = false;
+        let mut global_override = false;
         for entry in tar::Archive::new(tar.as_slice()).entries()? {
             let mut entry = entry?;
             let data = entry.raw_file_position() as usize;
@@ -92,11 +92,15 @@ impl Archive {
                 return Err(std::io::Error::other("the archive is cut off"));
             }
             if kind == EntryType::XGlobalHeader {
-                global_size |= sets_size(tar::PaxExtensions::new(&tar[data..data + size]))?;
+                // The tar crate doesn't apply these to the files. Other programs do.
+                global_override |= sets(
+                    tar::PaxExtensions::new(&tar[data..data + size]),
+                    &["size", "path", "linkpath"],
+                )?;
             }
-            let mut replaceable = !sparse && !global_size;
+            let mut replaceable = !sparse && !global_override;
             if let Some(extensions) = entry.pax_extensions()? {
-                replaceable &= !sets_size(extensions)?;
+                replaceable &= !sets(extensions, &["size"])?;
             }
             entries.push(Entry {
                 path: String::from_utf8_lossy(&entry.path_bytes()).into_owned(),
@@ -137,9 +141,13 @@ impl Archive {
             })
             .collect();
         match found[..] {
+            [index] if self.is_overwritten(index) => Err(Error::Sign(format!(
+                "{} is there more than once, or in a folder that is a link too",
+                self.path(index)
+            ))),
             [index] if self.entries[index].replaceable => Ok(index),
             [index] => Err(Error::Sign(format!(
-                "{} is stored in a way that cannot be changed (sparse, or larger than 8 GB)",
+                "{} is stored in a way that cannot be changed (sparse, larger than 8 GB, or with a name or size from a global header)",
                 self.path(index)
             ))),
             [] => {
@@ -158,6 +166,23 @@ impl Archive {
                 )))
             }
         }
+    }
+
+    /// Whether another entry takes the place of this file when the archive is
+    /// unpacked: one with the same path, or a link in place of one of its folders.
+    fn is_overwritten(&self, index: usize) -> bool {
+        let parts = |index: usize| -> Vec<&str> {
+            let path = self.entries[index].path.split('/');
+            path.filter(|part| !matches!(*part, "" | ".")).collect()
+        };
+        let file = parts(index);
+        (0..self.entries.len())
+            .filter(|other| *other != index)
+            .filter(|other| self.entries[*other].kind != EntryType::XGlobalHeader)
+            .any(|other| {
+                let path = parts(other);
+                path == file || (!self.entries[other].kind.is_dir() && file.starts_with(&path))
+            })
     }
 
     /// A finished `.tar.gz` with other contents for some files. The same archive
@@ -224,12 +249,13 @@ impl Archive {
     }
 }
 
-/// Whether attributes in front of a file say how large it is, instead of its header.
-fn sets_size(extensions: tar::PaxExtensions) -> std::io::Result<bool> {
+/// Whether attributes in front of a file replace one of these parts of its header.
+/// Those of a sparse file always do.
+fn sets(extensions: tar::PaxExtensions, names: &[&str]) -> std::io::Result<bool> {
     let mut found = false;
     for extension in extensions {
         let key = extension?.key_bytes();
-        found |= key == b"size" || key.starts_with(b"GNU.sparse.");
+        found |= names.iter().any(|name| key == name.as_bytes()) || key.starts_with(b"GNU.sparse.");
     }
     Ok(found)
 }

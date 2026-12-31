@@ -374,6 +374,32 @@ async fn changes_archives_back_if_a_later_one_cannot_be_replaced() {
     f.assert_clean();
 }
 
+#[tokio::test]
+async fn refuses_a_program_that_another_entry_replaces() {
+    let f = Fixture::new();
+    // The path of the program, and of a link next to it.
+    for (program, link, works) in [
+        ("tool", "tool", false),
+        ("tool", "./tool", false),
+        ("bin/tool", "bin", false),
+        ("bin/tool", "bin/tool2", true),
+        ("bin/tool", "bi", true),
+    ] {
+        let mut builder = Builder::new(Vec::new());
+        let mut header = Header::new_gnu();
+        header.set_size(MACHO.len() as u64);
+        builder.append_data(&mut header, program, MACHO).unwrap();
+        let mut header = Header::new_gnu();
+        header.set_entry_type(EntryType::Symlink);
+        header.set_size(0);
+        builder.append_link(&mut header, link, "other").unwrap();
+        let archive = f.path("tool.tar.gz");
+        std::fs::write(&archive, gzip(&builder.into_inner().unwrap())).unwrap();
+        let result = f.sign(&f.options(&[&archive])).await;
+        assert_eq!(result.is_ok(), works, "{program} {link}: {result:?}");
+    }
+}
+
 #[test]
 fn keeps_the_old_archive_if_it_cannot_be_changed_back() {
     let f = Fixture::new();
@@ -574,7 +600,7 @@ async fn keeps_attributes_and_refuses_what_it_cannot_change() {
     assert!(err.contains("cannot be changed"), "{err}");
 
     // The same for all files that follow.
-    for (key, works) in [("size", false), ("comment", true)] {
+    for (key, works) in [("size", false), ("path", false), ("comment", true)] {
         let mut tar = with(key, size.as_bytes());
         tar[156] = b'g';
         tar[148..156].fill(b' ');
