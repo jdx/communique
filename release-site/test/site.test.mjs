@@ -613,6 +613,8 @@ test("another page can read what waits, and nothing else", async () => {
   await site.hub((hub) => { hub.repositories[0].broken = false; });
   await site.test("ahead", 61_000);
   assert.equal((await ask(statusKey)).status, 200);
+  await site.test("overlap");
+  assert.equal((await ask(statusKey)).status, 503);
 });
 
 test("only the owner and this site itself can use the pages", async () => {

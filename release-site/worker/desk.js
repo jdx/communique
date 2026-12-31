@@ -78,6 +78,7 @@ export class ReleaseDesk extends DurableObject {
     this.reading = new Map();
     this.refreshed = -Infinity;
     this.incomplete = false;
+    this.begun = this.ended = 0;
   }
 
   now() {
@@ -212,6 +213,7 @@ export class ReleaseDesk extends DurableObject {
   /** Find waiting jobs whose webhook got lost, and look at all of them. */
   async refresh(only) {
     const names = environments(this.env);
+    const turn = only ? 0 : ++this.begun;
     const failed = [];
     const repositories = [...(await this.github.repositories()).values()].filter(({ id }) => !only || only.has(id));
     await Promise.all(repositories.map(async (repository) => {
@@ -233,7 +235,9 @@ export class ReleaseDesk extends DurableObject {
         failed.push({ name, why: error instanceof Problem ? error.message : `run ${wait.run} can't be read` });
       }
     }));
-    if (!only) {
+    // Two can overlap. What the newer one has found counts.
+    if (turn > this.ended) {
+      this.ended = turn;
       this.refreshed = this.now();
       this.incomplete = failed.length > 0;
     }
