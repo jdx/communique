@@ -212,7 +212,7 @@ Every build with programs gets an archive by itself. This section changes it.
 | `name` | `"{{ name }}-{{ target }}"` | File name without the ending |
 | `format` | `"tar.gz"`, on Windows `"zip"` | Also `"tar.xz"`, `"tar.zst"`, or `"binary"` for the bare program |
 | `files` | None | Extra files and folders. `{ from = "docs/mytool.1", to = "mytool.1" }` renames. No wildcards |
-| `dir` | None | Folder in the archive that everything goes into |
+| `dir` | None | Folder in the archive that everything goes into. Not for `binary` |
 | `links` | None | More names for a program, such as `{ mt = "mytool" }` |
 | `platforms` | None | Your spelling of a target for `{{ platform }}`, such as `{ x86_64-apple-darwin = "macos-x64" }` |
 | `variant` | None | Marks a second build of the same program, such as `"lite"` |
@@ -282,8 +282,8 @@ Names, commands and `env` are [Tera](https://keats.github.io/tera/) templates.
 `true` or `false`. The plan shows the result for publishing steps, and only the
 expression for `release.if`.
 
-Both see only these values: no environment, files or clock. The same commit and version
-always give the same plan. An unknown name is an error, also in a part that doesn't apply.
+Both see only these values: no environment, files or clock. The same files, commit,
+version and repository name always give the same plan. An unknown name is an error, also in a part that doesn't apply.
 
 ## What isn't checked
 

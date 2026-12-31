@@ -388,6 +388,14 @@ fn an_empty_folder_name_adds_nothing() {
 }
 
 #[test]
+fn a_bare_program_is_in_no_folder() {
+    let plan = plan(&format!(
+        "{ONE_BUILD}[archive.tool]\ndir = \"bin\"\nformat = \"binary\"\n[publish.github]\n"
+    ));
+    assert_eq!(plan.files[0].contents, ["tool"]);
+}
+
+#[test]
 fn a_bare_program_has_to_be_a_program() {
     let error = message(
         r#"

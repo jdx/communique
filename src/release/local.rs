@@ -225,13 +225,20 @@ impl Checkout {
             let Some(name) = package.get("name").and_then(|name| name.as_str()) else {
                 continue;
             };
-            // `version.workspace = true` takes it from the workspace above.
+            // `version.workspace = true` takes it from the workspace above, or
+            // from the one that the crate names.
+            let named = package.get("workspace").and_then(|path| path.as_str());
+            let named = named.map(|path| plain_path(&format!("{}/{path}", folder.display())));
             let inherited = |key: &str| {
                 let value = package.get(key)?;
                 if value.get("workspace").is_none() {
                     return Some(value);
                 }
-                folder.ancestors().find_map(|folder| {
+                let mut folders: Vec<_> = folder.ancestors().collect();
+                if let Some(named) = &named {
+                    folders = vec![Path::new(named)];
+                }
+                folders.into_iter().find_map(|folder| {
                     tables
                         .get(folder)?
                         .get("workspace")?

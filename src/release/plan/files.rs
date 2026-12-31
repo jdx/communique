@@ -460,6 +460,15 @@ fn contents(
         }
     }
     let dir = match &options.dir {
+        // A bare program isn't in any folder.
+        Some(_)
+            if options
+                .format
+                .as_ref()
+                .is_some_and(|f| f.value == Format::Binary) =>
+        {
+            String::new()
+        }
         Some(dir) => text::plain_path(&render(source, dir, values)?),
         None => String::new(),
     };

@@ -60,7 +60,8 @@ See the [GitLab guide](./gitlab.md) for GitLab.com and self-managed GitLab.
 ### `[release]`
 
 Settings of the `communique release` commands, mainly of
-[`start` and `finish`](./release-branches.md). Other commands ignore them.
+[`start` and `finish`](./release-branches.md). Other commands don't use them, but
+also stop at a mistake in them.
 
 ```toml
 [release]

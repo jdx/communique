@@ -225,3 +225,39 @@ fn a_workspace_can_be_in_a_folder() {
         .unwrap();
     assert_eq!(plan.crates[0].version.as_deref(), Some("3.0.0"));
 }
+
+#[test]
+fn a_crate_can_name_its_workspace() {
+    let repo = repo(
+        &CONFIG
+            .replace("\"tool\", {", "{")
+            .replace("build.tool", "build.lib"),
+    );
+    git(
+        repo.path(),
+        &["rm", "-q", "-r", "--cached", "Cargo.toml", "tests"],
+    )
+    .unwrap()
+    .unwrap();
+    repo.write_file(
+        "lib/Cargo.toml",
+        "[package]\nname = \"lib\"\nworkspace = \"../app\"\nversion.workspace = true\n\
+         publish.workspace = true\n",
+    );
+    for publish in [true, false] {
+        repo.write_file(
+            "app/Cargo.toml",
+            &format!(
+                "[workspace]\nmembers = [\"../lib\"]\n\
+                 [workspace.package]\nversion = \"1.0.0\"\npublish = {publish}\n"
+            ),
+        );
+        git(repo.path(), &["add", "app", "lib"]).unwrap().unwrap();
+        let checkout = load(&repo);
+        let plan = checkout.plan(&checkout.release(Some("2.0.0")).unwrap());
+        assert_eq!(plan.is_ok(), publish);
+        if let Ok(plan) = plan {
+            assert_eq!(plan.crates[0].version.as_deref(), Some("1.0.0"));
+        }
+    }
+}

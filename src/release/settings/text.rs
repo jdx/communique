@@ -105,12 +105,18 @@ pub fn uses_any(template: &str, names: &[&str]) -> bool {
             .is_ok_and(|used| used.into_iter().any(|name| names.contains(&name)))
 }
 
-/// A path without `.` and doubled `/`, so that equal paths look equal.
+/// A path without `.`, `folder/..` and doubled `/`, so that equal paths look equal.
 pub fn plain_path(path: &str) -> String {
-    let parts: Vec<_> = path
-        .split('/')
-        .filter(|part| !part.is_empty() && *part != ".")
-        .collect();
+    let mut parts: Vec<&str> = Vec::new();
+    for part in path.split('/') {
+        match part {
+            "" | "." => {}
+            ".." if parts.last().is_some_and(|last| *last != "..") => {
+                parts.pop();
+            }
+            part => parts.push(part),
+        }
+    }
     parts.join("/")
 }
 
