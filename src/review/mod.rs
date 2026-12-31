@@ -11,6 +11,7 @@ mod crates;
 mod parts;
 mod payment;
 mod report;
+mod site;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -31,6 +32,7 @@ use crates::Package;
 use parts::Part;
 use payment::Payment;
 use report::{Finding, Report, State};
+use site::Site;
 
 const DEFAULT_MODEL: &str = "claude-opus-5-6";
 const DEFAULT_MAX_COST: f64 = 10.0;
@@ -93,6 +95,7 @@ pub struct Options {
     pub base: Option<String>,
     pub repo: Option<String>,
     pub output: Option<PathBuf>,
+    pub site: Option<String>,
     pub model: Option<String>,
     pub claude: Option<BillingOrder>,
     pub max_cost: Option<f64>,
@@ -108,15 +111,82 @@ struct Base {
 }
 
 pub async fn run(options: Options) -> jdx_err::Result<()> {
-    if options.output.is_none() && !options.dry_run {
+    if options.output.is_none() && options.site.is_none() && !options.dry_run {
         return Err(jdx_err::err!(
-            "pass --output FILE for the report. Findings aren't shown in the terminal"
+            "pass --output FILE or --site ADDRESS for the report. Findings aren't shown in the \
+             terminal"
         ));
     }
     let root = crate::git::repo_root()?;
     let repo = Repo::new(&root);
     let commit = repo.commit(options.commit.as_deref().unwrap_or("HEAD"))?;
-    let base = find_base(&options, &root, &repo, &commit).await?;
+    let lookup = |name: &str| std::env::var(name).ok();
+    let site = options.site.as_deref();
+    let site = site
+        .map(|address| Site::new(address, lookup))
+        .transpose()?
+        .filter(|_| !options.dry_run);
+    if let Some(site) = &site {
+        site.running(&commit).await?;
+    }
+    let result = review_commit(&options, &root, &repo, &commit, site.as_ref()).await;
+    let (report, failure) = match result {
+        Ok(Some(result)) => result,
+        Ok(None) => return Ok(()),
+        Err(err) => {
+            if let Some(site) = &site {
+                let reason = format!("The review stopped: {err}");
+                if let Err(err) = site.failed(&commit, &reason).await {
+                    log::warn!("could not tell the release site that the review failed: {err}");
+                }
+            }
+            return Err(err.into());
+        }
+    };
+    let mut places = Vec::new();
+    // First, so that it isn't lost if the site can't be reached.
+    if let Some(output) = &options.output {
+        report.save(output)?;
+        places.push(format!("in {}", output.display()));
+    }
+    if let Some(site) = &site {
+        site.send(&report).await?;
+        places.push("on the release site".into());
+    }
+    let places = places.join(" and ");
+    match failure {
+        None => {
+            eprintln!("The review is done. The report is {places}");
+            Ok(())
+        }
+        Some(err) => Err(jdx_err::err!(
+            "the review stopped: {err}. What it has so far is {places}"
+        )),
+    }
+}
+
+/// The report, with the error if the review stopped. Nothing for a dry run.
+async fn review_commit(
+    options: &Options,
+    root: &Path,
+    repo: &Repo,
+    commit: &str,
+    site: Option<&Site>,
+) -> Result<Option<(Report, Option<Error>)>> {
+    let release = match site {
+        Some(site) => Some(site.release(commit).await?),
+        None => None,
+    };
+    let base = match (&options.base, &release) {
+        (None, Some(release)) => match &release.base {
+            Some(base) => Some(Base {
+                commit: repo.commit(&base.commit)?,
+                name: text::name(&base.name),
+            }),
+            None => None,
+        },
+        _ => find_base(options, root, repo, commit).await?,
+    };
     match &base {
         Some(base) => eprintln!("Reviewing {} since {}", &commit[..12], base.name),
         None => eprintln!(
@@ -124,14 +194,16 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
             &commit[..12]
         ),
     }
-    let settings = settings(&options, &repo, base.as_ref())?;
+    let settings = settings(options, repo, base.as_ref())?;
     let base = base.as_ref().map(|base| &*base.commit);
-    let mut material = repo.material(base, &commit)?;
-    crates::add(&mut material, &repo, base, &commit, crates::CRATES_IO).await?;
+    let mut material = repo.material(base, commit)?;
+    let unvetted = release.as_ref().map(|release| &release.packages);
+    let url = crates::CRATES_IO;
+    crates::add(&mut material, repo, base, commit, unvetted, url).await?;
     let model = settings.model.as_deref().unwrap_or(DEFAULT_MODEL);
     if options.dry_run {
         print_plan(model, &material);
-        return Ok(());
+        return Ok(None);
     }
     let payment = Payment::new(
         model.into(),
@@ -139,19 +211,8 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
         options.base_url.clone(),
     );
     let max_cost = settings.max_cost.unwrap_or(DEFAULT_MAX_COST);
-    let (report, failure) = review(commit, material, model, &payment, max_cost).await;
-    let output = options.output.as_deref().expect("checked above");
-    report.save(output)?;
-    match failure {
-        None => {
-            eprintln!("The review is done. The report is in {}", output.display());
-            Ok(())
-        }
-        Some(err) => Err(jdx_err::err!(
-            "the review stopped: {err}. What it has so far is in {}",
-            output.display()
-        )),
-    }
+    let result = review(commit.into(), material, model, &payment, max_cost).await;
+    Ok(Some(result))
 }
 
 /// A change could weaken its own review with other settings. So they come from
@@ -382,6 +443,9 @@ async fn review(
             packages.len(),
             material.dependencies
         ));
+    }
+    if material.vetted > 0 {
+        summary.push_str(&format!(" ({} others were vetted before)", material.vetted));
     }
     let used = payment.used();
     if !used.is_empty() {

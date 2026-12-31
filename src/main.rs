@@ -84,6 +84,7 @@ async fn main() -> ExitCode {
                 base: args.base,
                 repo: args.repo,
                 output: args.output,
+                site: args.site,
                 model: args.model,
                 claude: args.claude,
                 max_cost: args.max_cost,

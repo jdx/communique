@@ -58,6 +58,8 @@ pub struct Material {
     pub packages: Vec<Reading>,
     /// How many dependencies are new, also those that can't be read.
     pub dependencies: usize,
+    /// Other new ones that somebody has vetted before.
+    pub vetted: usize,
 }
 
 pub struct Repo {

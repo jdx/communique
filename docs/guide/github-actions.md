@@ -349,6 +349,11 @@ Communiqué searches the repository with [ripgrep](https://github.com/BurntSushi
 Without `rg` on the runner it still writes notes, but the model can't search. Install it
 in a step before the action if you want that.
 
+### `release-review`
+
+Let Claude look for obvious malware in the changes since the last release, before you
+publish. [Release Review](./review.md#in-a-workflow) shows the job.
+
 ### `release-stage`
 
 Fill the draft and sign the packslip, while nothing is public yet:

@@ -1,0 +1,79 @@
+name: communique release review
+description: Let Claude look for obvious malware in the changes since the last release, before it is published
+author: jdx
+
+branding:
+  icon: search
+  color: purple
+
+inputs:
+  commit:
+    description: Full hash of the release commit (default is the commit of the workflow run)
+    default: ${{ github.sha }}
+  site:
+    description: Address of your release site, which shows the report. Needs `id-token: write`
+    required: false
+  base:
+    description: Commit or tag where the review starts (default is what the release site says, or the newest published release)
+    required: false
+  claude:
+    description: How to pay for Claude, as `api`, `subscription`, or `api,subscription` where the second takes over when credits or a limit are used up
+    default: api
+  model:
+    description: Claude model (default is the one from communique.toml, or claude-opus-5-6)
+    required: false
+  max-cost:
+    description: Stop before the review costs more than this many dollars at API prices (default is the one from communique.toml, or 10)
+    required: false
+  token:
+    description: Token to find the newest release with
+    default: ${{ github.token }}
+  version:
+    description: Exact communique version to install, such as "1.17.0" (default is the version of this action)
+    required: false
+
+outputs:
+  path:
+    description: File with the report as JSON. Never print it or upload it in a public repository
+    value: ${{ steps.run.outputs.path }}
+
+runs:
+  using: composite
+  steps:
+    - id: check
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/review.sh" check'
+      env:
+        INPUT_COMMIT: ${{ inputs.commit }}
+        INPUT_CLAUDE: ${{ inputs.claude }}
+    - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+      with:
+        # The changes since the last release are read from the history.
+        fetch-depth: 0
+        ref: ${{ inputs.commit }}
+        persist-credentials: false
+    # Released versions, never anything compiled here: this job can sign in to
+    # the model and to the release site.
+    - id: install
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/install.sh"'
+      env:
+        GH_TOKEN: ${{ github.token }}
+        INPUT_VERSION: ${{ inputs.version }}
+    - id: claude
+      if: steps.check.outputs.subscription == 'true'
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/install-claude.sh"'
+    - id: run
+      shell: bash
+      run: '"$GITHUB_ACTION_PATH/../action/review.sh" run'
+      env:
+        COMMUNIQUE: ${{ steps.install.outputs.path }}
+        CLAUDE_DIR: ${{ steps.claude.outputs.path }}
+        GITHUB_TOKEN: ${{ inputs.token }}
+        INPUT_COMMIT: ${{ inputs.commit }}
+        INPUT_SITE: ${{ inputs.site }}
+        INPUT_BASE: ${{ inputs.base }}
+        INPUT_CLAUDE: ${{ inputs.claude }}
+        INPUT_MODEL: ${{ inputs.model }}
+        INPUT_MAX_COST: ${{ inputs.max-cost }}

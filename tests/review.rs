@@ -441,3 +441,72 @@ async fn a_dry_run_calls_no_model() {
     assert!(output.status.success());
     assert!(shown(&output).contains("Would read 2 files in 2 parts with claude-sonnet-5-6"));
 }
+
+#[tokio::test]
+async fn the_site_says_where_to_start_and_gets_the_report() {
+    let setup = Setup::new(answer).await;
+    let base = std::process::Command::new("git")
+        .args(["rev-parse", "v1"])
+        .current_dir(setup.repo())
+        .output()
+        .unwrap();
+    let base = String::from_utf8(base.stdout).unwrap().trim().to_string();
+    let run = async |base: String| {
+        let site = MockServer::start().await;
+        Mock::given(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": "job" })))
+            .mount(&site)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "name": "2", "commit": "x", "packages": [],
+                "base": { "name": "1", "commit": base },
+            })))
+            .mount(&site)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/reports"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({})))
+            .mount(&site)
+            .await;
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
+            .args(["review", "--claude", "api", "--site", &site.uri()])
+            .args(["--base-url", &setup.api.uri()])
+            .current_dir(setup.repo())
+            .env("ANTHROPIC_API_KEY", "test-key")
+            .env(
+                "ACTIONS_ID_TOKEN_REQUEST_URL",
+                format!("{}/token?v=2", site.uri()),
+            )
+            .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "test-token")
+            .output()
+            .await
+            .unwrap();
+        assert!(!shown(&output).contains(SECRET));
+        let requests = site.received_requests().await.unwrap();
+        let reports: Vec<Value> = requests
+            .iter()
+            .filter(|request| request.url.path() == "/api/v1/reports")
+            .map(|request| request.body_json().unwrap())
+            .collect();
+        (output, reports)
+    };
+
+    let (output, reports) = run(base).await;
+    assert!(output.status.success(), "{}", shown(&output));
+    assert!(shown(&output).contains("The report is on the release site"));
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0]["state"], "running");
+    assert_eq!(reports[1]["state"], "done");
+    assert_eq!(reports[1]["findings"][0]["text"], SECRET);
+    assert_eq!(
+        reports[1]["read"],
+        json!(["scripts/publish", "src/main.rs"])
+    );
+
+    let (output, reports) = run("1".repeat(40)).await;
+    assert!(!output.status.success());
+    assert_eq!(reports[1]["state"], "failed");
+    let summary = reports[1]["summary"].as_str().unwrap();
+    assert!(summary.contains("isn't in this clone"), "{summary}");
+}

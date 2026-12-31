@@ -119,12 +119,14 @@ fn before<'a>(package: &Package, old: &'a [Package]) -> Option<&'a Package> {
     older.or(versions.first()).copied()
 }
 
-/// Adds the source of the dependencies that are new since the base.
+/// Adds the source of the dependencies that are new since the base. With
+/// `unvetted`, only of those that are in it.
 pub async fn add(
     material: &mut Material,
     repo: &Repo,
     base: Option<&str>,
     commit: &str,
+    unvetted: Option<&BTreeSet<Package>>,
     url: &str,
 ) -> Result<()> {
     let (new, broken) = locked(repo, commit)?;
@@ -164,7 +166,12 @@ pub async fn add(
                  same. A version on crates.io never changes."
             )));
         }
-        packages.push(package);
+        if unvetted.is_none_or(|unvetted| unvetted.contains(&package)) {
+            packages.push(package);
+        } else {
+            material.dependencies -= 1;
+            material.vetted += 1;
+        }
     }
 
     let old: Vec<Package> = old.iter().filter_map(Locked::package).collect();
