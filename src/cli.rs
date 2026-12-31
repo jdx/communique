@@ -170,6 +170,7 @@ pub struct Release {
 #[derive(Debug, Subcommands)]
 pub enum ReleaseCommand {
     Start(Box<ReleaseStart>),
+    Publish(Box<ReleasePublish>),
     Finish(Box<ReleaseFinish>),
     Plan(Box<ReleasePlan>),
     Compare(Box<ReleaseCompare>),
@@ -198,6 +199,64 @@ pub struct ReleaseStart {
     pub if_due: bool,
 
     /// Run the version command and show the result without pushing anything
+    #[usage(long, short = 'n')]
+    pub dry_run: bool,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+
+    /// GitHub owner/repo (auto-detected from git remote)
+    #[usage(long)]
+    pub repo: Option<String>,
+}
+
+/// Publish the crates of a release, then its draft on GitHub
+///
+/// First checks that the release branch is still at the commit, that the draft
+/// has exactly the expected files, and that its packslip is signed. Then it
+/// publishes the crates without compiling them, and makes the draft public,
+/// which makes the tag. Running it again continues where it stopped.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ReleasePublish {
+    /// Version, tag or release branch, such as release/1.2.3
+    #[usage(arg)]
+    pub release: String,
+
+    /// Full hash of the tested commit, which gets the tag
+    #[usage(long)]
+    pub commit: String,
+
+    /// Crates to publish: a file with the output of `sha256sum -- *.crate` from the job that compiled them
+    #[usage(long)]
+    pub crates: Option<PathBuf>,
+
+    /// Publish no crate
+    #[usage(long)]
+    pub no_crates: bool,
+
+    /// Files that the draft must have: a list in the format of `sha256sum`
+    #[usage(long)]
+    pub files: Option<PathBuf>,
+
+    /// The release has no files
+    #[usage(long)]
+    pub no_files: bool,
+
+    /// Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main
+    #[usage(long)]
+    pub signer: Option<String>,
+
+    /// Title of the release (default: the one of the draft)
+    #[usage(long)]
+    pub title: Option<String>,
+
+    /// File with the release notes (default: the ones of the draft)
+    #[usage(long)]
+    pub notes_file: Option<PathBuf>,
+
+    /// Check everything without publishing
     #[usage(long, short = 'n')]
     pub dry_run: bool,
 

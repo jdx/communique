@@ -128,6 +128,11 @@ impl ReleaseRepo {
         Ok(())
     }
 
+    /// The commit that is checked out.
+    pub fn head(&self) -> Result<String> {
+        Ok(self.read(&["rev-parse", "HEAD"])?.trim().to_string())
+    }
+
     /// Commit of a remote branch, as of the last fetch.
     pub fn remote_branch(&self, branch: &str) -> Result<Option<String>> {
         self.commit_of(&format!("{HEADS}{branch}"))

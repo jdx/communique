@@ -1,0 +1,285 @@
+//! `communique release publish`
+
+use std::path::PathBuf;
+
+use super::api::{ReleaseInfo, ReleaseText};
+use super::crates::{Cargo, join};
+use super::draft::{self, Packslip, State, is_packslip};
+use super::files::FileList;
+use super::{Access, Outcome, Status, Target, short};
+use crate::error::{Error, Result};
+use crate::github::GitHubClient;
+
+#[derive(Debug, Default)]
+pub struct PublishOptions {
+    /// Version, tag or release branch.
+    pub release: String,
+    /// The tested commit.
+    pub commit: String,
+    /// List of the crates that were compiled, or `None` to publish no crate.
+    pub crates: Option<PathBuf>,
+    /// List of the files that the draft must have, or `None` for no files.
+    pub files: Option<PathBuf>,
+    pub signer: Option<String>,
+    pub title: Option<String>,
+    pub notes_file: Option<PathBuf>,
+    pub dry_run: bool,
+}
+
+pub async fn publish(access: &Access, opts: &PublishOptions) -> Result<Outcome> {
+    let cargo = Cargo::new(access.root.clone());
+    let packslip = Packslip::new(access.api.full_name(), opts.signer.clone())?;
+    publish_with(access, opts, &cargo, &packslip).await
+}
+
+/// Everything is checked before the first crate goes out, because neither a
+/// crate nor an immutable release can be taken back.
+pub(super) async fn publish_with(
+    access: &Access,
+    opts: &PublishOptions,
+    cargo: &Cargo,
+    packslip: &Packslip,
+) -> Result<Outcome> {
+    let api = &access.api;
+    let target = Target::new(&access.config, &opts.release, &opts.commit)?;
+    let list = |path: &Option<PathBuf>| path.as_deref().map(FileList::read).transpose();
+    let crate_files = list(&opts.crates)?;
+    let files = list(&opts.files)?.unwrap_or_default();
+    let text = ReleaseText {
+        title: opts.title.clone().filter(|t| !t.trim().is_empty()),
+        notes: opts
+            .notes_file
+            .as_ref()
+            .map(std::fs::read_to_string)
+            .transpose()?,
+    };
+    if text.notes.as_ref().is_some_and(|n| n.trim().is_empty()) {
+        return Err(Error::Config("the release notes are empty".into()));
+    }
+
+    let state = draft::state(api, &target).await?;
+    match &state {
+        // A later push to the branch, for example to resolve a conflict,
+        // doesn't change what is public.
+        State::Public(release) => {
+            draft::check_files(release, &files)?;
+            check_packslips(api, &state, &files, &target, opts, packslip).await?;
+        }
+        State::Draft(release) => {
+            draft::check_branch(api, &target).await?;
+            check_draft(release, &files, &target)?;
+            check_packslips(api, &state, &files, &target, opts, packslip).await?;
+        }
+        State::Nothing if files.len() > 0 => {
+            return Err(Error::GitHub(format!(
+                "there is no draft for {} with its files. Drafts are only visible to a token \
+                 that may write contents",
+                target.tag
+            )));
+        }
+        // Without files, there was nothing to prepare.
+        State::Nothing => {
+            draft::check_branch(api, &target).await?;
+            check_packslips(api, &state, &files, &target, opts, packslip).await?;
+            if text.notes.is_none() {
+                return Err(Error::Config(format!(
+                    "there is no draft for {} yet, so the release notes are needed. Pass them \
+                     with --notes-file",
+                    target.tag
+                )));
+            }
+        }
+    }
+
+    let missing = match &crate_files {
+        Some(list) => {
+            check_checkout(access, &target)?;
+            let missing = cargo.missing(&cargo.find(list)?).await?;
+            cargo.check_packed(&missing)?;
+            missing
+        }
+        None => Vec::new(),
+    };
+    let mut outcome = target.outcome(Status::Published, "");
+    outcome.missing_crates = Some(missing.iter().map(|c| c.name.clone()).collect());
+    if let State::Draft(release) | State::Public(release) = &state {
+        outcome.release_url = Some(release.html_url.clone());
+    }
+
+    let public = matches!(state, State::Public(_));
+    if public && missing.is_empty() {
+        outcome.status = Status::AlreadyPublished;
+        outcome.message = format!("{} is already published", target.tag);
+        return Ok(outcome);
+    }
+    if opts.dry_run {
+        outcome.status = Status::DryRun;
+        outcome.message = format!(
+            "Dry run, nothing was published.\nCrates to publish: {}\nRelease: {} on {}{}",
+            if missing.is_empty() {
+                "none".into()
+            } else {
+                join(&missing)
+            },
+            target.tag,
+            short(&target.commit),
+            if public { ", already public" } else { "" }
+        );
+        return Ok(outcome);
+    }
+
+    let draft = match state {
+        State::Public(_) => None,
+        State::Draft(release) => Some(release),
+        // Before the crates, so that a token without the right to do this
+        // fails while nothing is public.
+        State::Nothing => Some(api.create_draft(&target.tag, &target.commit, &text).await?),
+    };
+    // From here on, something may be public, so every error says what.
+    let mut crates_are_out = false;
+    let result = async {
+        cargo.publish(&missing).await?;
+        crates_are_out = crate_files.is_some();
+        match &draft {
+            Some(draft) => publish_draft(api, draft.id, &files, &target, &text)
+                .await
+                .map(Some),
+            None => Ok(None),
+        }
+    }
+    .await;
+    match result {
+        Ok(Some(release)) => outcome.release_url = Some(release.html_url),
+        Ok(None) => {}
+        Err(err) => {
+            let release = match &draft {
+                None => "The GitHub release is public.",
+                Some(draft) => match api.release(draft.id).await {
+                    Ok(release) if release.draft => "The GitHub release is still a draft.",
+                    Ok(_) => "The GitHub release is public.",
+                    Err(_) => "It is unknown whether the GitHub release is public.",
+                },
+            };
+            return Err(Error::GitHub(format!(
+                "{err}\n{}{release} Once the cause is fixed, repeat the command to go on from here",
+                if crates_are_out {
+                    "The crates are public. "
+                } else {
+                    ""
+                }
+            )));
+        }
+    }
+    outcome.message = format!(
+        "Published {}{}: {}",
+        target.tag,
+        if missing.is_empty() {
+            String::new()
+        } else {
+            format!(" with {}", join(&missing))
+        },
+        outcome.release_url.as_deref().unwrap_or_default()
+    );
+    Ok(outcome)
+}
+
+/// The crates took a while, so the draft is checked once more. The packslip
+/// needs no second look, because the checksums cover it.
+async fn publish_draft(
+    api: &GitHubClient,
+    id: u64,
+    files: &FileList,
+    target: &Target,
+    text: &ReleaseText,
+) -> Result<ReleaseInfo> {
+    let mut release = api.release(id).await?;
+    check_draft(&release, files, target)?;
+    // Otherwise somebody has published it by hand meanwhile.
+    if release.draft {
+        // GitHub would keep the tag and publish whatever it points to.
+        if let Some(head) = api.tag_head(&target.tag).await? {
+            return Err(Error::GitHub(format!(
+                "something else made the tag {} at {} while this command ran. Delete the tag \
+                 if it is a mistake",
+                target.tag,
+                short(&head)
+            )));
+        }
+        release = api
+            .publish_draft_release(&release, &target.commit, target.is_prerelease(), text)
+            .await?;
+    }
+    let tagged = api.tag_head(&target.tag).await?;
+    if tagged.as_deref() != Some(&target.commit) {
+        return Err(Error::GitHub(format!(
+            "the tag {} points to {}, not to {}",
+            target.tag,
+            tagged.as_deref().unwrap_or("nothing"),
+            target.commit
+        )));
+    }
+    Ok(release)
+}
+
+fn check_draft(release: &ReleaseInfo, files: &FileList, target: &Target) -> Result<()> {
+    if release.tag_name != target.tag {
+        return Err(Error::GitHub(format!(
+            "the draft of {} is now called {}",
+            target.tag, release.tag_name
+        )));
+    }
+    if release.target_commitish != target.commit {
+        return Err(Error::GitHub(format!(
+            "the draft of {} is for {}, not for {}",
+            target.tag, release.target_commitish, target.commit
+        )));
+    }
+    draft::check_files(release, files)
+}
+
+/// cargo packs what is checked out, not what the commit option says.
+fn check_checkout(access: &Access, target: &Target) -> Result<()> {
+    let repo = super::repo::ReleaseRepo::new(access.root.clone(), None);
+    let head = repo.head()?;
+    if head != target.commit {
+        return Err(Error::Git(format!(
+            "{} is checked out, but the crates have to be packed from {}",
+            short(&head),
+            short(&target.commit)
+        )));
+    }
+    Ok(())
+}
+
+async fn check_packslips(
+    api: &GitHubClient,
+    state: &State,
+    files: &FileList,
+    target: &Target,
+    opts: &PublishOptions,
+    packslip: &Packslip,
+) -> Result<()> {
+    let mut found = false;
+    let mut signed = Vec::new();
+    if let State::Draft(release) | State::Public(release) = state {
+        for asset in release.assets.iter().filter(|a| is_packslip(&a.name)) {
+            found = true;
+            let bundle = api.download_asset(asset).await?;
+            // The check must not see another file than the one in the list.
+            if files.get(&asset.name) != Some(super::files::sha256(&bundle).as_str()) {
+                return Err(Error::GitHub(format!(
+                    "{} was downloaded with a wrong checksum",
+                    asset.name
+                )));
+            }
+            signed.extend(packslip.check(&asset.name, &bundle, files, target)?);
+        }
+    }
+    if !found && opts.signer.is_some() {
+        return Err(Error::Config(
+            "a signer is given, but the release has no packslip".into(),
+        ));
+    }
+    draft::print_unsigned(files, &signed);
+    Ok(())
+}

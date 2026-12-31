@@ -14,7 +14,7 @@ release/1.3.0          R ------------'
 `R` is the release commit and carries the tag `v1.3.0`. `C` and `D` go into the next
 release, and `M` merges this one back.
 
-Both commands are optional and work without the rest of communiqué. They never
+The commands are optional and work without the rest of communiqué. They never
 call a model. They need GitHub, git 2.38 or newer, and `GITHUB_TOKEN`.
 
 ## Start a release
@@ -143,12 +143,85 @@ How you publish is up to your own workflow. It must
 - do nothing when the tag exists already, because the branch gets another push
   when somebody resolves a conflict on it
 
+`communique release publish`, described below, does the last part of that: it
+publishes the crates and makes a prepared draft public.
+
 [Trusted publishing](https://crates.io/docs/trusted-publishing) on crates.io works
 from a release branch too: it is set up for a repository, a workflow file and an
 optional environment, not for a branch. Keep the name of the workflow file, and
 don't publish on `workflow_run` or `pull_request_target`, which
 [crates.io refuses](https://blog.rust-lang.org/2026/01/21/crates-io-development-update/).
 If you use an environment, its rules have to allow the release branches.
+
+### Publish crates and a draft
+
+`communique release publish` takes a release that is ready and makes it public:
+first the crates on crates.io, then the draft on GitHub. Publishing the draft also
+makes the tag, so there is never a tag without a release.
+
+```sh
+communique release publish release/1.3.0 \
+  --commit "$COMMIT" \
+  --crates crates.txt \
+  --files files.txt \
+  --signer .github/workflows/release.yml@refs/heads/main \
+  --dry-run # check everything, publish nothing
+```
+
+- `--commit` is the full hash of the tested commit. It has to be checked out if there
+  are crates to publish.
+- `--crates` lists the crates and the checksums that they had when they were
+  compiled. Without crates, pass `--no-crates`.
+- `--files` lists the files of the release and their checksums. If the release has
+  none, pass `--no-files`. Then no draft is needed either, only `--notes-file`.
+- `--signer` names the workflow and branch that must have signed the
+  [packslip](https://packslip.dev), if there is one. Without it, any workflow of the
+  repository may have. This needs the `packslip` command.
+
+Both lists have the format of `sha256sum`. An empty list is an error.
+
+**Nothing is published until all of this holds:**
+
+1. The release branch is still at the commit.
+2. The tag doesn't exist yet.
+3. There is one draft for the tag, made for this commit. It has exactly the listed
+   files, and GitHub's own checksums are the listed ones.
+4. The packslip is valid, has the right signer, and names this commit. Every file that it
+   lists is in the release with that checksum. Files that it doesn't list are no error,
+   since some releases have them on purpose. The command prints their names, also when
+   there is no packslip at all.
+5. crates.io doesn't have these versions of the crates with other content.
+6. The crates pack to the listed checksums here too.
+
+**Dependencies never see the token for crates.io.** `cargo publish` normally
+compiles each crate once more, which runs the build scripts of all dependencies.
+Compile the crates in an earlier job without secrets instead:
+
+```sh
+cargo package --workspace --locked
+(cd target/package && sha256sum -- *.crate) > crates.txt
+```
+
+`release publish` packs them again without compiling anything, compares the
+checksums, and uploads with `--no-verify`. Both jobs need the same version of cargo,
+at least 1.90 for more than one crate. List only crates whose version is new. A crate that
+kept its version since an earlier release packs to another checksum, because cargo
+records the commit in it.
+
+**When something fails, repeat the command.** It continues where it stopped:
+
+| Stopped | What is public | The next run |
+|---------|----------------|--------------|
+| Before the first crate | Nothing | Checks everything again |
+| Between two crates | Some crates | Skips the ones that crates.io has with the same checksum |
+| After the crates | All crates | Publishes the draft |
+| After the release | Everything | Changes nothing and succeeds |
+
+If crates.io has one of the versions with another checksum, the command stops, because a
+version can't be published twice.
+
+A version such as `1.3.0-beta.1` becomes a pre-release. For others, GitHub compares
+the versions, so a fix for an old version doesn't become the latest release.
 
 ## Finish it
 

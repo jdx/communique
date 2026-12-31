@@ -25,6 +25,7 @@
 - [`communique changelog guide`](/cli/changelog/guide.md)
 - [`communique release <SUBCOMMAND>`](/cli/release.md)
 - [`communique release start [FLAGS]`](/cli/release/start.md)
+- [`communique release publish <FLAGS> <RELEASE>`](/cli/release/publish.md)
 - [`communique release finish [FLAGS] [VERSION]`](/cli/release/finish.md)
 - [`communique release plan [--json] [VERSION]`](/cli/release/plan.md)
 - [`communique release compare [--json] [--repo <REPO>] <VERSION>`](/cli/release/compare.md)
