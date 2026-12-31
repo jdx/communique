@@ -223,6 +223,17 @@ pub fn touched(
     Ok(commits)
 }
 
+/// The commits on the main line of `head` that deleted something in a directory, the
+/// newest first. A merge isn't one of them.
+pub fn deletions(root: &Path, base: Option<&str>, head: &str, dir: &str) -> Result<Vec<String>> {
+    let without = base.map(|base| format!("^{base}"));
+    let mut args = vec!["log", "--first-parent", "--no-merges", "--no-renames"];
+    args.extend(["--diff-filter=D", "--format=%H", head]);
+    args.extend(without.as_deref());
+    args.extend(["--", dir]);
+    Ok(git(root, &args, None)?.lines().map(String::from).collect())
+}
+
 /// The files that a commit changed. A merge has none.
 pub fn commit_files(root: &Path, commit: &str) -> Result<Vec<String>> {
     let args = [
@@ -293,7 +304,7 @@ pub fn numbers(version: &str) -> Vec<u64> {
 pub fn release_before(root: &Path, head: &str, tag: Option<&str>) -> Result<Option<String>> {
     let args = ["tag", "--merged", head, "--no-contains", head];
     let mut args = args.to_vec();
-    if tag.is_none() {
+    if !tag.is_some_and(|tag| is_tag(root, tag)) {
         // A release of `head` itself leaves nothing for the next one.
         args.truncate(3);
     }

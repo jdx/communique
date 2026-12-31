@@ -13,6 +13,8 @@ use crate::error::{Error, Result};
 
 pub const DIR: &str = "changes/";
 
+pub const CHANGELOG: &str = "CHANGELOG.md";
+
 #[derive(Debug)]
 pub struct File {
     pub path: String,
@@ -109,16 +111,40 @@ pub fn in_commit(root: &Path, commit: &str) -> Result<Vec<File>> {
         .collect()
 }
 
-/// The files of a release. Its commit can delete the ones that it used.
+/// The commits of a release that still had the files, if it deleted the ones that it used.
+/// Its tag can be on the commit that did it, or on a later one.
+pub fn before_cleanup(root: &Path, release: &str) -> Result<Vec<String>> {
+    let parent = |commit: &str| crate::git::verify_ref(root, &format!("{commit}^1")).ok();
+    let mut states: Vec<String> = parent(release).into_iter().collect();
+    let tag = match history::is_tag(root, release) {
+        true => Some(release.to_string()),
+        false => history::release_at(root, release)?,
+    };
+    let Some(tag) = tag else {
+        return Ok(states);
+    };
+    let last = history::release_before(root, release, Some(&tag))?;
+    for commit in history::deletions(root, last.as_deref(), release, DIR)? {
+        // Somebody can also delete a file because its entry was wrong. Only the release
+        // writes the changelog at the same time.
+        let files = history::commit_files(root, &commit)?;
+        if files.iter().any(|file| file == CHANGELOG) {
+            states.extend(parent(&commit).filter(|state| !states.contains(state)));
+            break;
+        }
+    }
+    Ok(states)
+}
+
+/// The files of a release, with those that it used and deleted.
 pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
     let mut files = in_commit(root, commit)?;
-    if let Ok(parent) = crate::git::verify_ref(root, &format!("{commit}^1")) {
-        let kept: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
-        for path in names(root, &parent)? {
-            if !kept.contains(&path) {
+    for state in before_cleanup(root, commit)? {
+        for path in names(root, &state)? {
+            if !files.iter().any(|file| file.path == path) {
                 files.push(File {
                     is_deleted: true,
-                    ..read(root, &parent, &path)?
+                    ..read(root, &state, &path)?
                 });
             }
         }

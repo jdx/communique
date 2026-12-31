@@ -22,6 +22,7 @@
 - [`communique changelog <SUBCOMMAND>`](/cli/changelog.md)
 - [`communique changelog check [FLAGS] [DESCRIPTION]`](/cli/changelog/check.md)
 - [`communique changelog preview [FLAGS] [TO]`](/cli/changelog/preview.md)
+- [`communique changelog write [--from <FROM>] <VERSION>`](/cli/changelog/write.md)
 - [`communique changelog edit <NUMBER>`](/cli/changelog/edit.md)
 - [`communique changelog guide`](/cli/changelog/guide.md)
 - [`communique release <SUBCOMMAND>`](/cli/release.md)

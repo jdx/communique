@@ -1,0 +1,230 @@
+use super::super::preview::preview;
+use super::*;
+use crate::test_helpers::TempRepo;
+
+const OLD: &str = "\
+# Changelog
+
+Everything that changed.
+
+## [Unreleased]
+
+- By hand.
+
+## [1.0.0] - 2026-01-01
+
+- Old.
+";
+
+fn repo() -> TempRepo {
+    let repo = TempRepo::new();
+    repo.write_file("CHANGELOG.md", OLD);
+    repo.commit("feat: start");
+    repo.tag("v1.0.0");
+    repo
+}
+
+fn run(repo: &TempRepo, args: &[&str]) -> String {
+    git(repo.path(), args, None).unwrap()
+}
+
+/// Commit a change of the program.
+fn commit(repo: &TempRepo, message: &str) {
+    let old = std::fs::read_to_string(repo.path().join("code")).unwrap_or_default();
+    repo.write_file("code", &format!("{old}{message}\n"));
+    repo.commit(message);
+}
+
+fn changelog(repo: &TempRepo) -> String {
+    std::fs::read_to_string(repo.path().join(CHANGELOG)).unwrap()
+}
+
+fn error(repo: &TempRepo, version: &str) -> String {
+    write(repo.path(), version, None, None)
+        .unwrap_err()
+        .to_string()
+}
+
+/// A section without its heading, which has the date.
+fn body(section: &str) -> &str {
+    section.split_once('\n').unwrap().1
+}
+
+#[test]
+fn the_section_goes_above_the_last_release() {
+    let repo = repo();
+    commit(
+        &repo,
+        "feat: a (#1)\n\n## Changelog\n\n- Added: `run --watch`.\n",
+    );
+    commit(&repo, "fix: b (#2)");
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    let today = crate::generate::today();
+    let section = format!(
+        "## 1.1.0 - {today}\n\n### Added\n\n- `run --watch`. (#1)\n\n### Fixed\n\n- B (#2)\n"
+    );
+    assert_eq!(written.section, section);
+    let (above, below) = OLD.split_once("## [1.0.0]").unwrap();
+    let expected = format!("{above}{section}\n## [1.0.0]{below}");
+    assert_eq!(changelog(&repo), expected);
+
+    // Again, and with the tag.
+    for version in ["1.1.0", "v1.1.0"] {
+        let again = write(repo.path(), version, None, None).unwrap();
+        assert!(again.preview.is_none());
+        assert_eq!(again.section, section);
+        assert_eq!(changelog(&repo), expected);
+    }
+}
+
+#[test]
+fn a_repository_can_start_without_a_changelog() {
+    let repo = TempRepo::new();
+    commit(&repo, "feat: a (#1)");
+    write(repo.path(), "0.1.0", None, None).unwrap();
+    let text = changelog(&repo);
+    assert!(text.starts_with("# Changelog\n\n## 0.1.0 - "), "{text}");
+    assert!(text.ends_with("\n\n### Added\n\n- A (#1)\n"), "{text}");
+}
+
+#[test]
+fn the_link_has_the_tag() {
+    let github = Repo::github("example/app");
+    for (last, version, tag) in [
+        ("v1.0.0", "1.1.0", "v1.1.0"),
+        ("1.0.0", "1.1.0", "1.1.0"),
+        ("app-v1.0.0", "1.1.0", "app-v1.1.0"),
+        ("cli/v1.0.0", "cli/v1.1.0", "cli/v1.1.0"),
+    ] {
+        let repo = TempRepo::new();
+        commit(&repo, "feat: start");
+        repo.tag(last);
+        commit(&repo, "feat: a (#1)");
+        let written = write(repo.path(), version, None, Some(&github)).unwrap();
+        let link = format!("## [1.1.0](https://github.com/example/app/compare/{last}...{tag}) - ");
+        assert!(written.section.starts_with(&link), "{}", written.section);
+    }
+}
+
+#[test]
+fn a_release_uses_up_the_files() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    commit(&repo, "feat: b (#2)");
+    repo.write_file("changes/README.md", "Entries.\n");
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    repo.write_file("changes/2.md", "None\n");
+    repo.write_file("changes/9.md", "- Added: Not merged yet.\n");
+    repo.write_file("changes/topic.md", "- Fixed: Topic.\n");
+    repo.commit("docs: entries (#3)");
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    assert_eq!(
+        body(&written.section),
+        "\n### Added\n\n- One. (#1)\n\n### Fixed\n\n- Topic. (#3)\n"
+    );
+    assert_eq!(
+        written.deleted,
+        ["changes/1.md", "changes/2.md", "changes/topic.md"]
+    );
+    let left = files::on_disk(repo.path()).unwrap();
+    let left: Vec<&str> = left.iter().map(|file| file.path.as_str()).collect();
+    assert_eq!(left, ["changes/9.md"]);
+    assert!(repo.path().join("changes/README.md").exists());
+}
+
+#[test]
+fn nothing_changes_if_something_is_wrong() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    for version in ["next", "2", "2.0.0-rc.1"] {
+        assert!(error(&repo, version).contains("isn't a finished version"));
+    }
+    assert!(error(&repo, "0.9.0").contains("doesn't come after v1.0.0"));
+
+    // What isn't committed can't be brought back.
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    assert!(error(&repo, "1.1.0").contains("commit or undo the changes of `changes/1.md`"));
+    repo.write_file("changes/1.md", "Added One\n");
+    repo.commit("docs: entries (#2)");
+    assert!(error(&repo, "1.1.0").contains("`changes/1.md` can't be read"));
+
+    git(
+        repo.path(),
+        &["switch", "-q", "-c", "other", "v1.0.0"],
+        None,
+    )
+    .unwrap();
+    commit(&repo, "feat: c (#3)");
+    repo.tag("v1.1.0");
+    git(repo.path(), &["switch", "-q", "-"], None).unwrap();
+    std::fs::remove_file(repo.path().join("changes/1.md")).unwrap();
+    repo.commit("docs: no entries (#4)");
+    assert!(error(&repo, "1.1.0").contains("v1.1.0 is released already"));
+    assert_eq!(changelog(&repo), OLD);
+}
+
+/// Like `release start` and `release finish`, with the tag on the release commit or later.
+#[test]
+fn a_release_still_knows_the_files_that_it_used() {
+    for is_later in [false, true] {
+        let repo = repo();
+        let old = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.1.0\n";
+        commit(&repo, "feat: a (#1)");
+        commit(&repo, "feat: b (#2)");
+        repo.write_file("changes/1.md", old);
+        repo.write_file("changes/topic.md", "- Fixed: Topic.\n");
+        repo.write_file("changes/wrong.md", "- Fixed: Wrong.\n");
+        repo.commit("docs: entries (#3)");
+        std::fs::remove_file(repo.path().join("changes/wrong.md")).unwrap();
+        repo.commit("docs: no such thing (#4)");
+        let main = run(&repo, &["branch", "--show-current"]);
+
+        run(&repo, &["switch", "-q", "-c", "release/1.1.0"]);
+        let written = write(repo.path(), "1.1.0", None, None).unwrap();
+        repo.commit("chore: release v1.1.0");
+        if is_later {
+            repo.write_file("ci", "fixed");
+            repo.commit("ci: fix the release");
+            repo.write_file("ci", "fixed again");
+            repo.commit("ci: fix the release again");
+        }
+        repo.tag("v1.1.0");
+        let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+        assert_eq!(
+            body(&release.markdown(None)),
+            body(&written.section),
+            "later: {is_later}"
+        );
+        assert!(!written.section.contains("Wrong"));
+        assert!(release.problems.is_empty(), "{:?}", release.problems);
+
+        // The next release starts from nothing, and knows what the last one announced.
+        run(&repo, &["switch", "-q", main.trim()]);
+        commit(&repo, "fix: c (#5)");
+        run(
+            &repo,
+            &[
+                "merge",
+                "-q",
+                "--no-ff",
+                "-m",
+                "chore: merge v1.1.0",
+                "release/1.1.0",
+            ],
+        );
+        let next = preview(repo.path(), None, None).unwrap();
+        assert_eq!(body(&next.markdown(None)), "\n### Fixed\n\n- C (#5)\n");
+        assert_eq!(next.removals_due.len(), 1, "later: {is_later}");
+        assert!(next.problems.is_empty(), "{:?}", next.problems);
+
+        write(repo.path(), "1.2.0", None, None).unwrap();
+        repo.commit("chore: release v1.2.0");
+        repo.tag("v1.2.0");
+        let release = preview(repo.path(), Some("v1.2.0"), None).unwrap();
+        assert_eq!(body(&release.markdown(None)), "\n### Fixed\n\n- C (#5)\n");
+        let headings = changelog(&repo);
+        let headings: Vec<&str> = headings.lines().filter(|l| l.starts_with("## ")).collect();
+        assert!(headings[1].starts_with("## 1.2.0 - "), "{headings:?}");
+        assert!(headings[2].starts_with("## 1.1.0 - "), "{headings:?}");
+    }
+}

@@ -53,13 +53,10 @@ NEXT=$next awk '!done && /^version = "/ { print "version = \"" ENVIRON["NEXT"] "
 mv Cargo.toml.new Cargo.toml
 cargo update --workspace --quiet
 
-entry=$(git cliff --tag "v$next" --strip all "$previous..HEAD" | sed "s|/compare/PREVIOUS\.\.\.|/compare/$previous...|")
-# Newest first, after the introduction and the section without a release.
-ENTRY=$entry awk '!done && /^## \[[0-9]/ { print ENVIRON["ENTRY"] "\n"; done = 1 } { print }' CHANGELOG.md >CHANGELOG.md.new
-mv CHANGELOG.md.new CHANGELOG.md
-grep -Fq "## [$next]" CHANGELOG.md
+# The one from this commit, because the installed one can be older.
+mise run build
+target/debug/communique changelog write "$next" >"$COMMUNIQUE_NOTES_FILE"
 
 mise run render
 
 printf '%s\n' "$next" >"$COMMUNIQUE_VERSION_FILE"
-printf '%s\n' "$entry" >"$COMMUNIQUE_NOTES_FILE"

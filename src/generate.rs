@@ -841,7 +841,7 @@ fn split_changelog(content: &str, max_versions: usize) -> (&str, &str) {
 }
 
 /// Returns today's date as YYYY-MM-DD using std only.
-fn today_iso() -> String {
+pub fn today() -> String {
     // Use UNIX_EPOCH + SystemTime to get days, then Hinnant civil_from_days
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -958,6 +958,14 @@ fn find_version_section_start(contents: &str, version: &str) -> Option<usize> {
                 .map(|header| header.strip_prefix('v').unwrap_or(header) == version)
                 .unwrap_or(false)
         })
+        .map(|(start, _)| start)
+}
+
+/// Where the first version of a changelog starts, which is the newest one.
+pub fn find_version_header(contents: &str) -> Option<usize> {
+    let mut lines = contents.lines_with_offset();
+    lines
+        .find(|(_, line)| is_version_header(line))
         .map(|(start, _)| start)
 }
 
@@ -1083,7 +1091,7 @@ fn repair_changelog_section_boundaries(content: &str) -> String {
 fn read_changelog_entry(repo_root: &Path, tag: &str) -> Option<String> {
     read_changelog_entry_at(&repo_root.join("CHANGELOG.md"), tag)
 }
-fn read_changelog_entry_at(path: &Path, tag: &str) -> Option<String> {
+pub fn read_changelog_entry_at(path: &Path, tag: &str) -> Option<String> {
     let contents = xx::file::read_to_string(path).ok()?;
 
     let start = find_version_section_start(&contents, tag)?;
@@ -1229,7 +1237,7 @@ async fn update_changelog(
     let existing = xx::file::read_to_string(&changelog_path)
         .unwrap_or_else(|_| "# Changelog\n\n## [Unreleased]\n".to_string());
 
-    let date = today_iso();
+    let date = today();
     let release_url = ctx.repo.release_url(&ctx.tag);
 
     let content =
@@ -3739,8 +3747,8 @@ mod tests {
     }
 
     #[test]
-    fn test_today_iso() {
-        let date = today_iso();
+    fn test_today() {
+        let date = today();
         // Should be YYYY-MM-DD format
         assert_eq!(date.len(), 10);
         assert_eq!(date.as_bytes()[4], b'-');

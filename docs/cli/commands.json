@@ -811,6 +811,74 @@
             "examples": [],
             "headings": []
           },
+          "write": {
+            "full_cmd": [
+              "changelog",
+              "write"
+            ],
+            "usage": "changelog write [--from <FROM>] <VERSION>",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "VERSION",
+                "usage": "<VERSION>",
+                "help": "Version of the release such as 1.2.3, or its tag. A version gets the same prefix as the last tag, or v",
+                "help_first_line": "Version of the release such as 1.2.3, or its tag. A version gets the same prefix as the last tag, or v",
+                "required": true,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "from",
+                "usage": "--from <FROM>",
+                "help": "Release before it, as a tag or another git reference (default: the last one that HEAD contains)",
+                "help_first_line": "Release before it, as a tag or another git reference (default: the last one that HEAD contains)",
+                "short": [],
+                "long": [
+                  "from"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "FROM",
+                  "usage": "<FROM>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "write",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Write the section of a new release into CHANGELOG.md",
+            "help_long": "Write the section of a new release into CHANGELOG.md\n\nPuts what `changelog preview` shows below an [Unreleased] section, or at the top, and deletes the files in changes/ that it used. Commits nothing. Prints the section, also if the changelog has it already. Then nothing changes.",
+            "name": "write",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
           "edit": {
             "full_cmd": [
               "changelog",

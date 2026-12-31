@@ -36,8 +36,6 @@ hk = { version = "latest", minimum_release_age = "0s" }
 pkl = "latest"
 arbitre = { version = "latest", minimum_release_age = "0s" }
 ripgrep = "latest"
-# Writes the changelog of a release.
-git-cliff = "latest"
 "github:rustsec/rustsec" = { version = "cargo-audit/v0.23.0", bin = "cargo-audit" }
 
 # Update pull requests, opened by .github/workflows/dependency-updates.yml. Their

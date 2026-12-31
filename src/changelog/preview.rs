@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::iter;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -68,6 +69,9 @@ pub struct Preview {
     pub left_out: Vec<LeftOut>,
     pub removals_due: Vec<DueRemoval>,
     pub problems: Vec<String>,
+    /// Files for changes that aren't here yet.
+    #[serde(skip)]
+    pub unused: Vec<String>,
 }
 
 /// What a commit says about itself.
@@ -236,7 +240,7 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
         }
     };
     let files = match (tag, to) {
-        (Some(_), _) => files::in_release(root, &head)?,
+        (Some(tag), _) => files::in_release(root, tag)?,
         // What isn't committed yet shows up too, so that people can try it.
         (None, "HEAD") => files::on_disk(root)?,
         _ => files::in_commit(root, &head)?,
@@ -253,6 +257,7 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
         left_out: Vec::new(),
         removals_due: Vec::new(),
         problems: Vec::new(),
+        unused: Vec::new(),
     };
     let date = history::commit_date(root, &head)?;
     let files = preview.assign(root, &changes, files, base.as_deref(), &head)?;
@@ -513,10 +518,9 @@ fn is_withdrawn_in(
             if has_file(merge.as_ref().unwrap_or(revert))? {
                 continue;
             }
-            let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
             let mut is_left = false;
-            for state in [Some(release), before.as_deref()].into_iter().flatten() {
-                is_left = is_left || history::contains(root, state, revert)? && has_file(state)?;
+            for state in iter::once(release.into()).chain(files::before_cleanup(root, release)?) {
+                is_left = is_left || history::contains(root, &state, revert)? && has_file(&state)?;
             }
             if !is_left {
                 return Ok(true);
@@ -603,6 +607,7 @@ impl Preview {
                     self.problems.push(format!(
                         "`{path}` isn't used, because #{number} isn't one of these changes."
                     ));
+                    self.unused.push(path.clone());
                 }
                 continue;
             }
@@ -611,10 +616,9 @@ impl Preview {
                 .iter()
                 .filter(|_| !is_new(&file))
                 .find(|(_, files)| files.iter().any(|(status, p)| *status == 'A' && p == path));
-            if added.is_none() && !is_new(&file) && old.contains(path) {
-                if file.is_deleted {
-                    continue;
-                }
+            if added.is_none() && file.is_deleted {
+                // It was left from an earlier release.
+            } else if added.is_none() && !is_new(&file) && old.contains(path) {
                 self.problems.push(format!(
                     "`{path}` can be deleted: it belongs to {}. Correct the section of that release \
                      in the changelog instead.",
@@ -1023,7 +1027,7 @@ impl Preview {
         Ok(())
     }
 
-    fn notes(&self, explain: bool) -> Vec<String> {
+    pub fn notes(&self, explain: bool) -> Vec<String> {
         let mut notes: Vec<String> = self
             .problems
             .iter()

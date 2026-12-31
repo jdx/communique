@@ -16,3 +16,4 @@ None of the commands calls a model or needs a token.
 - [`communique changelog edit <NUMBER>`](/cli/changelog/edit.md)
 - [`communique changelog guide`](/cli/changelog/guide.md)
 - [`communique changelog preview [FLAGS] [TO]`](/cli/changelog/preview.md)
+- [`communique changelog write [--from <FROM>] <VERSION>`](/cli/changelog/write.md)

@@ -8,6 +8,7 @@ mod entry;
 mod files;
 mod history;
 mod preview;
+mod write;
 
 use std::io::Read;
 use std::path::{Path, PathBuf};
@@ -20,6 +21,7 @@ use crate::error::{Error, Result};
 use entry::{Entry, Kind, Section, Source};
 pub use files::edit;
 pub use preview::preview;
+pub use write::write;
 
 /// The skill for agents is also the guide for everybody else.
 const SKILL: &str = include_str!("../../skills/communique-pr/SKILL.md");
