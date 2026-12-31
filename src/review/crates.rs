@@ -241,6 +241,50 @@ fn in_lock_file(text: String) -> Finding {
     }
 }
 
+/// Folders that cargo doesn't compile in a dependency.
+const NOT_BUILT: [&str; 3] = ["tests", "benches", "examples"];
+
+fn is_not_built(path: &str) -> bool {
+    NOT_BUILT.contains(&path.split('/').next().unwrap_or_default())
+}
+
+/// Whether a crate could use its tests, benchmarks or examples for something
+/// else. To include one, or read it in the build script, its code has to name
+/// the folder.
+fn uses_tests(files: &BTreeMap<String, Vec<u8>>) -> bool {
+    #[derive(Default, Deserialize)]
+    struct Target {
+        build: Option<toml::Value>,
+        path: Option<String>,
+    }
+    #[derive(Deserialize)]
+    struct Manifest {
+        #[serde(default)]
+        package: Target,
+        #[serde(default)]
+        lib: Target,
+    }
+    // The manifest also lists the tests, so only what is built counts there.
+    let manifest = files
+        .get("Cargo.toml")
+        .map(|text| String::from_utf8_lossy(text));
+    let Some(Ok(manifest)) = manifest.map(|text| toml::from_str::<Manifest>(&text)) else {
+        return true;
+    };
+    let built = manifest.package.build.map(|build| build.to_string());
+    let names_folder = |text: &str| {
+        NOT_BUILT.iter().any(|folder| {
+            text.contains(&format!("{folder}/")) || text.contains(&format!("\"{folder}\""))
+        })
+    };
+    built.is_some_and(|build| names_folder(&build))
+        || manifest.lib.path.is_some_and(|path| names_folder(&path))
+        || files
+            .iter()
+            .filter(|(path, _)| path.ends_with(".rs") && !is_not_built(path))
+            .any(|(_, text)| names_folder(&String::from_utf8_lossy(text)))
+}
+
 /// The content of an archive.
 struct Files {
     files: BTreeMap<String, Vec<u8>>,
@@ -263,7 +307,11 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
         found.unread.push(format!("{path} ({reason})"));
     }
     let mut old = old.map(|old| old.files).unwrap_or_default();
+    let skip_tests = !uses_tests(&new.files);
     for (path, new) in &new.files {
+        if skip_tests && is_not_built(path) {
+            continue;
+        }
         let old = old.remove(path);
         if old.as_ref() == Some(new) || (path == "Cargo.lock" && new.starts_with(LOCK_FILE)) {
             continue;

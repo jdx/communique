@@ -248,3 +248,31 @@ fn names_from_the_lock_file_cannot_leave_the_address() {
     locked.version = "../../x".into();
     assert!(locked.package().is_none());
 }
+
+#[tokio::test]
+async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
+    let read = async |manifest: &str, code: &str| {
+        let server = MockServer::start().await;
+        let content = archive(&[
+            ("a-1.0.0/Cargo.toml", Regular, manifest.as_bytes()),
+            ("a-1.0.0/src/lib.rs", Regular, code.as_bytes()),
+            ("a-1.0.0/tests/data.rs", Regular, b"x\n"),
+            ("a-1.0.0/tests/data.bin", Regular, b"\0"),
+        ]);
+        let a = package("a", "1.0.0", &content);
+        serve(&server, &a, content).await;
+        let found = review(&server, &lock(&[]), &lock(&[(&a, CRATES_IO)])).await;
+        assert_eq!(found.packages[0].incomplete, found.items.len() == 3);
+        found.items.len()
+    };
+    let list = "[[test]]\nname = \"data\"\npath = \"tests/data.rs\"\n";
+    assert_eq!(read(list, "fn a() {}\n").await, 2);
+    assert_eq!(read("", "include!(\"../tests/data.rs\");\n").await, 3);
+    assert_eq!(read("", "path.join(\"tests\");\n").await, 3);
+    assert_eq!(read("[lib]\npath = \"tests/data.rs\"\n", "\n").await, 3);
+    assert_eq!(
+        read("[package]\nbuild = \"tests/data.rs\"\n", "\n").await,
+        3
+    );
+    assert_eq!(read("not a manifest", "\n").await, 3);
+}

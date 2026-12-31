@@ -42,7 +42,14 @@ built, run or written to your disk. Two things are reported without the model:
 
 A dependency only counts as read if all of its files were read. So a crate with an image or a
 compiled library is always in "Not read", with the names of those files. Its other files are
-still read. The `Cargo.lock` inside of a crate is left out, because it has no effect there.
+still read.
+
+Two things in a crate are left out, because Cargo doesn't use them in a dependency:
+
+- its `Cargo.lock`
+- its folders `tests`, `benches` and `examples`, unless the code of the crate names one of them.
+  Test data has hidden malware before, so the review reads all of it as soon as the crate could
+  use it
 
 ## The report
 
