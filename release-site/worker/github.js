@@ -82,6 +82,8 @@ export class GitHub {
   /** Every repository where the App is installed in one of the listed accounts, by its number. */
   async repositories() {
     if (this.known && this.now() - this.known.at < MINUTE) return this.known.repositories;
+    // What is installed while this reads may be missing.
+    const at = this.now();
     const login = await this.login();
     const listed = accounts(this.env);
     const installations = await this.pages("the installations", "/app/installations", login, (page) => page);
@@ -101,7 +103,7 @@ export class GitHub {
         repositories.set(one.id, { id: one.id, name: one.full_name, installation: id });
       }
     }));
-    this.known = { at: this.now(), repositories };
+    this.known = { at, repositories };
     return repositories;
   }
 

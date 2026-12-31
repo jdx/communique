@@ -60,11 +60,12 @@
     const ticked = boxes.filter((box) => box.checked);
     const has = (name) => ticked.some((box) => name in box.dataset);
     const missing = ticked.filter((box) => box.dataset.reviewed !== "true").length;
+    const most = Number(dock.dataset.most), many = ticked.length > most;
     const n = ticked.length > 1 ? ` ${ticked.length}` : "";
     for (const button of dock.querySelectorAll("button")) {
       const { action } = button.dataset;
       const over = has("over");
-      button.disabled = !ticked.length || (action !== "reject" && has("problem"));
+      button.disabled = !ticked.length || many || (action !== "reject" && has("problem"));
       if (action === "confirm") button.hidden = missing > 0 || over;
       if (action === "confirm-unreviewed") button.hidden = missing === 0 || over;
       button.textContent = {
@@ -73,7 +74,7 @@
         reject: over ? "End the confirmation" : `Reject${n}`,
       }[action];
     }
-    if (boxes.some((box) => !box.hidden)) say(`${ticked.length} of ${boxes.length} selected`);
+    if (boxes.some((box) => !box.hidden)) say(`${ticked.length} of ${boxes.length} selected${many ? `. Select at most ${most}` : ""}`, many);
   }
 
   const JOBS = { approved: "goes on", rejected: "is refused", gone: "doesn't wait for this anymore" };

@@ -4,6 +4,9 @@
 /** How long a confirmation lets further jobs through. */
 export const DAY = 24 * 60 * 60 * 1000;
 
+/** How many releases one passkey prompt can be about. */
+export const MOST = 50;
+
 export const isCommit = (value) => typeof value === "string" && /^[0-9a-f]{40}$/.test(value);
 
 /** `release/1.2.3`, `v1.2.3` and `1.2.3` name the same release. */
