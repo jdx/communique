@@ -191,7 +191,7 @@ jobs:
           name: archive-${{ matrix.target }}
           path: dist/*
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 35 # a release can wait 30 days for its confirmation
 
   completions:
     name: CLI specification and completions
@@ -257,11 +257,14 @@ jobs:
             communique.fish
             communique.powershell
           if-no-files-found: error
-          retention-days: 14
+          retention-days: 35 # a release can wait 30 days for its confirmation
 
+  # Waits until the maintainer confirms this commit on the release site. Installers
+  # trust what is signed here, so nothing that was rejected may get a packslip.
   packslip:
     name: Draft and packslip
     needs: [build, completions]
+    environment: release
     runs-on: ubuntu-latest
     timeout-minutes: 30
     permissions:

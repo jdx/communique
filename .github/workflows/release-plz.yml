@@ -1,4 +1,5 @@
-# Tests the commit of a release branch, publishes it and merges it back into main.
+# Tests the commit of a release branch, publishes it once the maintainer has
+# confirmed it on the release site, and merges it back into main.
 # start-release.yml makes the branch and starts this. release.yml makes the files.
 #
 # This runs on main, not on the release branch. mise's registry accepts only what
@@ -11,6 +12,11 @@
 # crate, and what is out already isn't published twice. After a push to the
 # release branch, start a new run. Once the tag exists, a run only merges the
 # release back.
+#
+# If the release site itself is broken, an administrator can still publish the
+# version that repairs it: turn off the site's rule in the environment `release`,
+# start this by hand with `without-site`, and turn the rule on again afterwards.
+# `without-site` alone skips nothing: the environment still asks.
 name: Publish release
 
 on:
@@ -20,9 +26,15 @@ on:
         description: Release branch, such as release/1.14.2
         required: true
         type: string
+      without-site:
+        description: Send nothing to the release site, because it is broken. Its rule in the environment has to be off too
+        type: boolean
+        default: false
 
 permissions: {}
 
+# A run that waits for its confirmation holds this. Reject it there to let a
+# newer one through.
 concurrency:
   group: publish-release
   cancel-in-progress: false
@@ -30,46 +42,32 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
+  # Without an address, the actions send nothing.
+  RELEASE_SITE: ${{ !inputs.without-site && 'https://releases.jdx.dev' || '' }}
 
 jobs:
   # Resolving a conflict pushes to the branch again, after the release is out.
   # That push only runs the tests and then merges the release back.
+  #
+  # This also tells the release site which commit this run publishes. All later
+  # jobs use it.
   plan:
     if: github.repository == 'jdx/communique' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     timeout-minutes: 5
     permissions:
       contents: read
+      id-token: write # signs in to the release site
     outputs:
-      tag: ${{ steps.plan.outputs.tag }}
-      commit: ${{ steps.plan.outputs.commit }}
-      publish: ${{ steps.plan.outputs.publish }}
+      tag: ${{ steps.release.outputs.tag }}
+      commit: ${{ steps.release.outputs.commit }}
+      publish: ${{ steps.release.outputs.publish }}
     steps:
-      - id: plan
-        env:
-          GH_TOKEN: ${{ github.token }}
-          BRANCH: ${{ inputs.branch }}
-        run: |
-          if [[ ! $BRANCH =~ ^release/[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
-            echo "::error::not a release branch: $BRANCH"
-            exit 1
-          fi
-          tag="v${BRANCH#release/}"
-          commit=$(gh api "repos/$GITHUB_REPOSITORY/git/ref/heads/$BRANCH" --jq .object.sha)
-          publish=true
-          tags=$(gh api "repos/$GITHUB_REPOSITORY/git/matching-refs/tags/$tag" --jq '.[].ref')
-          if grep -qxF "refs/tags/$tag" <<<"$tags"; then
-            publish=false
-          else
-            # Only publish what `communique release start` made. It couldn't be
-            # merged back otherwise.
-            message=$(gh api "repos/$GITHUB_REPOSITORY/commits/$commit" --jq .commit.message)
-            if ! grep -q '^Release-source: ' <<<"$message"; then
-              echo "::error::$commit wasn't made by start-release. Merge the change into main and start the release again, with replace"
-              exit 1
-            fi
-          fi
-          printf 'tag=%s\ncommit=%s\npublish=%s\n' "$tag" "$commit" "$publish" | tee -a "$GITHUB_OUTPUT"
+      - uses: $/release-commit
+        id: release
+        with:
+          branch: ${{ inputs.branch }}
+          site: ${{ env.RELEASE_SITE }}
 
   test:
     needs: plan
@@ -81,6 +79,8 @@ jobs:
       trusted: ${{ github.actor == 'jdx' || github.actor == 'github-actions[bot]' }}
       ref: ${{ needs.plan.outputs.commit }}
 
+  # Builds the files, and then waits in the environment `release` before it signs
+  # the packslip.
   assets:
     name: Assets
     needs: [plan, test]
@@ -137,7 +137,7 @@ jobs:
     timeout-minutes: 30
     permissions:
       contents: read
-      id-token: write # signs in to Claude
+      id-token: write # signs in to Claude and to the release site
       issues: read
       pull-requests: read
     steps:
@@ -148,14 +148,38 @@ jobs:
           tag: ${{ needs.plan.outputs.tag }}
           commit: ${{ needs.plan.outputs.commit }}
           footer: .github/release-footer.md
+          site: ${{ env.RELEASE_SITE }}
         env:
           # The rule only accepts this workflow file on main.
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+
+  # Looks for obvious malware and shows its report on the release site, never in
+  # this log. It only informs, so nothing waits for it.
+  review:
+    name: Review
+    needs: [plan, test]
+    if: needs.plan.outputs.publish == 'true' && !inputs.without-site
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    permissions:
+      contents: read
+      id-token: write # signs in to Claude and to the release site
+    steps:
+      - uses: $/release-review
+        with:
+          commit: ${{ needs.plan.outputs.commit }}
+          site: ${{ env.RELEASE_SITE }}
+          max-cost: "5"
+        env:
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
 
   publish:
     name: Publish
     needs: [plan, test, assets, crate, notes]
+    # The confirmation that let the packslip be signed also counts here, for a day.
+    environment: release
     # Shared with start-release, so that this release isn't replaced meanwhile.
     concurrency:
       group: release-branch
