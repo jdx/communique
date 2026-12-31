@@ -3,7 +3,7 @@
 The release site is a small web page that asks you before a release goes out. A job that
 publishes waits until you have confirmed its release with a passkey, for example on your
 phone. Someone who can push to your repository, or who has stolen a token of yours, can't
-confirm it. [What it can't do](#what-it-can-t-do) names what it doesn't protect against.
+confirm it. [What it can't do](#limits) names what it doesn't protect against.
 
 It runs as a [Cloudflare Worker](https://developers.cloudflare.com/workers/) in your own
 account. Its source is in
@@ -21,7 +21,7 @@ For each release that waits, the site shows:
 
 You can confirm or reject several at once.
 
-<img src="/release-site.png" alt="The list on a phone, with made-up data. Three releases wait. example/widget 3.8.0 changes a workflow and a release script, has a new dependency, a commit without a pull request and a finding, so it isn't ticked." width="390">
+<img src="./release-site.png" alt="The list on a phone, with made-up data. Three releases wait. example/widget 3.8.0 changes a workflow and a release script, has a new dependency, a commit without a pull request and a finding, so it isn't ticked." width="390">
 
 ## What you need
 
@@ -410,7 +410,7 @@ show reports.
 | `PASSKEY` | Secret. The line that `enroll` prints |
 | `STATUS_KEY` | Optional secret for `/api/v1/waiting` |
 
-## What it can't do
+## Limits
 
 - **It trusts your Cloudflare account and the App's key.** Whoever can change the Worker,
   its secrets or its Access application can let jobs through.
