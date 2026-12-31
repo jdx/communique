@@ -313,17 +313,21 @@ test("a tag with hidden characters can be rejected", async () => {
   assert.equal((await site.decide("reject", { shown })).status, 200);
 });
 
-test("changes that are too long are left out, and the packages stay", async () => {
+// The second one is only too long in bytes.
+for (const [kind, patch] of [["long", "+".repeat(19_000)], ["wide", "字".repeat(10_000)]]) test(`${kind} changes that are too long are left out, and the packages stay`, async () => {
   await state();
   await site.hub((hub) => {
     const [widget] = hub.repositories;
     const many = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`.github/workflows/${i}.yml`, `${i}`]));
     Object.assign(widget.trees[R], many);
-    widget.compare[`${LAST}...${R}`].patches = Object.fromEntries(Object.keys(many).map((path) => [path, "+".repeat(19_000)]));
+    widget.compare[`${LAST}...${R}`].patches = Object.fromEntries(Object.keys(many).map((path) => [path, patch]));
   });
   await site.job("/api/v1/reports", review());
   assert.equal((await site.decide("confirm")).status, 200);
   assert.equal((await site.test("sql", ["SELECT * FROM vetted"])).length, 1);
+  // The local database would take more than the 2 MB of the real one.
+  const [{ size }] = await site.test("sql", ["SELECT MAX(LENGTH(CAST(text AS BLOB))) AS size FROM details"]);
+  assert.ok(size < 2_000_000, `${size} bytes`);
 });
 
 test("a review has to be finished for a confirmation with one", async () => {
