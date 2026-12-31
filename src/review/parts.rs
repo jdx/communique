@@ -15,6 +15,8 @@ use crate::error::{Error, Result};
 const MAX_PART: usize = 150_000;
 /// The list of all changed files, which every question has.
 const MAX_NAMES: usize = 15_000;
+/// How long a marker is.
+pub const MARKER: usize = 32;
 
 pub const SYSTEM: &str = "\
 You are the last check before a program is released. You read everything that changed since the \
@@ -191,8 +193,9 @@ impl Part<'_> {
         self.pieces.iter().map(|piece| piece.item)
     }
 
-    pub fn len(&self) -> usize {
-        self.pieces.iter().map(|piece| piece.text.len()).sum()
+    /// How long the whole question is.
+    pub fn len(&self, items: &[Item], overview: &str) -> usize {
+        SYSTEM.len() + self.question(items, overview, &"0".repeat(MARKER)).len()
     }
 
     /// `marker` has to be new for each question, so that the material can't
