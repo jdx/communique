@@ -478,6 +478,7 @@ async fn an_unmerged_release_is_found_when_its_tag_is_on_a_later_commit() {
     for message in ["checksums", "checksums\n\nRelease-source: {release}"] {
         let f = Fixture::new().await;
         let tagged = published_with_a_second_commit(&f, message).await;
+        git(&f.work(), &["config", "grep.patternType", "fixed"]);
         let newer = f.merge("b.txt", "b");
         f.check(&newer, Some("success")).await;
 

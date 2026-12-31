@@ -291,9 +291,10 @@ impl ReleaseRepo {
             return Ok(None);
         }
         // One call for all of them: a maintenance branch can have a long history.
-        let grep = format!("--grep=^{SOURCE_TRAILER}: ");
+        // As plain text, since `grep.patternType` can change what a pattern means.
+        let grep = format!("--grep={SOURCE_TRAILER}: ");
         let not_base = format!("^{base}");
-        let mut args = vec!["--first-parent", grep.as_str(), commit];
+        let mut args = vec!["--first-parent", "--fixed-strings", grep.as_str(), commit];
         if own.is_empty() {
             args.push(&not_base);
         }
