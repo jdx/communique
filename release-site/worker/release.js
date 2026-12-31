@@ -157,6 +157,8 @@ export async function details(github, repository, subject, base) {
   const gaps = [];
   const after = await files(github, repository, commit);
   const now = await locked(github, repository, after, gaps);
+  // Only what is missing from this release counts here, not what comes after.
+  const complete = !gaps.length;
   const before = base ? await files(github, repository, base.commit) : new Map();
   const past = base ? await history(github, repository, base.commit, commit) : null;
   const brought = past && await pulls(github, repository, past.commits, commit, gaps);
@@ -194,6 +196,7 @@ export async function details(github, repository, subject, base) {
     setup,
     packages: {
       ...changed(base ? await locked(github, repository, before, gaps) : [], now),
+      complete,
       all: now.filter(({ source }) => source),
       own: now.filter(({ source }) => !source).map(({ name, version }) => ({ name, version })),
     },

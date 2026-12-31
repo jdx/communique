@@ -536,8 +536,8 @@ test("a job that GitHub doesn't list by environment is still found", async () =>
 test("a confirmed review puts versions on the list, and the next one skips them", async () => {
   await state();
   const before = await site.job(`/api/v1/releases/${R}`);
-  assert.deepEqual(before, { status: 200, name: "1.2.3", commit: R, base: { name: "1.2.2", commit: LAST },
-    packages: [{ name: "alpha", version: "1.1.0", checksum: checksum("alpha", "1.1.0") }] });
+  assert.deepEqual(before, { status: 200, name: "1.2.3", commit: R, base: { name: "1.2.2", commit: LAST, kind: "published" },
+    complete: true, packages: [{ name: "alpha", version: "1.1.0", checksum: checksum("alpha", "1.1.0") }] });
   assert.equal((await site.job(`/api/v1/releases/${OTHER}`)).status, 403);
   // A version that isn't in the release doesn't get on the list, whatever the report says.
   const more = [{ name: "evil", version: "6.6.6", checksum: "0".repeat(64) }, { name: "alpha", version: "1.1.0", checksum: "f".repeat(64) }];
@@ -549,12 +549,28 @@ test("a confirmed review puts versions on the list, and the next one skips them"
   await site.hub((hub) => { hub.repositories[0].refs["heads/release/1.2.4"] = OTHER; });
   await state({ run_id: "8" }, { commit: OTHER, ref: "refs/heads/release/1.2.4" });
   const next = await site.job(`/api/v1/releases/${OTHER}`, undefined, { run_id: "8" });
-  assert.deepEqual(next.base, { name: "1.2.3", commit: R });
+  assert.deepEqual(next.base, { name: "1.2.3", commit: R, kind: "confirmed" });
   assert.deepEqual(next.packages.map(({ name }) => name), ["fresh"]);
   // Taken off, it has to be read again, and the page names the releases with it.
   await site.post("/vetted/take-off", { name: "alpha", version: "1.1.0", checksum: checksum("alpha", "1.1.0") });
   assert.match((await site.look("/vetted?search=alp")).html, /Releases that you confirmed with it: <b>example\/widget 1\.2\.3/);
   assert.match((await site.look()).html, /Contains <b>alpha 1\.1\.0<\/b>, which you took off/);
+});
+
+test("a job learns that a lock file of the release wasn't read", async () => {
+  const complete = async (change) => {
+    await site.hub((hub) => change(hub.repositories[0].trees));
+    // What was read of a commit is kept, because a commit doesn't change.
+    await site.test("sql", ["DELETE FROM details"]);
+    return (await site.job(`/api/v1/releases/${R}`)).complete;
+  };
+  await state();
+  assert.equal(await complete((trees) => { trees[LAST]["old/Cargo.lock"] = "broken"; }), true);
+  assert.equal(await complete((trees) => { trees[R]["hidden/Cargo.lock"] = "broken"; }), false);
+  assert.equal(await complete((trees) => { delete trees[R]["hidden/Cargo.lock"]; }), true);
+  assert.equal(await complete((trees) => {
+    for (let i = 0; i < 30; i++) trees[R][`${i}/Cargo.lock`] = trees[R]["Cargo.lock"];
+  }), false);
 });
 
 test("without a review, no version gets on the list", async () => {
