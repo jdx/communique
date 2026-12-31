@@ -1,4 +1,4 @@
-min_version = "2026.9.7"
+min_version = "2026.12.22"
 
 [env]
 _.path = "target/debug"
@@ -40,43 +40,10 @@ ripgrep = "latest"
 git-cliff = "latest"
 "github:rustsec/rustsec" = { version = "cargo-audit/v0.23.0", bin = "cargo-audit" }
 
-# Update pull requests, opened by .github/workflows/dependency-updates.yml.
+# Update pull requests, opened by .github/workflows/dependency-updates.yml. Their
+# rules are the ones jdx's repositories share; groups added here come first.
 [upgrade_prs]
-minimum_release_age = "7d"
-
-[upgrade_prs.groups.tools]
-tools = ["*"]
-bump = true
-automerge = true
-
-# Crates jdx releases need no waiting period. This group also runs daily.
-[upgrade_prs.groups.cargo-jdx]
-cargo = ["*"]
-source_urls = ["https://github.com/jdx/*"]
-bump = true
-breaking = "separate"
-minimum_release_age = "0s"
-automerge = true
-
-[upgrade_prs.groups.cargo]
-cargo = ["*"]
-bump = true
-breaking = "separate"
-automerge = true
-
-[upgrade_prs.groups.docs]
-dir = "docs"
-npm = ["*"]
-bump = true
-breaking = "separate"
-automerge = true
-
-[upgrade_prs.groups.github-actions]
-github-actions = ["*"]
-age_exclude = ["jdx/workflows"]
-bump = true
-breaking = "separate"
-automerge = true
+extends = "git::https://github.com/jdx/workflows.git//upgrade-prs.toml"
 
 [wrappers.cargo]
 command = "mbx"

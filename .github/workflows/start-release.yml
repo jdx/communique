@@ -54,6 +54,8 @@ jobs:
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         if: steps.due.outputs.due == 'true'
         with:
+          # mise.toml needs it, and the newest release waits out a day.
+          min_version: 2026.12.22
           cache: false
       # GitHub starts no workflows for what the built-in token pushes.
       - uses: jdx/communique/release-start@dd02d6a4bfed3d703be1490f5b63f1dca68d43b8 # v1.14.0
