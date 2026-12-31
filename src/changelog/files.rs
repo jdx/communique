@@ -292,7 +292,7 @@ fn describing(root: &Path, commit: &Commit) -> Result<Vec<String>> {
     let added = added(root, "HEAD\n")?;
     let files = on_disk(root)?.into_iter().filter(|file| {
         let added = added.iter().find(|added| added.path == file.path);
-        file.number.is_none() && added.is_some_and(|added| commits.contains(&added.commit))
+        !is_only_digits(&file.path) && added.is_some_and(|added| commits.contains(&added.commit))
     });
     Ok(files.map(|file| file.path).collect())
 }

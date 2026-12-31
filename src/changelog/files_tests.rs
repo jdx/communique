@@ -868,4 +868,10 @@ fn a_number_has_only_one_name() {
     assert_eq!(errors(&report).len(), 1, "{report:?}");
     assert!(errors(&report)[0].contains("without zeros in front"));
     assert_eq!(edit(repo.path(), "1").unwrap().path, "changes/1.md");
+
+    // One with a wrong name has no entries that count, also not for its own pull request.
+    repo.write_file("changes/003.md", "- Added: Wrong.\n");
+    commit(&repo, "feat: b (#3)");
+    let done = edit(repo.path(), "3").unwrap();
+    assert_eq!((done.path.as_str(), done.existed), ("changes/3.md", false));
 }
