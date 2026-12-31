@@ -478,6 +478,7 @@ async fn an_unmerged_release_is_found_when_its_tag_is_on_a_later_commit() {
     for message in ["checksums", "checksums\n\nRelease-source: {release}"] {
         let f = Fixture::new().await;
         let tagged = published_with_a_second_commit(&f, message).await;
+        let source = git(&f.origin(), &["rev-parse", &format!("{tagged}~2")]);
         git(&f.work(), &["config", "grep.patternType", "fixed"]);
         let newer = f.merge("b.txt", "b");
         f.check(&newer, Some("success")).await;
@@ -494,6 +495,7 @@ async fn an_unmerged_release_is_found_when_its_tag_is_on_a_later_commit() {
             let outcome = finish(&f.context().await, &opts).await.unwrap();
             assert_eq!(outcome.status, Status::DryRun);
             assert_eq!(outcome.commit.as_deref(), Some(tagged.as_str()));
+            assert_eq!(outcome.source.as_deref(), Some(source.as_str()));
         }
 
         // Naming it again after the merge is no error.
@@ -506,6 +508,7 @@ async fn an_unmerged_release_is_found_when_its_tag_is_on_a_later_commit() {
         };
         let outcome = finish(&f.context().await, &opts).await.unwrap();
         assert_eq!(outcome.status, Status::AlreadyMerged);
+        assert_eq!(outcome.source.as_deref(), Some(source.as_str()));
     }
 }
 

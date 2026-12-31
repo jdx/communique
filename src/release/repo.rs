@@ -273,12 +273,6 @@ impl ReleaseRepo {
     /// of the commits next to `base` was made by `release start`.
     pub fn published_source(&self, commit: &str, base: &str) -> Result<Option<String>> {
         let base = self.base_ref(base);
-        // The usual case, also when the base was fast-forwarded to the release.
-        if let Some(source) = self.release_source(commit)?
-            && self.is_ancestor(&source, &base)?
-        {
-            return Ok(Some(source));
-        }
         // Once merged back, all of them are part of the base. Then only the
         // base branch's own commits tell where the release branch began.
         let own: HashSet<String> = if self.is_ancestor(commit, &base)? {
@@ -287,8 +281,9 @@ impl ReleaseRepo {
         } else {
             HashSet::new()
         };
+        // Only a release that the base branch was fast-forwarded to is among them.
         if own.contains(commit) {
-            return Ok(None);
+            return self.release_source(commit);
         }
         // One call for all of them: a maintenance branch can have a long history.
         // As plain text, since `grep.patternType` can change what a pattern means.
