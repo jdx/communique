@@ -98,7 +98,7 @@ impl ReleaseConfig {
 
 /// Accepts versions such as `1.2.3`, `2026.12.22` and `2.0.0-beta.1`. The
 /// version becomes part of branch and tag names, so nothing else is allowed.
-fn is_version(s: &str) -> bool {
+pub(crate) fn is_version(s: &str) -> bool {
     static VERSION: LazyLock<Regex> = LazyLock::new(|| {
         Regex::new(r"^[0-9]+(\.[0-9]+)+(-[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?(\+[0-9A-Za-z-]+(\.[0-9A-Za-z-]+)*)?$")
             .unwrap()

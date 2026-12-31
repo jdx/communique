@@ -97,6 +97,31 @@ cmd publish help="Publish an edited JSON draft without invoking an LLM" effect=w
     flag "-h --help" help="Print help" action=help builtin=#true
     arg <DRAFT> help="JSON artifact written by generate --draft"
 }
+cmd changelog help="Work with changelog entries in pull request descriptions" subcommand_required=#true {
+    long_help #"""
+Work with changelog entries in pull request descriptions
+
+Neither command calls a model or needs a token.
+"""#
+    flag "-h --help" help="Print help" action=help builtin=#true
+    cmd check help="Check the `## Changelog` section of a pull request description" effect=read {
+        long_help #"""
+Check the `## Changelog` section of a pull request description
+
+Needs a clone with the full history. In GitHub Actions it reads the pull request from the event, so nothing has to be passed.
+"""#
+        flag --title help="Title of the pull request. Without it, only the section itself is checked" {
+            arg <TITLE>
+        }
+        flag --warn-only help="Show the problems without failing"
+        flag --json help="Print the result as JSON"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg "[DESCRIPTION]" help="File with the description, or - for standard input (default: the pull request of the GitHub Actions run)"
+    }
+    cmd guide help="Explain how to write a pull request description with changelog entries" effect=read {
+        flag "-h --help" help="Print help" action=help builtin=#true
+    }
+}
 cmd release help="Make a release on its own branch and merge it back afterwards" subcommand_required=#true {
     long_help #"""
 Make a release on its own branch and merge it back afterwards
