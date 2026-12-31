@@ -8,10 +8,49 @@ use crate::error::{Error, Result};
 /// Longer lines are broken, so that a file can be split anywhere.
 const MAX_LINE: usize = 4000;
 
+/// Bytes that aren't valid text stand here plus their value, in an area for
+/// private use. So a change from one to another stays a change.
+const WRONG_BYTES: u32 = 0x10_FF00;
+
+fn is_wrong_byte(c: char) -> bool {
+    c as u32 >= WRONG_BYTES
+}
+
 /// The content as text, or nothing if it isn't text.
 pub fn decode(bytes: &[u8]) -> Option<String> {
+    if bytes.contains(&0) {
+        return None;
+    }
     // Single wrong bytes don't hide a script from the review.
-    (!bytes.contains(&0)).then(|| String::from_utf8_lossy(bytes).into_owned())
+    let mut text = String::with_capacity(bytes.len());
+    let add_wrong = |text: &mut String, bytes: &[u8]| {
+        let wrong = bytes.iter().map(|byte| WRONG_BYTES + u32::from(*byte));
+        text.extend(wrong.filter_map(char::from_u32));
+    };
+    for chunk in bytes.utf8_chunks() {
+        for c in chunk.valid().chars() {
+            if is_wrong_byte(c) {
+                // The real character must not look like a wrong byte.
+                add_wrong(&mut text, c.encode_utf8(&mut [0; 4]).as_bytes());
+            } else {
+                text.push(c);
+            }
+        }
+        add_wrong(&mut text, chunk.invalid());
+    }
+    Some(text)
+}
+
+/// Whether a character only chooses how the one before it looks.
+fn is_selector(c: char) -> bool {
+    matches!(c, '\u{FE00}'..='\u{FE0F}' | '\u{E0100}'..='\u{E01EF}')
+}
+
+/// Whether a selector can stand there. Text can be hidden in rows of them.
+fn is_usual_selector(before: Option<char>) -> bool {
+    before.is_some_and(|c| {
+        !is_selector(c) && (!c.is_ascii() || c.is_ascii_digit() || matches!(c, '#' | '*'))
+    })
 }
 
 /// Characters that can make text look different from what it is.
@@ -25,12 +64,18 @@ fn is_hidden(c: char) -> bool {
 /// Shows control characters and invisible ones by their numbers.
 pub fn visible(text: &str) -> String {
     let mut out = String::with_capacity(text.len());
+    let mut before = None;
     for c in text.chars() {
-        if is_hidden(c) || (c.is_control() && !matches!(c, '\n' | '\t')) {
+        // The one that makes a coloured emoji is too common to show it always.
+        let selector = is_selector(c) && !(c == '\u{FE0F}' && is_usual_selector(before));
+        if is_wrong_byte(c) {
+            let _ = write!(out, "<0x{:02X}>", c as u32 - WRONG_BYTES);
+        } else if selector || is_hidden(c) || (c.is_control() && !matches!(c, '\n' | '\t')) {
             let _ = write!(out, "<U+{:04X}>", c as u32);
         } else {
             out.push(c);
         }
+        before = Some(c);
     }
     out
 }
@@ -51,6 +96,7 @@ fn suspicious(line: &str) -> Option<char> {
         let bad = match c {
             '\u{202A}'..='\u{202E}' | '\u{2066}'..='\u{2069}' => true,
             '\u{E0000}'..='\u{E007F}' => !flag,
+            c if is_selector(c) => !is_usual_selector(before),
             '\u{200B}'..='\u{200D}' | '\u{2060}'..='\u{2064}' => {
                 let ascii = |c: Option<&char>| c.is_some_and(char::is_ascii_alphanumeric);
                 ascii(before.as_ref()) && ascii(chars.peek())
@@ -229,6 +275,7 @@ mod tests {
             "🏴\u{E0067}\u{E0062}\u{E007F}",
             "\u{FEFF}using x;",
             "a\r",
+            "\u{2764}\u{FE0F} 1\u{FE0F}\u{20E3} \u{845B}\u{E0100}",
         ] {
             assert_eq!(
                 diff(None, Some(harmless)).unwrap().hidden,
@@ -242,6 +289,17 @@ mod tests {
     }
 
     #[test]
+    fn text_in_selectors_is_found_and_shown() {
+        for text in ["\u{2764}\u{FE0F}\u{E0101}", "x\u{FE01}", "\u{FE0F}"] {
+            let found = diff(None, Some(text)).unwrap();
+            assert!(found.hidden.is_some(), "{text:?}");
+            assert!(found.text.contains("<U+"), "{text:?}");
+        }
+        assert_eq!(visible("\u{2764}\u{FE0F}"), "\u{2764}\u{FE0F}");
+        assert_eq!(visible("\u{845B}\u{E0100}"), "\u{845B}<U+E0100>");
+    }
+
+    #[test]
     fn long_lines_are_broken() {
         let text = diff(None, Some(&"é".repeat(MAX_LINE))).unwrap().text;
         assert!(text.lines().count() > 1);
@@ -251,6 +309,11 @@ mod tests {
     #[test]
     fn only_a_nul_byte_makes_it_no_text() {
         assert_eq!(decode(b"a\0b"), None);
-        assert_eq!(decode(b"rm \xff").unwrap(), "rm \u{FFFD}");
+        let (old, new) = (decode(b"rm \x80").unwrap(), decode(b"rm \xff").unwrap());
+        let text = diff(Some(&old), Some(&new)).unwrap().text;
+        assert_eq!(text, "     -rm <0x80>\n   1 +rm <0xFF>\n");
+        // The character that stands for such a byte is something else.
+        let real = decode("rm \u{10FF80}".as_bytes()).unwrap();
+        assert_eq!(visible(&real), "rm <0xF4><0x8F><0xBE><0x80>");
     }
 }
