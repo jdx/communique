@@ -75,6 +75,18 @@ expect "$dir/args" '[release][publish][--json][--dry-run][--crates]['
 expect "$dir/args" "[--no-files][--commit][abc][--signer][x][--title][A title][--notes-file][$dir/notes/notes.md][--][release/1.3.0]"
 [[ $(cat "$dir"/communique-publish.*/crates) == "$sums" ]]
 
+for dry_run in true false; do
+  run publish RUNNER_TEMP="$dir" INPUT_BRANCH=release/1.3.0 INPUT_COMMIT=abc INPUT_CRATES=none \
+    INPUT_FILES=none INPUT_DRY_RUN="$dry_run" CHECK_ONLY=true
+  expect "$dir/args" '[release][publish][--json][--dry-run][--no-crates]'
+done
+if run publish RUNNER_TEMP="$dir" INPUT_BRANCH=release/1.3.0 INPUT_COMMIT=abc INPUT_CRATES=none \
+  INPUT_FILES=none INPUT_DRY_RUN=yes CHECK_ONLY=true; then
+  echo "the check should refuse a mistyped dry-run"
+  exit 1
+fi
+expect "$dir/log" "::error::dry-run must be true or false"
+
 if run publish RUNNER_TEMP="$dir" INPUT_BRANCH=release/1.3.0 INPUT_COMMIT=abc INPUT_CRATES= INPUT_FILES=none; then
   echo "an empty list should be refused"
   exit 1

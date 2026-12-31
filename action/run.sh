@@ -32,6 +32,11 @@ list() {
 command=$1
 args=(--json)
 flag dry-run "${INPUT_DRY_RUN:-}"
+# The check before the real run is always a dry run. It still looks at the input,
+# so that a mistyped one stops the action here.
+if [[ ${CHECK_ONLY:-} == true && ${INPUT_DRY_RUN:-} != true ]]; then
+  args+=(--dry-run)
+fi
 case "$command" in
 start)
   if [[ $GITHUB_TOKEN == "$BUILT_IN_TOKEN" ]]; then
