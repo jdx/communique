@@ -69,6 +69,32 @@ jobs:
           GH_TOKEN: ${{ github.token }}
       - run: cargo audit
 
+  # The Worker in release-site. The `ci` job checks its formatting and lints.
+  release-site:
+    runs-on: ${{ github.event_name == 'pull_request' && (github.event.pull_request.head.repo.full_name != github.repository || github.event.pull_request.user.login != 'jdx') && 'ubuntu-latest' || 'namespace-profile-endev-linux-amd64;overrides.cache-tag=communique-ci' }}
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          ref: ${{ inputs.ref }}
+          persist-credentials: false
+      - uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          # mise.toml needs it, and a cached mise can be older.
+          min_version: 2026.12.22
+      - name: Mount the local mbx store on the Namespace cache volume
+        if: inputs.trusted
+        uses: namespacelabs/nscloud-cache-action@1124a6f3ce44e5cf84cc22111530961f4d2a15f9 # v1.7.0
+        with:
+          path: ~/.cache/mbx
+      - uses: jdx/mr-boxington-action@fa2438baea736deb5fc7c78eb80d1d1625f34bed # v1.10.2
+        with:
+          backend: ${{ inputs.trusted && 'local' || 'github' }}
+          cache-generation: v2
+      - run: mise run test-site
+      - run: cargo audit
+        working-directory: release-site
+
   # Signs with Apple's real tools and a certificate that the test makes itself.
   macos:
     runs-on: macos-latest
