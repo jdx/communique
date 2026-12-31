@@ -268,7 +268,8 @@ A workflow can state a release and send reports if all of this is true:
 - **The App is installed in its repository,** and the account is in `ACCOUNTS`.
 - **It comes from the default branch** of this repository. If one workflow calls another, that
   goes for both, and both have to come from the same commit. A shared workflow of another
-  repository can't send anything.
+  repository can only send something if that repository belongs to an account in `ACCOUNTS`, and
+  if it is called by its full commit, not by a branch or a tag.
 - **A push, a schedule or the button started it** (`push`, `schedule` or `workflow_dispatch`).
   The site refuses all other events. Strangers can cause some of them, such as
   `pull_request_target`, `issue_comment` and `workflow_run`.

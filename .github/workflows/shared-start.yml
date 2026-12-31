@@ -1,0 +1,66 @@
+# For other repositories: starts a release, and then the workflow that publishes it.
+# docs/guide/shared-workflows.md shows the file that calls this.
+name: shared-start
+
+on:
+  workflow_call:
+    inputs:
+      publish-workflow:
+        description: File name of the workflow that publishes a release. It is started with the input `branch`
+        required: true
+        type: string
+      replace:
+        description: Replace an unpublished release even if its checks passed
+        type: boolean
+        default: false
+      dry-run:
+        description: Only show what would happen
+        type: boolean
+        default: false
+      mise:
+        description: Install the tools of the repository with mise first, for a version command
+        type: boolean
+        default: false
+      mise-version:
+        description: Oldest version of mise that the repository needs
+        type: string
+        default: ""
+    secrets:
+      token:
+        description: Token with write access to contents and pull requests, not the built-in one
+        required: true
+
+permissions: {}
+
+jobs:
+  start:
+    # A schedule only runs on the default branch.
+    if: github.event_name == 'schedule' || github.ref == format('refs/heads/{0}', github.event.repository.default_branch)
+    # Shared with publishing, so that a release isn't replaced while it goes out.
+    # Without a longer queue, a second start would push out a waiting publish.
+    concurrency:
+      group: release-branch
+      cancel-in-progress: false
+      queue: max
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    permissions:
+      contents: read
+      actions: write # starts the publishing workflow
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - if: inputs.mise
+        uses: jdx/mise-action@c722c743dbd892aaee8cd40b27c07c71f159aa28 # v5.7.0
+        with:
+          min_version: ${{ inputs.mise-version }}
+          cache: false
+      - uses: $/release-start
+        with:
+          token: ${{ secrets.token }}
+          replace: ${{ inputs.replace }}
+          dry-run: ${{ inputs.dry-run }}
+          if-due: ${{ github.event_name == 'schedule' }}
+          publish-workflow: ${{ inputs.publish-workflow }}

@@ -69,6 +69,17 @@ const matches = (pattern, ref) => pattern.endsWith("/*")
 const EVENTS = new Set(["push", "schedule", "workflow_dispatch"]);
 
 /**
+ * A workflow that is called from another repository of the same accounts by its full commit.
+ * The calling file then says exactly what runs, and it is checked like any other.
+ */
+function shared(claims, accounts) {
+  const [, owner, name, file, commit] =
+    /^([\w-]+)\/([\w.-]+)\/\.github\/workflows\/([^/@]+)@([0-9a-f]{40})$/.exec(claims.job_workflow_ref) ?? [];
+  return commit && commit === claims.job_workflow_sha && accounts.includes(owner.toLowerCase()) && WORKFLOW.test(file) &&
+    `${owner}/${name}` !== claims.repository ? `${owner}/${name}/${file}` : null;
+}
+
+/**
  * What a token proves about its job, if it may send something. `accounts` are those whose
  * repositories count, and `rules` is the setting REPORTERS or null. Only GitHub knows the
  * rest: whether the App is installed there, and which branch is the default one.
@@ -89,14 +100,16 @@ export function reporter(claims, accounts, rules) {
   };
   const workflow = file(claims.workflow_ref);
   // The file with the job itself, if another one calls it.
-  const called = claims.job_workflow_ref === undefined ? workflow : file(claims.job_workflow_ref);
+  const other = shared(claims, accounts);
+  const called = other ?? (claims.job_workflow_ref === undefined ? workflow : file(claims.job_workflow_ref));
   must(isCommit(claims.sha) && claims.workflow_sha === claims.sha &&
-    [undefined, claims.sha].includes(claims.job_workflow_sha), "the workflow is from another commit", 403);
+    (other !== null || [undefined, claims.sha].includes(claims.job_workflow_sha)), "the workflow is from another commit", 403);
   if (rules) {
     must(Object.hasOwn(rules, repository), no("this repository"), 403);
     const { workflows, refs } = rules[repository];
     must(refs.some((one) => matches(one, ref)), no("this branch"), 403);
-    must(workflows.includes(workflow) && workflows.includes(called), no("this workflow"), 403);
+    // The listed file names the shared workflow with its commit.
+    must(workflows.includes(workflow) && (other !== null || workflows.includes(called)), no("this workflow"), 403);
   }
   const number = (value) => {
     must(/^[1-9]\d{0,15}$/.test(String(value)), "the token has an unexpected form", 403);

@@ -168,6 +168,7 @@ export default defineConfig({
           { text: "Getting Started", link: "/guide/getting-started" },
           { text: "Configuration", link: "/guide/configuration" },
           { text: "GitHub Actions", link: "/guide/github-actions" },
+          { text: "Shared Workflows", link: "/guide/shared-workflows" },
           { text: "GitLab", link: "/guide/gitlab" },
           { text: "Changelog Entries", link: "/guide/changelog" },
           { text: "Release Branches", link: "/guide/release-branches" },

@@ -186,6 +186,9 @@ Branches" describes them. There is an action for each, and `release-notes` write
 notes in between. Each installs one exact, released communiqué version. Two more do small
 steps of a publishing workflow without communiqué: `release-commit` and `release-crates`.
 
+If your project only publishes crates, [shared workflows](./shared-workflows.md) put all of
+these actions together for you.
+
 ### `release-start`
 
 Start a release every day, and whenever you press the button:
