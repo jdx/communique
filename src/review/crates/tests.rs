@@ -90,7 +90,7 @@ async fn an_update_is_compared_and_a_new_crate_read_completely() {
         ("a-1.10.0/src/lib.rs", Regular, b"one\nsteal()\n"),
         ("a-1.10.0/src/same.rs", Regular, b"same\n"),
         ("a-1.10.0/Cargo.toml", Regular, b"\n"),
-        ("a-1.10.0/Cargo.lock", Regular, LOCK_FILE),
+        ("a-1.10.0/tests/data.rs", Regular, b"run()\n"),
     ]);
     let other = archive(&[("b-0.1.0/build.rs", Regular, b"fn main() {}\n")]);
     let (a1, a2) = (package("a", "1.2.0", &old), package("a", "1.10.0", &new));
@@ -125,6 +125,11 @@ async fn an_update_is_compared_and_a_new_crate_read_completely() {
                 "   1  one\n   2 +steal()\n"
             ),
             (
+                "crate a 1.10.0: tests/data.rs",
+                "changes since 1.2.0",
+                "   1 +run()\n"
+            ),
+            (
                 "crate a 1.10.0: build.rs",
                 "changes since 1.2.0, deleted",
                 "     -check()\n"
@@ -132,7 +137,7 @@ async fn an_update_is_compared_and_a_new_crate_read_completely() {
         ]
     );
     assert_eq!(found.packages[1].package, a2);
-    assert_eq!(found.packages[1].items, 1..3);
+    assert_eq!(found.packages[1].items, 1..4);
     assert!(found.packages.iter().all(|reading| !reading.incomplete));
     assert!(found.unread.is_empty() && found.findings.is_empty());
     assert_eq!(found.dependencies, 2);
@@ -299,66 +304,6 @@ fn names_from_the_lock_file_cannot_leave_the_address() {
     assert!(locked.package().is_some());
     locked.version = "../../x".into();
     assert!(locked.package().is_none());
-}
-
-#[tokio::test]
-async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
-    let read = async |manifest: &str, code: &str| {
-        let server = MockServer::start().await;
-        let content = archive(&[
-            ("a-1.0.0/Cargo.toml", Regular, manifest.as_bytes()),
-            ("a-1.0.0/src/lib.rs", Regular, code.as_bytes()),
-            ("a-1.0.0/tests/data.rs", Regular, b"x\n"),
-            ("a-1.0.0/tests/data.bin", Regular, b"\0"),
-        ]);
-        let a = package("a", "1.0.0", &content);
-        serve(&server, &a, content).await;
-        let found = review(&server, &lock(&[]), &lock(&[(&a, CRATES_IO)])).await;
-        assert_eq!(found.packages[0].incomplete, found.items.len() == 3);
-        found.items.len()
-    };
-    let list =
-        "[lib]\npath = \"src/lib.rs\"\n[[test]]\nname = \"data\"\npath = \"tests/data.rs\"\n";
-    for code in [
-        "fn a() {}\n",
-        "// This has nothing to do with tests/data.rs\n",
-        "#![doc = include_str!(\"../README.md\")]\n#[path = \"unix.rs\"]\nmod os;\n",
-        "if path == other {}\n",
-    ] {
-        assert_eq!(read(list, code).await, 2, "{code}");
-    }
-    for code in [
-        "include!(\"../tests/data.rs\");\n",
-        "include!(\"other\");\n",
-        "include_bytes!(\"../tests/data.bin\");\n",
-        "include_bytes!(\"../Tests/data.bin\");\n",
-        "include_bytes!(\"../\\x74ests/data.bin\");\n",
-        "include!(concat!(\"../te\", \"sts/data.rs\"));\n",
-        "use core::include as x;\n",
-        "#[path = \"../tests/data.rs\"]\nmod x;\n",
-        "include_str!(\"../Cargo.lock\");\n",
-        "/*\n// */ include!(\"../tests/data.rs\");\n",
-        "#[path/**/= \"../tests/data.rs\"]\nmod x;\n",
-        "#[path /* why */ = \"tests/data.rs\"]\nmod x;\n",
-        "#[path\u{200e}= \"tests/data.rs\"]\nmod x;\n",
-        "other::add!(\"../tests/data.rs\");\n",
-        "other::add!(concat!(\"../te\", \"sts/data.rs\"));\n",
-    ] {
-        assert_eq!(read(list, code).await, 3, "{code}");
-    }
-    for manifest in [
-        "[lib]\npath = \"tests/data.rs\"\n",
-        "[lib]\npath = \"src/lib.txt\"\n",
-        "[lib]\npath = \"lib.rs\"\n",
-        "[lib]\npath = \"src/../lib.rs\"\n",
-        "[lib]\nproc-macro = true\n",
-        "[lib]\nproc_macro = true\n",
-        "[lib]\ncrate-type = [\"proc-macro\"]\n",
-        "[package]\nbuild = \"other.rs\"\n",
-        "not a manifest",
-    ] {
-        assert_eq!(read(manifest, "\n").await, 3, "{manifest}");
-    }
 }
 
 #[test]

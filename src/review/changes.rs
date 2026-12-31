@@ -54,8 +54,6 @@ pub struct Material {
     pub findings: Vec<Finding>,
     /// Dependencies whose files are among the items.
     pub packages: Vec<Reading>,
-    /// Whether files of a dependency were left out that its build can't use.
-    pub incomplete_on_purpose: bool,
     /// How many dependencies are new, also those that can't be read.
     pub dependencies: usize,
 }
