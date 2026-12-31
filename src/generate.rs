@@ -1,3 +1,4 @@
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::Arc;
 
@@ -429,9 +430,9 @@ async fn gather_context(
             &opts.tag,
             opts.workflow.tag_pattern.as_deref(),
             opts.workflow.channel.unwrap_or_default(),
-            |tag| {
+            |tags| {
                 let release = config.release.as_ref();
-                release.is_some_and(|release| release.is_moving_tag(tag))
+                release.map_or_else(HashSet::new, |release| release.moving_tag_names(tags))
             },
         )?,
     };

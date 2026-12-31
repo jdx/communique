@@ -22,6 +22,7 @@ mod stage;
 mod start;
 mod version;
 
+use std::collections::HashSet;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 
@@ -193,21 +194,14 @@ impl ReleaseConfig {
         Ok(name)
     }
 
-    /// Whether a tag is one of the `moving_tags`, for any version.
-    pub fn is_moving_tag(&self, tag: &str) -> bool {
-        // Only the first number of the version can be in the name.
-        // Other digits can be next to it.
-        let mut numbers = vec!["0"];
-        for digits in tag.split(|c: char| !c.is_ascii_digit()) {
-            let starts = 0..digits.len();
-            numbers.extend(starts.flat_map(|a| (a + 1..=digits.len()).map(move |b| &digits[a..b])));
-        }
-        self.moving_tags.iter().any(|template| {
-            numbers.iter().any(|major| {
-                let name = self.moving_tag(template, &format!("{major}.0.0"));
-                name.is_ok_and(|name| name == tag)
-            })
-        })
+    /// The names that the `moving_tags` have for the releases among these tags.
+    pub fn moving_tag_names(&self, tags: &[&str]) -> HashSet<String> {
+        let versions = tags.iter().filter_map(|tag| self.version_of_tag(tag));
+        let names = versions.flat_map(|version| {
+            let templates = self.moving_tags.iter();
+            templates.filter_map(move |template| self.moving_tag(template, version).ok())
+        });
+        names.collect()
     }
 
     fn title_for(&self, version: &str) -> Result<String> {
