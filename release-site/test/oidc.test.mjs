@@ -78,12 +78,16 @@ for (const event of ["pull_request_target", "pull_request", "pull_request_review
 test("a workflow of the repository's own branch may report, without being listed", () => {
   assert.deepEqual(from(), {
     repository: 1, name: "example/widget", ref: "refs/heads/main", event: "workflow_dispatch", workflow: "release.yml",
-    called: "release.yml", program: M, run: 7, attempt: 1, job: 70,
+    called: "release.yml", shared: null, program: M, run: 7, attempt: 1, job: 70,
   });
   for (const event of ["push", "schedule"]) assert.equal(from({ event_name: event }).event, event);
   assert.equal(from({ workflow_ref: at("ci.yml") }).workflow, "ci.yml");
   assert.equal(from({ job_workflow_ref: at("publish.yml") }).called, "publish.yml");
-  assert.equal(from(sharedAt("d".repeat(40))).called, "example/shared/library.yml");
+  const shared = from(sharedAt("d".repeat(40)));
+  assert.equal(shared.called, "example/shared/library.yml");
+  // Its commit is another one than that of the calling file.
+  assert.deepEqual([shared.workflow, shared.program], ["release.yml", M]);
+  assert.deepEqual(shared.shared, { name: "example/shared", file: "library.yml", commit: "d".repeat(40) });
   // Which branch is the default one is GitHub's to say, so this is compared later.
   assert.equal(from(everywhere("refs/heads/trunk")).ref, "refs/heads/trunk");
   const upper = { repository: "Example/widget", ...everywhere("refs/heads/main", "Example/widget") };

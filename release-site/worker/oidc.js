@@ -76,7 +76,7 @@ function shared(claims, accounts) {
   const [, owner, name, file, commit] =
     /^([\w-]+)\/([\w.-]+)\/\.github\/workflows\/([^/@]+)@([0-9a-f]{40})$/.exec(claims.job_workflow_ref) ?? [];
   return commit && commit === claims.job_workflow_sha && accounts.includes(owner.toLowerCase()) && WORKFLOW.test(file) &&
-    `${owner}/${name}` !== claims.repository ? `${owner}/${name}/${file}` : null;
+    `${owner}/${name}` !== claims.repository ? { name: `${owner}/${name}`, file, commit } : null;
 }
 
 /**
@@ -101,7 +101,7 @@ export function reporter(claims, accounts, rules) {
   const workflow = file(claims.workflow_ref);
   // The file with the job itself, if another one calls it.
   const other = shared(claims, accounts);
-  const called = other ?? (claims.job_workflow_ref === undefined ? workflow : file(claims.job_workflow_ref));
+  const called = other ? `${other.name}/${other.file}` : (claims.job_workflow_ref === undefined ? workflow : file(claims.job_workflow_ref));
   must(isCommit(claims.sha) && claims.workflow_sha === claims.sha &&
     (other !== null || [undefined, claims.sha].includes(claims.job_workflow_sha)), "the workflow is from another commit", 403);
   if (rules) {
@@ -116,7 +116,7 @@ export function reporter(claims, accounts, rules) {
     return Number(value);
   };
   return {
-    repository: number(claims.repository_id), name: repository, ref, event, workflow, called,
+    repository: number(claims.repository_id), name: repository, ref, event, workflow, called, shared: other,
     program: claims.sha, run: number(claims.run_id), attempt: number(claims.run_attempt),
     job: claims.check_run_id === undefined ? null : number(claims.check_run_id),
   };

@@ -355,13 +355,13 @@ export class ReleaseDesk extends DurableObject {
     this.bound(from, commit);
     const text = JSON.stringify(rest);
     must(fits(text), "the report is too long", 413);
-    const { run, attempt, job, workflow, called, program } = from;
+    const { run, attempt, job, workflow, called, shared, program } = from;
     // The time also tells reports apart.
     const [last] = this.rows("SELECT at FROM run_reports WHERE repository = ? AND run = ? AND sha = ? AND kind = ?",
       repository.id, run, commit, kind);
     const at = Math.max(this.now(), (last?.at ?? 0) + 1);
     this.sql.exec("INSERT OR REPLACE INTO run_reports VALUES (?, ?, ?, ?, ?, ?, ?, ?)", repository.id, run, commit, kind, state,
-      JSON.stringify({ run, attempt, job, workflow: called ?? workflow, program }), text, at);
+      JSON.stringify({ run, attempt, job, workflow: shared ? workflow : called ?? workflow, program, shared: shared ?? undefined }), text, at);
     return { kind, state };
   }
 
