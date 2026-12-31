@@ -71,3 +71,16 @@ async fn the_start_is_the_newest_published_release_on_another_commit() {
         ("v2".into(), commits[1].clone(), true)
     );
 }
+
+#[test]
+fn a_dry_run_gives_no_reasons() {
+    let material = Material {
+        unread: vec!["crate left 1.0.0 (wrong checksum)".into()],
+        ..Default::default()
+    };
+    let shown = plan("claude-opus-5-6", &material);
+    assert!(
+        shown.ends_with("\nWould not read crate left 1.0.0"),
+        "{shown}"
+    );
+}
