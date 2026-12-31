@@ -1,4 +1,4 @@
-min_version = "2026.12.22"
+min_version = "2026.12.23"
 
 [env]
 _.path = "target/debug"
@@ -82,6 +82,9 @@ ripgrep = "latest"
 # rules are the ones jdx's repositories share; groups added here come first.
 [upgrade_prs]
 extends = "git::https://github.com/jdx/workflows.git//upgrade-prs.toml"
+# Other days bring only security fixes, and the groups that the shared rules
+# run daily.
+schedule = "thursday"
 
 [wrappers.cargo]
 command = "mbx"
