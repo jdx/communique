@@ -274,7 +274,11 @@ fn plan(model: &str, material: &Material) -> String {
         parts.len()
     );
     for unread in &material.unread {
-        let name = unread.split(" (").next().unwrap_or_default();
+        // The name can have parentheses too. The reason is in the last ones.
+        let name = match unread.rsplit_once(" (") {
+            Some((name, reason)) if reason.ends_with(')') => name,
+            _ => unread,
+        };
         plan.push_str(&format!("\nWould not read {name}"));
     }
     plan
