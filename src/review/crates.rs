@@ -324,8 +324,12 @@ fn uses_all_files(files: &BTreeMap<String, Vec<u8>>) -> bool {
     /// Everything else that could reach other files. A macro of another crate
     /// could include what it gets, so paths and put together texts count too.
     /// Comments count, because only a parser could tell them from code.
+    /// Rust takes two invisible characters for spaces, which `\s` doesn't have.
     static ANY: LazyLock<Regex> = LazyLock::new(|| {
-        Regex::new(r"\binclude(_str|_bytes)?\b|\bpath\s*(=[^=]|/[*/])|\bconcat!|\.\./").unwrap()
+        Regex::new(
+            r"\binclude(_str|_bytes)?\b|\bpath[\s\u{200e}\u{200f}]*(=[^=]|/[*/])|\bconcat!|\.\./",
+        )
+        .unwrap()
     });
 
     let manifest = files

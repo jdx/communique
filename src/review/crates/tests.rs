@@ -375,6 +375,8 @@ async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
         "include_str!(\"../Cargo.lock\");\n",
         "/*\n// */ include!(\"../tests/data.rs\");\n",
         "#[path/**/= \"../tests/data.rs\"]\nmod x;\n",
+        "#[path /* why */ = \"tests/data.rs\"]\nmod x;\n",
+        "#[path\u{200e}= \"tests/data.rs\"]\nmod x;\n",
         "other::add!(\"../tests/data.rs\");\n",
         "other::add!(concat!(\"../te\", \"sts/data.rs\"));\n",
     ] {
