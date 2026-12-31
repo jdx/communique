@@ -40,6 +40,8 @@ pub(super) struct State {
     /// Publishes the release, but answers with an error.
     lose_the_answer: bool,
     crates_io_is_down: bool,
+    /// Another job changes a file of the draft once a crate is out.
+    replace_a_file_meanwhile: bool,
 }
 
 #[derive(Clone, Default)]
@@ -122,6 +124,10 @@ impl Respond for Responder {
         let id: u64 = path.strip_prefix("/releases/").unwrap().parse().unwrap();
         let index = state.releases.iter().position(|r| r["id"] == id).unwrap();
         if method == "GET" {
+            let crates_are_out = self.registry.join("one-1.1.0").exists();
+            if state.replace_a_file_meanwhile && crates_are_out {
+                state.releases[index]["assets"][0]["digest"] = json!("sha256:0");
+            }
             return answer(200, state.releases[index].clone());
         }
         if method == "DELETE" {
@@ -426,7 +432,10 @@ async fn publishes_the_crates_and_then_the_draft() {
     assert_eq!(outcome.missing_crates.unwrap(), ["one", "two"]);
     assert_eq!(f.on_crates_io(), ["one-1.1.0", "two-0.3.0"]);
     let log = std::fs::read_to_string(f.dir.path().join("publish.log")).unwrap();
-    assert!(log.starts_with("publish --locked --no-verify "), "{log}");
+    assert!(
+        log.starts_with("publish --locked --no-verify --registry crates-io "),
+        "{log}"
+    );
     let state = f.state();
     assert_eq!(state.writes, ["PATCH /releases/7"]);
     assert_eq!(state.tags["v1.1.0"], f.commit);
@@ -491,6 +500,15 @@ async fn a_run_that_stopped_after_the_crates_only_publishes_the_draft() {
     let outcome = f.publish().await.unwrap();
     assert_eq!(outcome.status, Status::Published);
     assert_eq!(f.uploads(), 1);
+}
+
+#[tokio::test]
+async fn a_draft_that_changed_while_the_crates_went_out_stays_a_draft() {
+    let f = Fixture::ready().await;
+    f.state().replace_a_file_meanwhile = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("has the checksum sha256:0"), "{err}");
+    assert!(f.state().writes.is_empty());
 }
 
 #[tokio::test]

@@ -13,6 +13,8 @@ use super::files::{FileList, sha256};
 use crate::error::{Error, Result};
 
 const REGISTRY: &str = "https://crates.io";
+/// The workspace or cargo's settings can name another registry.
+const CRATES_IO: [&str; 2] = ["--registry", "crates-io"];
 /// How often to look for a crate that cargo has just uploaded.
 const LOOKUPS: usize = 10;
 
@@ -196,7 +198,9 @@ impl Cargo {
         let target = tempfile::tempdir()?;
         let mut command = self.command();
         command
-            .args(["package", "--locked", "--no-verify", "--target-dir"])
+            .args(["package", "--locked", "--no-verify"])
+            .args(CRATES_IO)
+            .arg("--target-dir")
             .arg(target.path());
         select(&mut command, crates);
         run(&mut command, "cargo package")?;
@@ -229,7 +233,9 @@ impl Cargo {
             return Ok(());
         }
         let mut command = self.command();
-        command.args(["publish", "--locked", "--no-verify"]);
+        command
+            .args(["publish", "--locked", "--no-verify"])
+            .args(CRATES_IO);
         for name in ["CARGO_REGISTRY_TOKEN", "CARGO_REGISTRIES_CRATES_IO_TOKEN"] {
             if let Some(token) = std::env::var_os(name) {
                 command.env(name, token);
