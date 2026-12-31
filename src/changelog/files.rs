@@ -132,9 +132,13 @@ impl Past {
     pub fn read(&self, root: &Path) -> Result<File> {
         if self.last != self.added_in
             && let Some(release) = history::first_release(root, &self.added_in)?
-            && let Some(last) = history::last_change(root, &release, &self.path)?
         {
-            return read(root, &last, &self.path);
+            // The name can belong to another file later, so only the same one counts.
+            let released = past(root, &format!("{release}\n"))?;
+            let is_same = |file: &&Self| file.path == self.path && file.added_in == self.added_in;
+            if let Some(file) = released.iter().find(is_same) {
+                return read(root, &file.last, &file.path);
+            }
         }
         read(root, &self.last, &self.path)
     }

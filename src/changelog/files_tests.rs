@@ -640,3 +640,28 @@ fn an_old_file_does_not_come_back() {
     );
     assert_eq!(report.status, Status::Failed);
 }
+
+#[test]
+fn a_name_that_is_used_again_belongs_to_another_file() {
+    let repo = repo();
+    repo.write_file("changes/topic.md", "- Added: One.\n");
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/topic.md", "- Added: One, corrected.\n");
+    commit_files(&repo, "docs: b (#2)");
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit_files(&repo, "docs: c (#3)");
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.2.0\n";
+    repo.write_file("changes/topic.md", text);
+    commit(&repo, "feat: d (#4)");
+    repo.tag("v1.2.0");
+    let due: Vec<u64> = next(&repo).removals_due.iter().map(|r| r.change).collect();
+    assert_eq!(due, [4]);
+    for (number, status) in [(1, Status::Failed), (4, Status::Ok)] {
+        let section = format!("## Changelog\n\n- Removed #{number}: Gone.\n");
+        assert_eq!(
+            run(&repo, "HEAD", "feat: x", &section).status,
+            status,
+            "{number}"
+        );
+    }
+}
