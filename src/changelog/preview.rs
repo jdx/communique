@@ -504,22 +504,19 @@ fn is_withdrawn_in(
         let names = files::names(root, commit)?;
         Ok(names.iter().any(|name| name == path))
     };
-    let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
-    let mut with_file = Vec::new();
-    for state in [Some(release), before.as_deref()].into_iter().flatten() {
-        if has_file(state)? {
-            with_file.push(state);
-        }
-    }
     let own = changes.iter().position(|c| c.commit.sha == commit);
     let owner = owner(root, changes, commit, head)?;
     for change in own.iter().chain(&owner) {
         for revert in reverts.all.get(change).into_iter().flatten() {
             let revert = &changes[*revert].commit.sha;
             let merge = history::merged_by(root, revert, head)?;
-            let mut is_left = has_file(merge.as_ref().unwrap_or(revert))?;
-            for state in &with_file {
-                is_left = is_left || history::contains(root, state, revert)?;
+            if has_file(merge.as_ref().unwrap_or(revert))? {
+                continue;
+            }
+            let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
+            let mut is_left = false;
+            for state in [Some(release), before.as_deref()].into_iter().flatten() {
+                is_left = is_left || history::contains(root, state, revert)? && has_file(state)?;
             }
             if !is_left {
                 return Ok(true);
