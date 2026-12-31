@@ -389,7 +389,7 @@ Fill the draft and sign the packslip, while nothing is public yet:
     outputs:
       files: ${{ steps.stage.outputs.files }}
     steps:
-      - uses: jdx/communique/release-stage@v1.16.0
+      - uses: jdx/communique/release-stage@v1.17.0
         id: stage
         with:
           branch: ${{ inputs.branch }}
@@ -486,7 +486,7 @@ compiled in a job without any secrets:
       contents: read
       id-token: write # crates.io
     steps:
-      - uses: jdx/communique/release-publish@v1.16.0
+      - uses: jdx/communique/release-publish@v1.17.0
         with:
           token: ${{ secrets.RELEASE_TOKEN }}
           branch: ${{ inputs.branch }}
