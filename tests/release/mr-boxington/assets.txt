@@ -1,0 +1,15 @@
+# mr-boxington v2.7.1
+SHA256SUMS
+mbx-aarch64-apple-darwin.tar.gz
+mbx-aarch64-pc-windows-msvc.zip
+mbx-aarch64-unknown-linux-gnu.tar.gz
+mbx-aarch64-unknown-linux-musl.tar.gz
+mbx-x86_64-pc-windows-msvc.zip
+mbx-x86_64-unknown-linux-gnu.tar.gz
+mbx-x86_64-unknown-linux-musl.tar.gz
+mbx.bash
+mbx.fish
+mbx.powershell
+mbx.usage.kdl
+mbx.zsh
+packslip.sigstore.json

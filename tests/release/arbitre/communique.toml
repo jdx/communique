@@ -1,0 +1,114 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[build.arbitre]
+type = "rust"
+targets = [
+  "x86_64-apple-darwin",
+  "aarch64-apple-darwin",
+  "i686-unknown-linux-musl",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-musl",
+  "arm-unknown-linux-musleabihf",
+  "i686-unknown-freebsd",
+  "x86_64-unknown-freebsd",
+  "i686-pc-windows-msvc",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+before = "ronn --roff man/arbitre.1.ronn"
+check = "{{ bin }} -version"
+on = {
+  linux = { tool = "cross" },
+  freebsd = { tool = "cross", runner = "ubuntu-latest" },
+  aarch64-pc-windows-msvc = { runner = "windows-11-arm" },
+}
+
+[archive.arbitre]
+name = "arbitre_{{ version }}_{{ platform }}"
+files = [
+  "README.md",
+  "LICENSE.txt",
+  "NOTICE.md",
+  "CONTRIBUTING.md",
+  "man/arbitre.1",
+  "docs/actionlint.md",
+  "docs/api.md",
+  "docs/baseline.md",
+  "docs/checks.md",
+  "docs/ci.md",
+  "docs/cli-reference.md",
+  "docs/cli.md",
+  "docs/config.md",
+  "docs/fix.md",
+  "docs/hooks.md",
+  "docs/ignore.md",
+  "docs/index.md",
+  "docs/install.md",
+  "docs/online.md",
+  "docs/output.md",
+  "docs/playground.md",
+  "docs/README.md",
+  "docs/reference.md",
+  "docs/rules.md",
+  "docs/run.md",
+  "docs/rust-port.md",
+  "docs/update.md",
+  "docs/upstream-feature-review.md",
+  "docs/usage.md",
+  "docs/v2-migration.md",
+  "docs/v3-migration.md",
+  "docs/zizmor-measurements.md",
+  "docs/zizmor-parity.md",
+]
+platforms = {
+  x86_64-apple-darwin = "darwin_amd64",
+  aarch64-apple-darwin = "darwin_arm64",
+  i686-unknown-linux-musl = "linux_386",
+  x86_64-unknown-linux-musl = "linux_amd64",
+  aarch64-unknown-linux-musl = "linux_arm64",
+  arm-unknown-linux-musleabihf = "linux_armv6",
+  i686-unknown-freebsd = "freebsd_386",
+  x86_64-unknown-freebsd = "freebsd_amd64",
+  i686-pc-windows-msvc = "windows_386",
+  x86_64-pc-windows-msvc = "windows_amd64",
+  aarch64-pc-windows-msvc = "windows_arm64",
+}
+
+[checksums]
+file = "arbitre_{{ version }}_checksums.txt"
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+
+[publish]
+github = {}
+crates-io.packages = [
+  "arbitre-data",
+  "arbitre-expr",
+  "arbitre-yaml",
+  "arbitre-config",
+  "arbitre-core",
+  "arbitre-shell",
+  "arbitre-workflow",
+  "arbitre-github",
+  "arbitre-dependabot",
+  "arbitre-rules",
+  "arbitre-fix",
+  "arbitre-runner",
+  "arbitre",
+]
+packslip.signer = ".github/workflows/release-v3.yaml@refs/heads/main"
+
+[publish.docker]
+type = "command"
+if = "prerelease == ''"
+command = "scripts/publish-image {{ version }}"
+check = "scripts/publish-image --check {{ version }}"
+files = ["arbitre"]

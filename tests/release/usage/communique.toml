@@ -1,0 +1,67 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[build.usage]
+type = "rust"
+package = "usage-cli"
+targets = [
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+env = { CARGO_PROFILE_RELEASE_CODEGEN_UNITS = "1", CARGO_PROFILE_RELEASE_LTO = "true" }
+check = "{{ bin }} --version"
+on = { linux = { tool = "cross" } }
+
+# One program for both kinds of Mac.
+[build.usage-mac]
+type = "command"
+command = "scripts/build-universal {{ out }}"
+bins = ["usage"]
+targets = ["universal-apple-darwin"]
+check = "{{ bin }} --version"
+
+[archive.usage]
+builds = ["usage", "usage-mac"]
+files = [{ from = "cli/assets/usage.1", to = "usage.1" }]
+
+[generate.usage]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "usage.usage.kdl" = { run = "{{ bin }} --usage-spec", resource = "cli-spec/usage" },
+  "usage.bash" = { run = "{{ bin }} --completions bash", resource = "completion/bash" },
+  "usage.zsh" = { run = "{{ bin }} --completions zsh", resource = "completion/zsh" },
+  "usage.fish" = { run = "{{ bin }} --completions fish", resource = "completion/fish" },
+  "usage.powershell" = { run = "{{ bin }} --completions powershell", resource = "completion/powershell" },
+}
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+
+[publish]
+github = {}
+crates-io.packages = [
+  "usage-argv",
+  "usage-config",
+  "usage-derive",
+  "usage-validation",
+  "usage-rs",
+  "usage-lib",
+  "usage-dynamic",
+  "clap_usage",
+  "usage-test",
+  "usage-cli",
+]
+packslip = {
+  signer = ".github/workflows/publish-cli.yml@refs/heads/main",
+  resources = { man = "archive:usage.1", "skill/usage" = "repo:skills/usage" },
+}

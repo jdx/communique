@@ -44,6 +44,9 @@ optionally publishes the result.
 - `llm.rs` defines `LlmClient`; providers live under `providers/`.
 - `tools/mod.rs` dispatches the tools exposed to the agent.
 - `config.rs` loads `communique.toml`; CLI arguments override its defaults.
+- `release/settings/` reads what a release contains from `communique.toml` (`format = 0`),
+  and `release/plan.rs` turns it into the plan. `tests/release/` has settings and plans of
+  real projects; `UPDATE_PLANS=1 cargo test real_projects` rewrites the plans.
 - `changelog/` checks the `## Changelog` section of pull request descriptions. Its
   format is explained in `skills/communique-pr/SKILL.md`, which `changelog guide` prints.
 

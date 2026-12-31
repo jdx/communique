@@ -1,0 +1,62 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+# Trained with a recorded profile, by the project's own script.
+[build.hk]
+type = "command"
+command = "scripts/release-build {{ target }} {{ out }}"
+before = "mise run pkl:gen"
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+check = "{{ bin }} --version"
+on = { linux = { runner = "big-linux-amd64" }, macos = { runner = "big-macos-arm64" } }
+
+# A package for Pkl. It has no program, so it isn't packed.
+[build.pkl]
+type = "command"
+command = "scripts/build-pkl {{ version }} {{ out }}"
+targets = ["any"]
+runner = "ubuntu-latest"
+files = [
+  "hk@{{ version }}",
+  "hk@{{ version }}.sha256",
+  "hk@{{ version }}.zip",
+  "hk@{{ version }}.zip.sha256",
+]
+
+[archive.hk]
+files = ["skills"]
+
+[generate.hk]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "hk.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "hk.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "hk.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "hk.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+  "hk.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell" },
+}
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+
+[publish]
+github.files = ["archives", "generated", "pkl"]
+crates-io = { packages = ["hk"], generated = ["pkl/Builtins.pkl"] }
+packslip.resources = {
+  "skill/hk-configure" = "archive:skills/hk-configure",
+  "skill/hk-debug" = "archive:skills/hk-debug",
+}

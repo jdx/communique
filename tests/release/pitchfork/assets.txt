@@ -1,0 +1,11 @@
+# pitchfork v2.42.0
+packslip.sigstore.json
+pitchfork-aarch64-apple-darwin.tar.gz
+pitchfork-aarch64-pc-windows-msvc.zip
+pitchfork-aarch64-unknown-linux-gnu.tar.gz
+pitchfork-x86_64-pc-windows-msvc.zip
+pitchfork-x86_64-unknown-linux-gnu.tar.gz
+pitchfork.bash
+pitchfork.fish
+pitchfork.usage.kdl
+pitchfork.zsh

@@ -1,0 +1,45 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[build.tak]
+type = "rust"
+package = "tak-cli"
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+check = "{{ bin }} --version"
+on = {
+  linux-musl = { tool = "cross" },
+  aarch64-unknown-linux-gnu = { tool = "cross" },
+}
+
+[generate.tak]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "tak.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "tak.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "tak.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "tak.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+  "tak.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell" },
+}
+
+[checksums]
+file = "SHA256SUMS"
+
+[publish]
+github = {}
+crates-io.packages = [
+  "tak-cli",
+  { name = "asset-picker", tag = "asset-picker-v{{ version }}" }, # has its own version
+]

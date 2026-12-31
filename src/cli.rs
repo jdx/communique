@@ -134,7 +134,7 @@ pub struct ChangelogCheck {
 
 /// Make a release on its own branch and merge it back afterwards
 ///
-/// No command calls a model. `start` and `finish` need GITHUB_TOKEN and only support GitHub.
+/// None of the commands calls a model. `start` and `finish` need GITHUB_TOKEN and only support GitHub.
 #[derive(Debug, Args)]
 pub struct Release {
     #[usage(subcommand)]
@@ -145,6 +145,8 @@ pub struct Release {
 pub enum ReleaseCommand {
     Start(Box<ReleaseStart>),
     Finish(Box<ReleaseFinish>),
+    Plan(Box<ReleasePlan>),
+    Compare(Box<ReleaseCompare>),
     Sign(Box<ReleaseSign>),
 }
 
@@ -196,6 +198,42 @@ pub struct ReleaseFinish {
     /// Check the release and look for conflicts without merging
     #[usage(long, short = 'n')]
     pub dry_run: bool,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+
+    /// GitHub owner/repo (auto-detected from git remote)
+    #[usage(long)]
+    pub repo: Option<String>,
+}
+
+/// Show what a release would build, contain and publish (not stable yet)
+///
+/// Reads [release] with `format = 0`, [build.*], [archive.*], [publish.*] and the
+/// other release sections of communique.toml. It changes nothing and needs no
+/// token. The settings and the output can still change in any version.
+#[derive(Debug, Args)]
+#[usage(effect = "read")]
+pub struct ReleasePlan {
+    /// Version or tag (default: the checked out release branch's, or the last tag's with -dev)
+    #[usage(arg)]
+    pub version: Option<String>,
+
+    /// Print the plan as JSON; `matrix` in it is a matrix for GitHub Actions
+    #[usage(long)]
+    pub json: bool,
+}
+
+/// Compare the planned file names with those of an earlier release (not stable yet)
+///
+/// Only reads. GITHUB_TOKEN is optional for public repositories.
+#[derive(Debug, Args)]
+#[usage(effect = "read")]
+pub struct ReleaseCompare {
+    /// Version or tag of the earlier release
+    #[usage(arg)]
+    pub version: String,
 
     /// Print the result as JSON
     #[usage(long)]

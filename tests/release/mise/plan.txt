@@ -1,0 +1,80 @@
+mise 2026.12.22 from 0123456789, tag v2026.12.22
+format 0 isn't stable yet and can change in any version
+
+Build (13 jobs)
+  mise          aarch64-apple-darwin           macos-latest    command
+  mise          x86_64-apple-darwin            macos-latest    command
+  mise          x86_64-unknown-linux-gnu       ubuntu-latest   command
+  mise          x86_64-unknown-linux-musl      ubuntu-latest   command
+  mise          aarch64-unknown-linux-gnu      ubuntu-latest   command
+  mise          aarch64-unknown-linux-musl     ubuntu-latest   command
+  mise          armv7-unknown-linux-gnueabihf  ubuntu-latest   command
+  mise          armv7-unknown-linux-musleabi   ubuntu-latest   command
+  mise          x86_64-unknown-freebsd         ubuntu-latest   command
+  mise-windows  x86_64-pc-windows-msvc         windows-latest  command
+  mise-windows  aarch64-pc-windows-msvc        windows-latest  command
+  extras        any                            ubuntu-latest   command
+
+Crates (1, in one job)
+  mise
+
+Files (50, 50 on GitHub)
+  mise-v2026.12.22-macos-arm64.tar.gz        mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish; signed by sign.apple
+  mise-v2026.12.22-macos-x64.tar.gz          mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish; signed by sign.apple
+  mise-v2026.12.22-linux-x64.tar.gz          mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-x64-musl.tar.gz     mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-arm64.tar.gz        mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-arm64-musl.tar.gz   mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-armv7.tar.gz        mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-armv7-musl.tar.gz   mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-freebsd-x64.tar.gz        mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-macos-arm64.tar.xz        mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish; signed by sign.apple
+  mise-v2026.12.22-macos-x64.tar.xz          mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish; signed by sign.apple
+  mise-v2026.12.22-linux-x64.tar.xz          mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-x64-musl.tar.xz     mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-arm64.tar.xz        mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-arm64-musl.tar.xz   mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-armv7.tar.xz        mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-armv7-musl.tar.xz   mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-freebsd-x64.tar.xz        mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-macos-arm64.tar.zst       mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish; signed by sign.apple
+  mise-v2026.12.22-macos-x64.tar.zst         mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish; signed by sign.apple
+  mise-v2026.12.22-linux-x64.tar.zst         mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-x64-musl.tar.zst    mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-arm64.tar.zst       mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-arm64-musl.tar.zst  mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-armv7.tar.zst       mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-linux-armv7-musl.tar.zst  mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-freebsd-x64.tar.zst       mise/mise, mise/README.md, mise/LICENSE, mise/man/man1/mise.1, mise/share/fish/vendor_conf.d/mise-activate.fish
+  mise-v2026.12.22-windows-x64.zip           mise/mise.exe, mise/README.md, mise/LICENSE; signed by sign.signpath
+  mise-v2026.12.22-windows-arm64.zip         mise/mise.exe, mise/README.md, mise/LICENSE; signed by sign.signpath
+  mise-v2026.12.22-macos-arm64               mise; signed by sign.apple
+  mise-v2026.12.22-macos-x64                 mise; signed by sign.apple
+  mise-v2026.12.22-linux-x64                 mise
+  mise-v2026.12.22-linux-x64-musl            mise
+  mise-v2026.12.22-linux-arm64               mise
+  mise-v2026.12.22-linux-arm64-musl          mise
+  mise-v2026.12.22-linux-armv7               mise
+  mise-v2026.12.22-linux-armv7-musl          mise
+  mise-v2026.12.22-freebsd-x64               mise
+  mise-v2026.12.22-windows-x64.exe           mise.exe; signed by sign.signpath
+  mise-v2026.12.22-windows-arm64.exe         mise.exe; signed by sign.signpath
+  mise.usage.kdl                             <out>/mise usage
+  mise.bash                                  <out>/mise completion bash
+  mise.zsh                                   <out>/mise completion zsh
+  mise.fish                                  <out>/mise completion fish
+  mise.powershell                            <out>/mise completion powershell
+  SHASUMS256.txt                             sha256
+  install.sh                                 from build.extras
+  install.ps1                                from build.extras
+  mise.skill.tar.gz                          from build.extras
+  packslip.sigstore.json                     for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  sign.apple         8 files signed as "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" and checked by Apple
+  2  sign.signpath      4 files signed by a job of your own
+  3  notes              notes by the model
+  4  stage              GitHub draft with 50 files, including the packslip
+  5  publish.crates-io  1 crate to crates.io, without the versions it already has; can't be taken back from here on
+  6  publish.github     the GitHub release and its tag v2026.12.22
+  7  finish             merge the release branch back

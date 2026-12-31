@@ -1,0 +1,55 @@
+arbitre 3.2.0 from 0123456789, tag v3.2.0
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (12 jobs)
+  arbitre  x86_64-apple-darwin           macos-latest    cargo  check can't run here
+  arbitre  aarch64-apple-darwin          macos-latest    cargo  check runs
+  arbitre  i686-unknown-linux-musl       ubuntu-latest   cross  check runs
+  arbitre  x86_64-unknown-linux-musl     ubuntu-latest   cross  check runs
+  arbitre  aarch64-unknown-linux-musl    ubuntu-latest   cross  check can't run here
+  arbitre  arm-unknown-linux-musleabihf  ubuntu-latest   cross  check can't run here
+  arbitre  i686-unknown-freebsd          ubuntu-latest   cross  check can't run here
+  arbitre  x86_64-unknown-freebsd        ubuntu-latest   cross  check can't run here
+  arbitre  i686-pc-windows-msvc          windows-latest  cargo  check runs
+  arbitre  x86_64-pc-windows-msvc        windows-latest  cargo  check runs
+  arbitre  aarch64-pc-windows-msvc       windows-11-arm  cargo  check runs
+
+Crates (13, in one job)
+  arbitre-data
+  arbitre-expr
+  arbitre-yaml
+  arbitre-config
+  arbitre-core
+  arbitre-shell
+  arbitre-workflow
+  arbitre-github
+  arbitre-dependabot
+  arbitre-rules
+  arbitre-fix
+  arbitre-runner
+  arbitre
+
+Files (13, 13 on GitHub)
+  arbitre_3.2.0_darwin_amd64.tar.gz   arbitre, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more; signed by sign.apple
+  arbitre_3.2.0_darwin_arm64.tar.gz   arbitre, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more; signed by sign.apple
+  arbitre_3.2.0_linux_386.tar.gz      arbitre, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_linux_amd64.tar.gz    arbitre, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_linux_arm64.tar.gz    arbitre, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_linux_armv6.tar.gz    arbitre, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_freebsd_386.tar.gz    arbitre, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_freebsd_amd64.tar.gz  arbitre, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_windows_386.zip       arbitre.exe, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_windows_amd64.zip     arbitre.exe, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_windows_arm64.zip     arbitre.exe, README.md, LICENSE.txt, NOTICE.md, CONTRIBUTING.md and 29 more
+  arbitre_3.2.0_checksums.txt         sha256
+  packslip.sigstore.json              for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  sign.apple         2 files signed as "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" and checked by Apple
+  2  notes              notes by the model
+  3  stage              GitHub draft with 13 files, including the packslip
+  4  publish.crates-io  13 crates to crates.io, without the versions it already has; can't be taken back from here on
+  5  publish.github     the GitHub release and its tag v3.2.0
+  6  publish.docker     your own command: scripts/publish-image 3.2.0 (if prerelease == '' is true)
+  7  finish             merge the release branch back

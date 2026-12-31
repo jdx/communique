@@ -1,0 +1,43 @@
+hk 2.19.0 from 0123456789, tag v2.19.0
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (9 jobs)
+  hk   aarch64-apple-darwin        big-macos-arm64  command  check runs if the runner can
+  hk   x86_64-unknown-linux-gnu    big-linux-amd64  command  check runs if the runner can
+  hk   x86_64-unknown-linux-musl   big-linux-amd64  command  check runs if the runner can
+  hk   aarch64-unknown-linux-gnu   big-linux-amd64  command  check runs if the runner can
+  hk   aarch64-unknown-linux-musl  big-linux-amd64  command  check runs if the runner can
+  hk   x86_64-pc-windows-msvc      windows-latest   command  check runs
+  hk   aarch64-pc-windows-msvc     windows-latest   command  check can't run here
+  pkl  any                         ubuntu-latest    command
+
+Crates (1, in one job)
+  hk
+
+Files (17, 17 on GitHub)
+  hk-aarch64-apple-darwin.tar.gz        hk, skills; signed by sign.apple
+  hk-x86_64-unknown-linux-gnu.tar.gz    hk, skills
+  hk-x86_64-unknown-linux-musl.tar.gz   hk, skills
+  hk-aarch64-unknown-linux-gnu.tar.gz   hk, skills
+  hk-aarch64-unknown-linux-musl.tar.gz  hk, skills
+  hk-x86_64-pc-windows-msvc.zip         hk.exe, skills
+  hk-aarch64-pc-windows-msvc.zip        hk.exe, skills
+  hk.usage.kdl                          <out>/hk usage
+  hk.bash                               <out>/hk completion bash
+  hk.zsh                                <out>/hk completion zsh
+  hk.fish                               <out>/hk completion fish
+  hk.powershell                         <out>/hk completion powershell
+  hk@2.19.0                             from build.pkl
+  hk@2.19.0.sha256                      from build.pkl
+  hk@2.19.0.zip                         from build.pkl
+  hk@2.19.0.zip.sha256                  from build.pkl
+  packslip.sigstore.json                for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  sign.apple         1 file signed as "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" and checked by Apple
+  2  notes              notes by the model
+  3  stage              GitHub draft with 17 files, including the packslip
+  4  publish.crates-io  1 crate to crates.io, without the versions it already has; can't be taken back from here on
+  5  publish.github     the GitHub release and its tag v2.19.0
+  6  finish             merge the release branch back

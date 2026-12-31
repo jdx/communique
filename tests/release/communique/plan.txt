@@ -1,0 +1,38 @@
+communique 1.15.0 from 0123456789, tag v1.15.0
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (8 jobs)
+  communique  aarch64-apple-darwin        macos-latest    cargo  check runs
+  communique  x86_64-unknown-linux-gnu    ubuntu-latest   cargo  check runs
+  communique  x86_64-unknown-linux-musl   ubuntu-latest   cross  check runs
+  communique  aarch64-unknown-linux-gnu   ubuntu-latest   cross  check can't run here
+  communique  aarch64-unknown-linux-musl  ubuntu-latest   cross  check can't run here
+  communique  x86_64-pc-windows-msvc      windows-latest  cargo  check runs
+  communique  aarch64-pc-windows-msvc     windows-latest  cargo  check can't run here
+
+Crates (1, in one job)
+  communique
+
+Files (13, 13 on GitHub)
+  communique-aarch64-apple-darwin.tar.gz        communique; signed by sign.apple
+  communique-x86_64-unknown-linux-gnu.tar.gz    communique
+  communique-x86_64-unknown-linux-musl.tar.gz   communique
+  communique-aarch64-unknown-linux-gnu.tar.gz   communique
+  communique-aarch64-unknown-linux-musl.tar.gz  communique
+  communique-x86_64-pc-windows-msvc.zip         communique.exe
+  communique-aarch64-pc-windows-msvc.zip        communique.exe
+  communique.usage.kdl                          <out>/communique usage
+  communique.bash                               <out>/communique completion bash
+  communique.zsh                                <out>/communique completion zsh
+  communique.fish                               <out>/communique completion fish
+  communique.powershell                         <out>/communique completion powershell
+  packslip.sigstore.json                        for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  sign.apple         1 file signed as "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" and checked by Apple
+  2  notes              notes by the model
+  3  stage              GitHub draft with 13 files, including the packslip
+  4  publish.crates-io  1 crate to crates.io, without the versions it already has; can't be taken back from here on
+  5  publish.github     the GitHub release and its tag v1.15.0
+  6  finish             merge the release branch back

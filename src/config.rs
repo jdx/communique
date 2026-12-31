@@ -3,6 +3,7 @@ use std::path::Path;
 use serde::Deserialize;
 
 use crate::error::Result;
+use crate::release::settings;
 
 pub const DEFAULT_MAX_TOKENS: u32 = 16_384;
 use crate::providers::Provider;
@@ -44,6 +45,24 @@ pub struct Defaults {
     /// the first prompt, instead of leaving the model to fetch each one.
     pub prefetch_prs: Option<bool>,
 }
+
+/// The settings in [defaults], to notice others.
+pub const DEFAULTS: &[&str] = &[
+    "model",
+    "max_tokens",
+    "claude",
+    "repo",
+    "forge",
+    "forge_url",
+    "provider",
+    "base_url",
+    "openai_api",
+    "openai_reasoning",
+    "emoji",
+    "verify_links",
+    "match_style",
+    "prefetch_prs",
+];
 
 const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 # Use this to customize tone, style, or project-specific conventions.
@@ -90,7 +109,17 @@ impl Config {
             return Ok(None);
         }
         let contents = xx::file::read_to_string(path)?;
-        let config: Config = toml::from_str(&contents).map_err(|e| {
+        let source = settings::reader::Source {
+            path: path.display().to_string(),
+            text: contents.clone(),
+        };
+        for ignored in settings::ignored(&source) {
+            log::warn!("{}: {ignored}", path.display());
+        }
+        if let Some(settings) = settings::read(source)? {
+            crate::release::plan::check(&settings)?;
+        }
+        let mut config: Config = toml::from_str(&contents).map_err(|e| {
             let span = e.span().map(|s| s.into()).unwrap_or((0, 0).into());
             crate::error::Error::Toml {
                 message: e.message().to_string(),
@@ -98,6 +127,9 @@ impl Config {
                 span,
             }
         })?;
+        if let Some(release) = &mut config.release {
+            release.use_old_tag_spelling();
+        }
         config.validate()?;
         Ok(Some(config))
     }
@@ -172,6 +204,47 @@ openai_reasoning = "always"
             defaults.openai_reasoning,
             Some(crate::providers::openai::OpenAiReasoning::Always)
         );
+    }
+
+    fn load(text: &str) -> Result<Config> {
+        let dir = tempfile::tempdir().unwrap();
+        std::fs::write(dir.path().join("communique.toml"), text).unwrap();
+        Ok(Config::load(dir.path())?.unwrap())
+    }
+
+    #[test]
+    fn test_every_defaults_setting_is_known() {
+        // The template has all of them, commented out.
+        let section = TEMPLATE.split("[defaults]").nth(1).unwrap();
+        for line in section.lines().take_while(|line| !line.starts_with("#[")) {
+            if let Some((key, _)) = line.trim_start_matches(['#', ' ']).split_once(" = ") {
+                assert!(DEFAULTS.contains(&key), "{key}");
+            }
+        }
+    }
+
+    #[test]
+    fn test_unknown_settings_are_only_errors_with_format() {
+        assert!(load("unknown = 1\n[defaults]\nother = 1\n").is_ok());
+        assert!(load("unknown = 1\n[release]\nformat = 0\n").is_err());
+        assert!(load("[release]\nformat = 0\n[defaults]\nother = 1\n").is_err());
+        assert!(load("[build.tool]\ntype = \"rust\"\n").is_ok());
+        assert!(load("[release]\nformat = 0\n[build.tool]\ntype = \"rust\"\n").is_err());
+    }
+
+    #[test]
+    fn test_both_spellings_of_the_tag_give_the_same() {
+        let old = load("[release]\ntag = \"tool-{version}\"\n").unwrap();
+        let new = load("[release]\nformat = 0\ntag = \"tool-{{ version }}\"\n").unwrap();
+        assert_eq!(old.release.unwrap().tag, new.release.unwrap().tag);
+    }
+
+    #[test]
+    fn test_every_and_types_are_checked_without_format() {
+        assert!(load("[release]\nevery = \"7d\"\ntypes = [\"feat\"]\n").is_ok());
+        assert!(load("[release]\nevery = \"weekly\"\n").is_err());
+        assert!(load("[release]\ntypes = []\n").is_err());
+        assert!(load("[release]\nif = \"days > 7\"\n").is_err());
     }
 
     #[test]

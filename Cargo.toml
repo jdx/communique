@@ -24,6 +24,8 @@ base64 = "0.23"
 clx = { version = "3", features = ["log"] }
 console = "0.16"
 toml = "1"
+tera = "2"
+expr-lang = { version = "2", default-features = false, features = ["regex"] }
 xx = "3"
 strum = { version = "0.28", features = ["derive"] }
 tempfile = "3"
