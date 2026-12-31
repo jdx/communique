@@ -188,9 +188,19 @@ fn ignores_headings_in_code_and_comments() {
         "````md\n```\n## Changelog\n```\n- Fixed: x\n````",
         "~~~\n## Changelog\n~~~",
         "<!--\n## Changelog\n-->",
+        "<!-- a --> <!--\n## Changelog\n-->",
+        "<div><!--\n## Changelog\n- Fixed: Hidden.\n--></div>",
         "##Changelog",
     ] {
         assert_eq!(parse(text, Source::Description), Ok(None), "{text}");
+    }
+    for text in [
+        "```text```\n\n## Changelog\n- Fixed: x",
+        "<div><!-- a --></div>\n\n## Changelog\n- Fixed: x",
+        "Write `<!--` first.\n## Changelog\n- Fixed: x",
+    ] {
+        let section = parse(text, Source::Description).unwrap();
+        assert_eq!(section.expect(text).entries.len(), 1, "{text}");
     }
     let template = "## changelog\r\n<!-- Write `None`\r\nif users don't notice it. -->\r\n\r\n- Fixed: x\r\n  y\r\n";
     let section = parse(template, Source::Description).unwrap().unwrap();
@@ -236,6 +246,10 @@ fn explains_what_is_wrong() {
             "- Changed: x. Upgrade: y",
             "Start a new line for `Upgrade:`",
         ),
+        (
+            "- Deprecated: x after the next upgrade: use JSON.\n  Upgrade: y",
+            "Start a new line for `upgrade:`",
+        ),
         ("- Fixed: x\n  Removal: 3.0.0", "only for `Deprecated`"),
         (
             "- Deprecated: x\n  Upgrade: y\n  Removal: soon",
@@ -251,6 +265,10 @@ fn explains_what_is_wrong() {
         (
             "- Fixed: x\n  # Usage\n- Foo: y",
             "inside an entry aren't possible: `# Usage`",
+        ),
+        (
+            "- Deprecated: x\n  Upgrade: y\n    ### Migration\n  Removal: 3.0.0",
+            "inside an entry aren't possible: `### Migration`",
         ),
         (
             "- Fixed: x\n  ---\n- Added: y",
@@ -276,6 +294,15 @@ fn explains_what_is_wrong() {
     assert!(problems("- Fixed: x\n  # Usage\n- Foo: y").contains("`Foo` isn't a kind"));
     // Everything at once, so nobody has to fix one problem after the other.
     assert_eq!(problems("- Breaking: x\n- Foo: y").lines().count(), 2);
+}
+
+#[test]
+fn code_can_start_with_a_wide_space() {
+    let section = section("- Changed: x\n  Upgrade: y\n  ```\n\u{2003}a\n   b\n  ```");
+    assert_eq!(
+        section.entries[0].upgrade.as_deref(),
+        Some("y\n\n```\n\u{2003}a\n b\n```")
+    );
 }
 
 #[test]

@@ -231,6 +231,20 @@ fn dependency_updates_need_no_entry() {
         let report = check(title, section, range(&update));
         assert_report(&report, Status::Failed, "\"level\": \"error\"");
     }
+    assert_report(
+        &check("chore(deps): update x (CVE-2026-1234)", "", range(&update)),
+        Status::Failed,
+        "names a security advisory",
+    );
+    assert_report(
+        &check("chore(deps): update x", "", range(&update)),
+        Status::Ok,
+        "type `chore`",
+    );
+    for section in ["", "## Changelog\n\n- Foo: x"] {
+        let report = check("fix(deps)!: update x", section, range(&update));
+        assert_report(&report, Status::Failed, "\"level\": \"error\"");
+    }
     // mise has a feature with this scope.
     assert_report(
         &check("fix(deps): say when a date is missing", "", range("HEAD")),

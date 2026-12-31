@@ -72,9 +72,9 @@ default message for squash commits. The entries are then in git.
 | Pull request | Entry |
 |--------------|-------|
 | `feat`, `fix`, `perf` and `security` | Required |
-| Any other conventional type, such as `chore` or `docs` | Optional |
+| Any other conventional type, such as `chore` or `docs` | Optional, except for the advisories below |
 | A title that isn't a conventional commit | Required |
-| Scope `deps`, if only files such as `Cargo.lock` or `package.json` changed | Optional, unless the title names a security advisory |
+| Scope `deps`, if only files such as `Cargo.lock` or `package.json` changed | Optional, unless the title names a security advisory. Then it's required for every type |
 | A revert | Required if the reverted change is in a release |
 
 `None` is a valid answer if users don't notice the change:
@@ -108,7 +108,8 @@ These lines can follow the text of an entry. Each starts on a new line:
 ### Breaking changes
 
 `Breaking` and a `!` in the title belong together, and one without the other is an
-error. A change of an experimental feature is `Breaking (experimental)` and has no `!`.
+error. A change of an experimental feature is `Breaking (experimental)`. It doesn't need
+a `!`, but a plain `Breaking` entry next to it still does.
 
 ### Planned removals
 

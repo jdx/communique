@@ -148,10 +148,13 @@ fn scan(text: &str) -> Vec<Line<'_>> {
                     fence = None;
                 }
                 Class::Code
-            } else if comment || trimmed.starts_with("<!--") {
-                comment = !trimmed.contains("-->");
+            } else if comment
+                || trimmed.starts_with("<!--")
+                || (starts_html(trimmed) && opens_comment(trimmed, false))
+            {
+                comment = opens_comment(trimmed, comment);
                 Class::Comment
-            } else if length >= 3 {
+            } else if length >= 3 && !(marker == Some('`') && trimmed[length..].contains('`')) {
                 fence = marker.map(|m| (m, length));
                 Class::Fence
             } else {
@@ -162,16 +165,37 @@ fn scan(text: &str) -> Vec<Line<'_>> {
         .collect()
 }
 
+/// Whether a comment is still open after this line.
+fn opens_comment(line: &str, open: bool) -> bool {
+    match (line.rfind("<!--"), line.rfind("-->")) {
+        (Some(start), Some(end)) => start > end,
+        (Some(_), None) => true,
+        (None, Some(_)) => false,
+        (None, None) => open,
+    }
+}
+
+/// Whether a line starts with an HTML tag. In other text, a heading ends the
+/// paragraph, so a comment that starts there can't hide it.
+fn starts_html(line: &str) -> bool {
+    line.strip_prefix('<')
+        .is_some_and(|rest| rest.starts_with(|c: char| c == '/' || c.is_ascii_alphabetic()))
+}
+
 impl<'a> Line<'a> {
     fn indent(&self) -> usize {
         self.text.len() - self.text.trim_start().len()
     }
 
     fn is_heading(&self) -> bool {
+        self.indent() < 4 && self.has_heading_marks()
+    }
+
+    /// Whether this is a heading once its indentation is gone.
+    fn has_heading_marks(&self) -> bool {
         let text = self.text.trim_start();
         let level = text.chars().take_while(|c| *c == '#').count();
         self.class == Class::Text
-            && self.indent() < 4
             && (1..=6).contains(&level)
             && text[level..].chars().next().is_none_or(char::is_whitespace)
     }
@@ -226,7 +250,7 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
         if source == Source::Description
             && !items.is_empty()
             && line.indent() >= 2
-            && (line.class == Class::Comment || line.is_heading() || line.is_rule())
+            && (line.class == Class::Comment || line.has_heading_marks() || line.is_rule())
         {
             problems.push(format!(
                 "Headings, horizontal lines and comments inside an entry aren't possible: `{}`.",
@@ -255,7 +279,8 @@ fn items(lines: &[Line<'_>], source: Source, problems: &mut Vec<String>) -> Vec<
                     item.parts.push(Part::Code(Vec::new()));
                 }
                 if let Some(Part::Code(code)) = item.parts.last_mut() {
-                    let cut = line.indent().min(code_indent);
+                    let spaces = line.text.bytes().take_while(|b| matches!(b, b' ' | b'\t'));
+                    let cut = spaces.take(code_indent).count();
                     code.push(line.text[cut..].trim_end().to_string());
                 }
                 continue;
@@ -337,8 +362,10 @@ static HEADER: LazyLock<Regex> = LazyLock::new(|| {
 });
 static PART_OF: LazyLock<Regex> =
     LazyLock::new(|| Regex::new(r"(?i)^part of #([0-9]+)\.?$").unwrap());
+/// A field in the middle of a line. It can start a line once GitHub has wrapped the
+/// text, so this has to find everything that `field` accepts.
 static MISPLACED_FIELD: LazyLock<Regex> =
-    LazyLock::new(|| Regex::new(r"\b(Upgrade|Removal|Package): ").unwrap());
+    LazyLock::new(|| Regex::new(r"(?i)(?:^|\s)(upgrade|removal|package):").unwrap());
 static INLINE_CODE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"`[^`]*`").unwrap());
 static PACKAGE: LazyLock<Regex> = LazyLock::new(|| Regex::new(r"^[@A-Za-z0-9_./-]+$").unwrap());
 static DATE: LazyLock<Regex> =
@@ -468,7 +495,7 @@ impl Item {
                 MISPLACED_FIELD.captures(&text).map(|c| c[1].to_string())
             })
         {
-            problems.push(format!("Start a new line for `{found}:` in `{quoted}`."));
+            problems.push(format!("Start a new line for `{found}:` in `{quoted}`, or use another word if it's only text."));
         }
         for (name, text, code) in fields.into_iter().skip(1) {
             if text.is_empty() && code.is_none() {

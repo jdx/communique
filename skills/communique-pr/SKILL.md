@@ -72,7 +72,8 @@ Each starts on a new line:
 ### Experimental features
 
 Add `(experimental)` to the kind if the documentation already calls the feature
-experimental. The title then has no `!`:
+experimental. Such an entry doesn't need a `!` in the title, but a plain `Breaking`
+entry next to it still does:
 
 ```md
 ## Changelog

@@ -293,9 +293,10 @@ pub fn check(root: &Path, change: &Change) -> Result<Report> {
             section = found;
         }
         // The release notes of a dependency can have a heading of the same name. An
-        // entry that is needed has to be right all the same.
+        // entry that is needed has to be right all the same, and so has the
+        // `Breaking` one that belongs to a `!`.
         Err(found) => {
-            let level = if only_dependencies && matches!(need, Need::No(_)) {
+            let level = if only_dependencies && !breaking && matches!(need, Need::No(_)) {
                 Level::Warning
             } else {
                 Level::Error
@@ -405,6 +406,11 @@ fn need(root: &Path, change: &Change, kind: Option<&str>, only_dependencies: boo
                 .into(),
         ));
     };
+    if only_dependencies && ADVISORY.is_match(title) {
+        return Ok(Need::Yes(
+            "The title names a security advisory, so users need to know about the update.".into(),
+        ));
+    }
     if !TYPES_WITH_ENTRY
         .iter()
         .any(|t| t.eq_ignore_ascii_case(kind))
@@ -413,7 +419,7 @@ fn need(root: &Path, change: &Change, kind: Option<&str>, only_dependencies: boo
             "No entry is needed for the type `{kind}`."
         )));
     }
-    if only_dependencies && !ADVISORY.is_match(title) {
+    if only_dependencies {
         return Ok(Need::No(
             "No entry is needed, because only dependencies were updated.".into(),
         ));
