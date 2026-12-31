@@ -421,3 +421,161 @@ fn announcements_can_stand_in_files() {
     repo.tag("v1.3.0");
     assert_eq!(due(&repo), [2]);
 }
+
+#[test]
+fn a_file_goes_with_its_reverted_change() {
+    let repo = repo();
+    repo.write_file("changes/topic.md", "- Added: One.\n");
+    commit(&repo, "feat: a (#1)");
+    commit(&repo, "Revert \"feat: a\" (#2)\n\nReverts #1");
+    let left = next(&repo);
+    assert_eq!(body(&left), "_No changes that users notice._\n");
+    assert!(left.problems[0].contains("`changes/topic.md` can be deleted"));
+
+    // The revert can delete the file, and be the release itself.
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    repo.write_file("changes/README.md", "Text.");
+    git(repo.path(), &["add", "."], None).unwrap();
+    git(repo.path(), &["commit", "-q", "--amend", "--no-edit"], None).unwrap();
+    repo.tag("v1.1.0");
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    assert_eq!(body(&release), "_No changes that users notice._\n");
+    assert!(release.problems.is_empty(), "{:?}", release.problems);
+}
+
+#[test]
+fn a_release_may_delete_the_files_of_the_last_one() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    repo.write_file("changes/two.md", "- Added: Two.\n");
+    commit_files(&repo, "docs: b (#2)");
+    repo.tag("v1.1.0");
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit(&repo, "fix: c (#3)");
+    repo.tag("v1.2.0");
+    let release = preview(repo.path(), Some("v1.2.0"), None).unwrap();
+    assert_eq!(body(&release), "### Fixed\n\n- C (#3)\n");
+    assert!(release.problems.is_empty(), "{:?}", release.problems);
+}
+
+#[test]
+fn the_file_of_a_pull_request_is_known_before_its_number() {
+    let repo = repo();
+    let base = commit(&repo, "feat: old (#1)");
+    repo.write_file("changes/99.md", "- Added: Numbered.\n");
+    repo.write_file("changes/alpha.md", "- Added: Named.\n");
+    commit(&repo, "work");
+    let mut change = Change {
+        number: Some(99),
+        title: Some("feat: x".into()),
+        description: "## Changelog\n\n- Fixed: Replaced.\n".into(),
+        range: Some((base, "HEAD".into())),
+    };
+    for number in [Some(99), None] {
+        change.number = number;
+        let report = check(repo.path(), &change).unwrap();
+        let texts: Vec<&str> = report.entries.iter().map(|e| e.text.as_str()).collect();
+        assert_eq!(texts, ["Numbered.", "Named."], "{number:?}: {report:?}");
+    }
+    // For a merged one, it's a correction.
+    repo.write_file("changes/1.md", "- Added: Better.\n");
+    git(
+        repo.path(),
+        &["rm", "-q", "changes/99.md", "changes/alpha.md"],
+        None,
+    )
+    .unwrap();
+    commit(&repo, "work");
+    let report = check(repo.path(), &change).unwrap();
+    assert_eq!(report.entries[0].text, "Replaced.");
+}
+
+#[test]
+fn a_file_of_a_release_can_not_be_edited() {
+    let repo = repo();
+    repo.write_file("changes/two.md", "- Added: Two.\n");
+    let base = commit(&repo, "feat: a (#1)");
+    repo.tag("v1.1.0");
+    repo.write_file("changes/two.md", "- Added: Two, corrected.\n");
+    commit_files(&repo, "work");
+    let report = run(&repo, &base, "docs: x", "Text.");
+    assert!(
+        errors(&report)[0].contains("it belongs to v1.1.0"),
+        "{report:?}"
+    );
+
+    // It can be deleted, and then the name is free.
+    git(repo.path(), &["rm", "-q", "changes/two.md"], None).unwrap();
+    let base = commit_files(&repo, "work");
+    assert_eq!(run(&repo, "v1.1.0", "fix: x", "Text.").status, Status::Ok);
+    repo.write_file("changes/two.md", "- Added: Another.\n");
+    commit(&repo, "work");
+    assert_eq!(run(&repo, &base, "feat: x", "Text.").status, Status::Ok);
+}
+
+#[test]
+fn only_files_with_entries_need_no_entry() {
+    let repo = repo();
+    repo.write_file("changes/README.md", "Text.");
+    commit_files(&repo, "work");
+    let report = run(&repo, "v1.0.0", "fix: x", "Text.");
+    assert!(
+        errors(&report)[0].contains("no `## Changelog` section"),
+        "{report:?}"
+    );
+}
+
+#[test]
+fn edit_names_the_file_that_has_the_entries() {
+    let repo = repo();
+    repo.write_file("changes/topic.md", "- Added: One.\n");
+    commit(&repo, "feat: a (#1)");
+    commit(&repo, "feat: b (#2)");
+    let done = edit(repo.path(), "1").unwrap();
+    assert_eq!(
+        (done.path.as_str(), done.existed),
+        ("changes/topic.md", true)
+    );
+    assert!(!repo.path().join("changes/1.md").exists());
+    assert_eq!(edit(repo.path(), "2").unwrap().path, "changes/2.md");
+}
+
+#[test]
+fn an_announcement_is_what_its_release_had() {
+    let repo = repo();
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.2.0\n";
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/1.md", text);
+    repo.write_file("changes/two.md", "- Added: Two.\n");
+    commit(&repo, "feat: b (#2)");
+    repo.tag("v1.1.0");
+    // These edits came too late.
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    repo.write_file("changes/two.md", text);
+    commit(&repo, "feat: c (#3)");
+    repo.tag("v1.2.0");
+    let due: Vec<u64> = next(&repo).removals_due.iter().map(|r| r.change).collect();
+    assert_eq!(due, [1]);
+    for (number, status) in [(1, Status::Ok), (2, Status::Failed)] {
+        let section = format!("## Changelog\n\n- Removed #{number}: Gone.\n");
+        assert_eq!(
+            run(&repo, "HEAD", "feat: x", &section).status,
+            status,
+            "{number}"
+        );
+    }
+}
+
+#[test]
+fn a_file_that_can_not_be_read_hides_no_reminder() {
+    let repo = repo();
+    commit(
+        &repo,
+        "feat: a (#1)\n\n## Changelog\n\n- Deprecated: Old.\nUpgrade: Use the new one.\nRemoval: 2020-01-01\n",
+    );
+    repo.write_file("changes/1.md", "- Foo: x\n");
+    let preview = next(&repo);
+    assert_eq!(preview.problems.len(), 1);
+    assert_eq!(preview.removals_due.len(), 1);
+}

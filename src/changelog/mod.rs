@@ -264,7 +264,7 @@ pub fn check(root: &Path, change: &Change) -> Result<Report> {
     };
     let only_dependencies =
         matches!(scope, "deps" | "deps-dev") && all_files(&|f| is_dependency_file(f));
-    let only_entries = all_files(&|f| f.starts_with(files::DIR));
+    let only_entries = all_files(&files::is_file);
     let need = if only_entries {
         Need::No("No entry is needed, because only files in `changes/` changed.".into())
     } else {
@@ -306,7 +306,15 @@ pub fn check(root: &Path, change: &Change) -> Result<Report> {
             Ok(section) => {
                 let released = match file.number {
                     Some(number) => files::already_released(root, number)?,
-                    None => None,
+                    None => {
+                        let base = change.range.as_ref().map_or("HEAD", |(base, _)| base);
+                        files::released_in(root, base, &file.path)?.map(|release| {
+                            format!(
+                                "it belongs to {release}. Correct the section of that release in \
+                                 the changelog instead."
+                            )
+                        })
+                    }
                 };
                 match released {
                     Some(reason) => vec![format!("`{}` isn't possible: {reason}", file.path)],

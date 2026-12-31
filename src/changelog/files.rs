@@ -20,6 +20,8 @@ pub struct File {
     pub number: Option<u64>,
     /// The error says what is wrong, and names the file.
     pub section: std::result::Result<Section, String>,
+    /// The commit of the release deleted it, so nobody has to do anything about it.
+    pub is_deleted: bool,
 }
 
 impl File {
@@ -36,6 +38,7 @@ impl File {
             path: path.into(),
             number,
             section: section.map_err(|problem| format!("`{path}` can't be read: {problem}")),
+            is_deleted: false,
         }
     }
 }
@@ -101,7 +104,10 @@ pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
         let kept: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
         for path in names(root, &parent)? {
             if !kept.contains(&path) {
-                files.push(read(root, &parent, &path)?);
+                files.push(File {
+                    is_deleted: true,
+                    ..read(root, &parent, &path)?
+                });
             }
         }
     }
@@ -122,7 +128,14 @@ impl Past {
         number(&self.path)
     }
 
+    /// Its content in the first release that had it. An edit after that came too late.
     pub fn read(&self, root: &Path) -> Result<File> {
+        if self.last != self.added_in
+            && let Some(release) = history::first_release(root, &self.added_in)?
+            && let Some(last) = history::last_change(root, &release, &self.path)?
+        {
+            return read(root, &last, &self.path);
+        }
         read(root, &self.last, &self.path)
     }
 }
@@ -163,7 +176,9 @@ pub fn released_entries(root: &Path, number: u64, commit: &Commit) -> Result<Vec
     }
     let mut corrected = None;
     let mut entries = Vec::new();
-    for past in past(root, &history::release_tags(root)?)? {
+    // What a later release has doesn't belong to the announcement.
+    let release = history::first_release(root, &commit.sha)?.unwrap_or_default();
+    for past in past(root, &format!("{release}\n"))? {
         let corrects = past.number() == Some(number);
         let adds = past.number().is_none() && commits.contains(&past.added_in);
         if (corrects && corrected.is_none()) || adds {
@@ -210,7 +225,15 @@ impl InPullRequest {
             }
             let file = read(root, head, &path)?;
             let own = match file.number {
-                Some(number) => change.number == Some(number),
+                Some(number) => match change.number {
+                    Some(own) => own == number,
+                    // Before the pull request is known, a new file for one that isn't
+                    // merged can only be its own.
+                    None => {
+                        !old.contains(&path)
+                            && history::pull_request(root, &format!("{base}\n"), number)?.is_none()
+                    }
+                },
                 None => !old.contains(&path),
             };
             if own {
@@ -219,8 +242,33 @@ impl InPullRequest {
                 found.others.push(file);
             }
         }
+        // The one that replaces the description comes first, and the others add to it.
+        found.own.sort_by_key(|file| file.number.is_none());
         Ok(found)
     }
+}
+
+/// The release that a file with a name of its own belongs to, by what `base` has.
+pub fn released_in(root: &Path, base: &str, path: &str) -> Result<Option<String>> {
+    let past = past(root, &format!("{base}\n"))?;
+    match past.iter().find(|past| past.path == path) {
+        Some(past) => history::first_release(root, &past.added_in),
+        None => Ok(None),
+    }
+}
+
+/// The files that already have the entries of a commit, instead of its message.
+fn describing(root: &Path, commit: &Commit) -> Result<Vec<String>> {
+    let mut commits = HashSet::from([commit.sha.clone()]);
+    if commit.is_merge {
+        commits.extend(history::merged_commits(root, &commit.sha, None)?);
+    }
+    let past = past(root, "HEAD\n")?;
+    let files = on_disk(root)?.into_iter().filter(|file| {
+        let added = past.iter().find(|past| past.path == file.path);
+        file.number.is_none() && added.is_some_and(|past| commits.contains(&past.added_in))
+    });
+    Ok(files.map(|file| file.path).collect())
 }
 
 /// Why a file can't correct this pull request, if it's released.
@@ -237,6 +285,7 @@ pub fn already_released(root: &Path, number: u64) -> Result<Option<String>> {
 /// What `changelog edit` did.
 #[derive(Debug)]
 pub struct Edit {
+    /// More than one if several files have the entries already.
     pub path: String,
     pub existed: bool,
     pub warning: Option<String>,
@@ -267,6 +316,16 @@ pub fn edit(root: &Path, number: &str) -> Result<Edit> {
             "no commit of this branch belongs to #{number}. If it isn't merged yet, edit its description instead"
         )));
     };
+    if let Ok(None) = entry::parse(&commit.message, entry::Source::Commit) {
+        let files = describing(root, &commit)?;
+        if !files.is_empty() {
+            return Ok(Edit {
+                path: files.join(", "),
+                existed: true,
+                warning: None,
+            });
+        }
+    }
     let (text, warning) = match entry::parse(&commit.message, entry::Source::Commit) {
         Ok(Some(section)) => (section.to_string(), None),
         Ok(None) => (preview::title_as_section(root, &commit)?, None),

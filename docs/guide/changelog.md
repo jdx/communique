@@ -165,7 +165,7 @@ communique changelog edit 123
 ```
 
 This creates `changes/123.md` with the present entries of #123, or with its title if it
-has none. Edit the file and commit it. It counts instead of the description, and has the
+has none. If the entries are in a file already, it names that file. Edit the file and commit it. It counts instead of the description, and has the
 same lines without the heading:
 
 ```md
@@ -180,8 +180,10 @@ released already is an error. Correct the changelog itself then.
 helps in two cases:
 
 - **You merge without squashing,** or your forge doesn't copy the description into the
-  commit. Then each pull request adds such a file. The file speaks for the whole pull
-  request, so its other commits aren't listed.
+  commit. Then each pull request adds such a file. In a merge commit, the file speaks for
+  the whole pull request, so its other commits aren't listed. After a rebase, git doesn't
+  know which commits belonged together. The file only speaks for the commit that adds it,
+  so give the others a `## Changelog` section with `None`.
 - **An entry belongs to no pull request.**
 
 Only Markdown files directly in `changes/` count, and `README.md` doesn't. After a

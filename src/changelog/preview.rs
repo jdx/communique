@@ -256,7 +256,12 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
     };
     let date = history::commit_date(root, &head)?;
     let files = preview.assign(root, &changes, files, base.as_deref(), &head)?;
-    let replaced = files.corrections.keys().copied().collect();
+    // For one that can't be read, the commit message still counts.
+    let readable = files
+        .corrections
+        .iter()
+        .filter(|(_, file)| file.section.is_ok());
+    let replaced = readable.map(|(i, _)| *i).collect();
     preview.collect(root, &changes, files)?;
     preview.find_due_removals(root, &changes, &replaced, &head, &date)?;
     if tag.is_some() {
@@ -455,7 +460,7 @@ impl Preview {
         let touched = history::touched(root, &revisions, files::DIR)?;
         for (sha, _) in &touched {
             let own = history::commit_files(root, sha)?;
-            if own.iter().all(|path| path.starts_with(files::DIR))
+            if own.iter().all(|path| files::is_file(path))
                 && let Some(i) = changes.iter().position(|c| c.commit.sha == *sha)
             {
                 found.only.insert(i);
@@ -475,6 +480,8 @@ impl Preview {
             if let Some(number) = file.number {
                 if let Some(i) = by_number.get(&number) {
                     found.corrections.insert(*i, file);
+                } else if file.is_deleted {
+                    // It was left from an earlier release.
                 } else if let Some(reason) = files::already_released(root, number)? {
                     self.problems
                         .push(format!("`{path}` can be deleted: {reason}"));
@@ -490,6 +497,9 @@ impl Preview {
                 .iter()
                 .find(|(_, files)| files.iter().any(|(status, p)| *status == 'A' && p == path));
             if added.is_none() && old.contains(path) {
+                if file.is_deleted {
+                    continue;
+                }
                 self.problems.push(format!(
                     "`{path}` can be deleted: it belongs to {}. Correct the section of that release \
                      in the changelog instead.",
@@ -523,20 +533,10 @@ impl Preview {
         for (i, change) in changes.iter().enumerate() {
             let correction = files.corrections.remove(&i);
             let mut described_by = described.remove(&i);
-            for file in files.added.remove(&Some(i)).into_iter().flatten() {
-                if is_silent(change) {
-                    described_by = Some(format!("`{}`", file.path));
-                }
-                let start = self.entries.len();
-                self.add_file(file, Some(change));
-                items
-                    .entry(i)
-                    .or_default()
-                    .extend(start..self.entries.len());
-            }
+            let added = files.added.remove(&Some(i)).unwrap_or_default();
             if let Some(revert) = reverts.undone.get(&i) {
                 let name = changes[*revert].name();
-                if let Some(file) = correction {
+                for file in correction.iter().chain(&added).filter(|f| !f.is_deleted) {
                     self.problems.push(format!(
                         "`{}` can be deleted, because {name} reverted {} before a release.",
                         file.path,
@@ -546,6 +546,17 @@ impl Preview {
                 self.left_out
                     .push(change.left_out(format!("{name} reverted it before a release")));
                 continue;
+            }
+            for file in added {
+                if is_silent(change) {
+                    described_by = Some(format!("`{}`", file.path));
+                }
+                let start = self.entries.len();
+                self.add_file(file, Some(change));
+                items
+                    .entry(i)
+                    .or_default()
+                    .extend(start..self.entries.len());
             }
             let mut file = None;
             let corrected = match correction {
@@ -757,11 +768,12 @@ impl Preview {
                 // The present files of unreleased changes are known already.
                 Some(number) if unreleased_numbers.contains(&number) => continue,
                 None if unreleased.contains(past.added_in.as_str()) => continue,
-                Some(number) if !corrected.insert(number) => continue,
+                Some(number) if corrected.contains(&number) => continue,
                 Some(number) => Belongs::Number(number),
                 None => Belongs::Commit(past.added_in.clone()),
             };
             if let Ok(section) = past.read(root)?.section {
+                corrected.extend(past.number());
                 entries.extend(section.entries.into_iter().map(|e| (belongs.clone(), e)));
             }
         }

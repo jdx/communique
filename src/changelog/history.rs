@@ -201,6 +201,23 @@ pub fn touched(
     Ok(commits)
 }
 
+/// The last commit up to `revision` that added or changed a file.
+pub fn last_change(root: &Path, revision: &str, path: &str) -> Result<Option<String>> {
+    let args = [
+        "log",
+        "-1",
+        "--topo-order",
+        "--no-renames",
+        "--diff-filter=AM",
+        "--format=%H",
+        revision,
+        "--",
+        path,
+    ];
+    let sha = git(root, &args, None)?;
+    Ok(Some(sha.trim().to_string()).filter(|sha| !sha.is_empty()))
+}
+
 /// The files that a commit changed. A merge has none.
 pub fn commit_files(root: &Path, commit: &str) -> Result<Vec<String>> {
     let args = [
