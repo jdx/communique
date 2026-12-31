@@ -1047,3 +1047,171 @@ test("the enroll program only takes a passkey for its own address", async () => 
   assert.equal(elsewhere.passkey, "");
   assert.match(await (await fetch(origin + "/enroll")).text(), /src="\/enroll\.js"/);
 });
+
+const reports = async () => {
+  await site.test("idle");
+  return (await site.hub()).reports ?? [];
+};
+/** The page that a link on GitHub opens. */
+const linked = ({ comment }) => {
+  const [, address] = /^\[Confirm or reject this release\]\(([^()\s]+)\)$/.exec(comment);
+  assert.ok(address.startsWith(origin + "/release?key="), address);
+  return address.slice(origin.length);
+};
+const repeated = (attempt) => site.hub((hub) =>
+  Object.assign(hub.repositories[0].runs[0], { status: "waiting", run_attempt: attempt, environments: ["release"] }));
+
+test("a waiting job links to its page once, and goes on waiting", async () => {
+  await state();
+  for (let i = 0; i < 3; i++) await site.webhook(site.asks(7));
+  await site.look();
+  const [report, ...others] = await reports();
+  assert.deepEqual(others, []);
+  assert.deepEqual(report.fields, ["environment_name", "comment"]);
+  assert.deepEqual([report.run, report.environment], [7, "release"]);
+  assert.deepEqual(await answers(), []);
+  const shown = await site.look(linked(report));
+  assert.match(shown.html, /example\/widget 1\.2\.3/);
+  await site.decide("confirm-unreviewed", { shown });
+  assert.deepEqual(await answers(), ["7 approved"]);
+  assert.equal((await reports()).length, 1);
+});
+
+test("a job that is let through at once gets no link", async () => {
+  await state();
+  await site.decide();
+  const before = (await reports()).length;
+  await add(run(8, { event: "release", head_sha: R, head_branch: "v1.2.3" }));
+  await site.webhook(site.asks(8));
+  assert.deepEqual(await answers(), ["7 approved", "8 approved"]);
+  assert.equal((await reports()).length, before);
+});
+
+test("only a job that GitHub knows as waiting gets a link, for each environment", async () => {
+  await site.test("settings", { ENVIRONMENTS: "release,docs" });
+  try {
+    await site.hub((hub) => { hub.repositories[0].runs[0].environments = ["docs"]; });
+    await site.webhook(site.asks(7, 1, "other"));
+    await site.webhook(site.asks(7));
+    await site.webhook(site.asks(99));
+    assert.deepEqual(await reports(), []);
+    await site.hub((hub) => { hub.repositories[0].runs[0].environments = ["docs", "release"]; });
+    await site.webhook(site.asks(7));
+    await site.webhook(site.asks(7, 1, "docs"));
+    assert.deepEqual((await reports()).map(({ environment }) => environment).sort(), ["docs", "release"]);
+  } finally {
+    await site.test("settings", { ENVIRONMENTS: "release" });
+  }
+});
+
+test("the link still leads to the right page after the run is repeated", async () => {
+  // It hasn't stated anything, so each attempt has a page of its own.
+  await site.webhook(site.asks(7));
+  const [report] = await reports();
+  await site.decide("reject", { shown: await site.look(linked(report)) });
+  // The webhook of the second attempt is lost.
+  await repeated(2);
+  const shown = await site.look(linked(report));
+  assert.equal((await reports()).length, 1);
+  assert.equal(JSON.parse(shown.releases[0].key)[4], "7/2");
+  // Without an answer from GitHub, the page doesn't show an earlier attempt as if it was all.
+  await repeated(3);
+  await site.hub((hub) => { hub.repositories[0].runs[0].broken = "details"; });
+  assert.match((await site.look(linked(report))).html, /GitHub can&#39;t be read completely now/);
+  await site.hub((hub) => { hub.repositories[0].runs[0].broken = true; });
+  await site.test("sql", ["DELETE FROM waits"]);
+  assert.match((await site.look(linked(report))).html, /GitHub answered 503 for run 7/);
+  await site.hub((hub) => { hub.repositories[0].runs[0].broken = false; });
+  assert.equal(JSON.parse((await site.look(linked(report))).releases[0].key)[4], "7/3");
+  // It says later what it publishes.
+  await state({ run_attempt: "3" });
+  const later = await site.look(linked(report));
+  assert.match(later.html, /example\/widget 1\.2\.3/);
+  await site.decide("confirm-unreviewed", { shown: later });
+  assert.deepEqual(await answers(), ["7 rejected", "7 approved"]);
+});
+
+test("the link of a finished run works if another run can't be read, or it was deleted", async () => {
+  await state();
+  await add(run(8, { event: "push" }));
+  await site.webhook(site.asks(7));
+  await site.webhook(site.asks(8));
+  const report = (await reports()).find(({ run }) => run === 7);
+  await site.decide("confirm-unreviewed", { shown: await site.look(linked(report)) });
+  await site.hub((hub) => {
+    hub.repositories[0].runs[0].status = "completed";
+    hub.repositories[0].runs[1].broken = true;
+  });
+  assert.match((await site.look(linked(report))).html, /Something may be missing here.*GitHub answered 503.*You have confirmed this/s);
+  await site.hub((hub) => { hub.repositories[0].runs.shift(); });
+  assert.match((await site.look(linked(report))).html, /You have confirmed this/);
+});
+
+test("the link also shows other runs of the release, whose webhook got lost", async () => {
+  await state();
+  await site.job("/api/v1/reports", review());
+  await site.webhook(site.asks(7));
+  const [report] = await reports();
+  assert.equal((await site.look(linked(report))).releases[0].reviewed, true);
+  await add(run(9));
+  await state({ run_id: "9" });
+  // This one has no review.
+  const shown = await site.look(linked(report));
+  assert.equal(shown.releases[0].reviewed, false);
+  assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
+  // Nothing can be confirmed while it can't be read.
+  await site.test("sql", ["DELETE FROM waits WHERE run = 9"]);
+  await site.hub((hub) => { hub.repositories[0].runs[1].broken = true; });
+  const partly = await site.look(linked(report));
+  assert.match(partly.html, /GitHub can&#39;t be read completely now/);
+  assert.deepEqual(partly.releases, []);
+});
+
+test("the link follows a pushed run that states another name later", async () => {
+  await site.hub((hub) => {
+    const [widget] = hub.repositories;
+    widget.refs["tags/v1.3.0"] = M;
+    // Another run goes on waiting for what the first one seemed to publish.
+    widget.runs = [run(8, { event: "push" }), run(9, { event: "push" })];
+  });
+  await site.webhook(site.asks(8));
+  const [report] = await reports();
+  assert.equal((await state({ run_id: "8", event_name: "push" }, { commit: M, ref: "refs/tags/v1.3.0" })).status, 201);
+  const { releases } = await site.look(linked(report));
+  assert.equal(JSON.parse(releases[0].key)[2], "1.3.0");
+  assert.match((await site.look(linked(report).replace("run=8", "run=x"))).html, /This link isn&#39;t understood/);
+});
+
+test("a refused link is tried three times, and one without a clear answer once", async () => {
+  await state();
+  for (const [status, tries] of [[403, 3], [500, 1]]) {
+    await site.test("sql", ["DELETE FROM links"]);
+    await site.hub((hub) => { hub.speechless = status; hub.tried = 0; });
+    for (let i = 0; i < 5; i++) await site.webhook(site.asks(7));
+    assert.deepEqual(await reports(), []);
+    assert.equal((await site.hub()).tried, tries, `${status}`);
+  }
+  await site.decide();
+  assert.deepEqual(await answers(), ["7 approved"]);
+});
+
+test("a link that was refused once arrives later", async () => {
+  await state();
+  await site.hub((hub) => { hub.speechless = 404; });
+  await site.webhook(site.asks(7));
+  await site.hub((hub) => { hub.speechless = 0; });
+  await site.look();
+  await site.look();
+  assert.equal((await reports()).length, 1);
+});
+
+test("a slow link doesn't delay the decision", async () => {
+  await state();
+  await site.hub((hub) => { hub.late = 5000; });
+  const { outcomes } = await site.decide();
+  assert.equal(outcomes[0].jobs[0].state, "approved");
+  const { tried, reports: arrived } = await site.hub();
+  assert.equal(tried, 1);
+  assert.deepEqual(arrived, []);
+  await site.test("idle");
+});

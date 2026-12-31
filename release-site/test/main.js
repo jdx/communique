@@ -14,6 +14,12 @@ globalThis.fetch = async (url, options) => {
 
 export class ReleaseDesk extends Desk {
   ahead = 0;
+  links = new Set();
+  link(...args) {
+    const work = super.link(...args);
+    this.links.add(work);
+    return work.finally(() => this.links.delete(work));
+  }
   now() {
     return Date.now() + (this.ahead ?? 0);
   }
@@ -58,7 +64,7 @@ export class ReleaseDesk extends Desk {
       // Wait until the list of repositories was read behind the scenes.
       case "listed": await this.github.listing; await new Promise((resolve) => setTimeout(resolve, 0)); return null;
       // Wait until what a webhook started is done.
-      case "idle": while (this.looks.size) await Promise.allSettled([...this.looks.values()]); return null;
+      case "idle": while (this.looks.size || this.links.size) await Promise.allSettled([...this.looks.values(), ...this.links]); return null;
     }
   }
 }

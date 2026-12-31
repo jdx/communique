@@ -50,6 +50,12 @@ Any other commit waits again. **Reject** refuses the jobs that wait now, and end
 earlier confirmation of that release. If somebody repeats a rejected job, it waits for you
 again.
 
+While a job waits, its run on GitHub links to the page where you decide. The link is in the
+column **Comment** of the box **Deployment protection rules**. The site posts it once for each
+run and environment, and it still works if the run is repeated. Everybody who can see the run
+can see the link, but only you can open it. If GitHub doesn't take it, the job waits just the
+same, and you find it on the first page of the site.
+
 A release is only ticked for you if it has a finished review without findings and nothing
 in it stands out. The first release of a repository never is.
 
@@ -121,6 +127,8 @@ Open the site. It now lists the settings that are missing.
 
 If your repositories are in more than one account, allow any account to install it. The site
 ignores all installations outside `ACCOUNTS`.
+
+The site needs to write deployments to answer for a waiting job, and to put its link next to it.
 
 Put the App's number into `APP_ID` and deploy again. Then generate a private key, and save
 the key and the webhook secret as secrets of the Worker:

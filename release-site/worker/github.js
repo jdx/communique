@@ -304,4 +304,16 @@ export class GitHub {
       `/repos/${repository.name}/actions/runs/${run}/deployment_protection_rule`, token,
       { environment_name: environment, state, comment });
   }
+
+  /**
+   * Prepare to show a comment next to the waiting job of a run. Without a `state`, GitHub takes
+   * it as a status report, which decides nothing. So there must never be one here.
+   */
+  async commenter(repository, { run, environment }) {
+    const token = await this.newToken(repository.installation,
+      { repository_ids: [repository.id], permissions: { deployments: "write" } });
+    return (comment) => send(`run ${run} of ${repository.name}`,
+      `/repos/${repository.name}/actions/runs/${run}/deployment_protection_rule`, token,
+      { environment_name: environment, comment });
+  }
 }

@@ -132,14 +132,17 @@ const dock = (page) => html`<div class="dock" data-page="${page}" data-most="${S
   <button data-action="confirm-unreviewed">Confirm without review</button>
   <button class="main" data-action="confirm">Confirm</button></div></div>`;
 
+/** What couldn't be read from GitHub. */
+const incomplete = (failed) => failed.length > 0 && html`<div class="doubt" role="status"><b>Something may be missing here</b>
+  ${failed.map(({ name, why }) => html`<p>${name}: ${why}</p>`)}<p><a href="/">Try again</a></p></div>`;
+
 export function listPage(env, { page, releases, failed, confirmed, repositories }) {
   const look = releases.filter(({ closely }) => closely), rest = releases.filter(({ closely }) => !closely);
   let i = 0, ticked = 0;
   const section = (title, why, list) => list.length > 0 && html`<section><h2>${title}</h2>${why && html`<p class="why">${why}</p>`}
     <ul>${list.map((one) => entry(one, i++, !one.closely && ticked++ < MOST))}</ul></section>`;
   return textOf(html`<div><h1>${releases.length ? `${many(releases.length, "release waits", "releases wait")} for you` : "Nothing waits for you"}</h1>
-    ${failed.length > 0 && html`<div class="doubt" role="status"><b>Something may be missing here</b>
-      ${failed.map(({ name, why }) => html`<p>${name}: ${why}</p>`)}<p><a href="/">Try again</a></p></div>`}
+    ${incomplete(failed)}
     ${section("Look closely", "Not included until you tick them.", look)}
     ${section("Reviewed, and nothing that stands out", null, rest)}
     ${releases.length > 0 && names}
@@ -226,11 +229,12 @@ function vettedSection({ vetted: { known, unknown } }) {
 /** Whether a starting point would spare a review anything. */
 const canBegin = ({ found, vetted, begun }) => found?.base && !begun && vetted.unknown.some(({ checksum }) => checksum);
 
-export function releasePage(env, { page, release: one }) {
+export function releasePage(env, { page, release: one, failed }) {
   const { about, repository, waits, active, found } = one;
   return textOf(html`<div><h1>${nameOf(one)}</h1>
     <p class="meta">Commit <a class="path" href="${github}${repository.name}/commit/${about.commit}">${about.commit}</a></p>
     <p>${size(one)}</p>
+    ${incomplete(failed)}
     ${active && html`<p>You have confirmed this. Further jobs go on by themselves until 24 hours after that.</p>`}
     <div class="warnings">${warnings(one)}</div>
     ${canBegin(one) && html`<p class="note">This repository has no starting point yet, so a review reads all of its dependencies.
