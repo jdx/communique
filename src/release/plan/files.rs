@@ -98,7 +98,7 @@ pub fn plan(
 
     publish(settings, units, &mut planned)?;
     let used = used_by_commands(settings, &planned)?;
-    check_builds_are_used(settings, units, &archives, &used)?;
+    check_builds_are_used(settings, units, &archives, &planned, &used)?;
     if !settings.publishes.is_empty() {
         for archive in &archives {
             let name = &archive.name.value;
@@ -677,25 +677,16 @@ fn check_builds_are_used(
     settings: &Settings,
     units: &[Unit],
     archives: &[Archive],
+    planned: &Files,
     used: &BTreeSet<String>,
 ) -> Result<()> {
-    let github: Vec<_> = settings
-        .publishes
-        .iter()
-        .filter_map(|p| match &p.kind {
-            PublishKind::GitHub(github) => github.files.as_ref(),
-            _ => None,
-        })
-        .flatten()
-        .map(|name| name.value.as_str())
-        .collect();
     for build in &settings.builds {
         let name = &build.name.value;
         let mut own = units.iter().filter(|unit| unit.build.name.value == *name);
-        let one_is_published = own
-            .clone()
-            .flat_map(|unit| &unit.files)
-            .any(|file| github.contains(&file.as_str()));
+        let published = planned
+            .files
+            .iter()
+            .any(|file| file.kind == FileKind::Build && file.from == *name);
         let in_archive = archives.iter().any(|archive| match &archive.builds {
             Some(builds) => builds.iter().any(|b| b.value == *name),
             None => archive.name.value == *name,
@@ -703,8 +694,7 @@ fn check_builds_are_used(
         if own.all(|unit| unit.programs.is_empty())
             && !in_archive
             && !used.contains(name)
-            && !github.contains(&name.as_str())
-            && !one_is_published
+            && !published
         {
             return Err(settings.source.error(
                 &build.name.span,

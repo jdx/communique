@@ -354,10 +354,14 @@ impl Plan {
 /// Check that the settings fit each other, with a made-up version.
 pub fn check(settings: &Settings) -> Result<()> {
     let version = "1.2.3";
-    let tag = match &settings.release.tag {
-        Some(tag) => render(&settings.source, tag, &Values::version(version, "", ""))?,
-        None => format!("v{version}"),
-    };
+    // Put together like the tag of a real release.
+    let (before, after) = settings
+        .release
+        .tag
+        .as_ref()
+        .and_then(|tag| super::settings::tag_parts(tag))
+        .unwrap_or(("v", ""));
+    let tag = format!("{before}{version}{after}");
     let release = Release {
         project: String::new(),
         version: version.into(),

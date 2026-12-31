@@ -380,6 +380,36 @@ files = {files}
 }
 
 #[test]
+fn a_build_hidden_by_another_name_is_unused() {
+    let text = |file: &str, publish: &str| {
+        format!(
+            r#"
+[release]
+format = 0
+[build.tool]
+type = "command"
+command = "make tool"
+targets = ["linux-amd64"]
+bins = ["tool"]
+[build.lib]
+type = "command"
+command = "make lib"
+targets = ["linux-amd64"]
+files = ["{file}"]
+[publish.github]
+files = ["{publish}"]
+"#
+        )
+    };
+    let check = |file, publish| check(&settings(&text(file, publish)).unwrap());
+    check("tool.so", "tool.so").unwrap();
+    for name in ["archives", "tool"] {
+        let error = check(name, name).unwrap_err().to_string();
+        assert!(error.contains("nothing uses the results"), "{error}");
+    }
+}
+
+#[test]
 fn tags_of_crates_are_compared_with_the_real_release_tag() {
     let text = |tag: &str| {
         format!(
@@ -399,6 +429,15 @@ crates-io.packages = [
     };
     // The versions of `b` and `c` aren't known here, so they may differ.
     check(&settings(&text("tool-{{ version }}")).unwrap()).unwrap();
+    // The text around the version is kept as it is.
+    check(
+        &settings(
+            &text("v- {{- version }}")
+                .replace("name = \"a\", tag = \"v", "name = \"a\", tag = \"v-"),
+        )
+        .unwrap(),
+    )
+    .unwrap();
     let error = check(&settings(&text("v{{ version }}")).unwrap()).unwrap_err();
     assert!(error.to_string().contains("looks like one of the release"));
 
