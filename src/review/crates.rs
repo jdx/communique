@@ -24,7 +24,9 @@ const MAX_DOWNLOAD: usize = 20_000_000;
 const MAX_UNPACKED: u64 = 100_000_000;
 /// What to read of one crate, at most.
 const MAX_TEXT: usize = 2_000_000;
-/// The same for all crates together, which are kept in memory.
+/// How many findings the check for hidden characters lists for one crate.
+const MAX_FINDINGS: usize = 100;
+/// The same as `MAX_TEXT` for all crates together, which are kept in memory.
 const MAX_ALL: usize = 100_000_000;
 const TIMEOUT: Duration = Duration::from_secs(120);
 const DOWNLOADS_AT_ONCE: usize = 8;
@@ -205,14 +207,8 @@ pub async fn add(
     let mut total = 0;
     while let Some((name, path, package, found)) = results.next().await {
         match found {
-            Ok(mut found) => {
+            Ok(found) => {
                 let size = size(&found);
-                if size > MAX_TEXT {
-                    found.unread = vec![too_large(&name, size as u64)];
-                    found.items = Vec::new();
-                    readings.push((0, name, package, found));
-                    continue;
-                }
                 total += size;
                 readings.push((size, name, package, found));
                 drop_largest(&mut readings, &mut total, MAX_ALL);
@@ -295,18 +291,76 @@ struct Files {
     version: String,
 }
 
+/// What was found in one crate, within its limits.
+struct Collected {
+    name: String,
+    material: Material,
+    size: usize,
+}
+
+impl Collected {
+    /// Takes over what a single file gave. Beyond the limits, only what matters
+    /// is kept, so that a crate can't use up the memory.
+    fn add(&mut self, mut file: Material) {
+        self.size += size(&file);
+        let left = (MAX_FINDINGS + 1).saturating_sub(self.material.findings.len());
+        file.findings.truncate(left);
+        self.material.findings.append(&mut file.findings);
+        if self.size <= MAX_TEXT {
+            self.material.items.append(&mut file.items);
+            self.material.unread.append(&mut file.unread);
+        } else {
+            self.material.items = Vec::new();
+            self.material.unread = Vec::new();
+        }
+    }
+
+    fn unread(&mut self, name: String) {
+        self.add(Material {
+            unread: vec![name],
+            ..Material::default()
+        });
+    }
+
+    fn finish(self) -> Material {
+        let mut found = self.material;
+        if self.size > MAX_TEXT {
+            found.unread.push(too_large(&self.name, self.size as u64));
+        }
+        if found.findings.len() > MAX_FINDINGS {
+            found.findings.truncate(MAX_FINDINGS);
+            found.unread.push(format!(
+                "{} (more than {MAX_FINDINGS} files with hidden characters, the others aren't listed)",
+                self.name
+            ));
+        }
+        found
+    }
+}
+
 /// Collects what differs between two versions of a crate.
 fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
-    let mut found = Material::default();
     let note = match &old {
         Some(old) => format!("changes since {}", old.version),
         None => "a new dependency".into(),
     };
-    found.names.push(format!("{name} ({note})"));
+    let mut found = Collected {
+        name: name.into(),
+        material: Material {
+            names: vec![format!("{name} ({note})")],
+            ..Material::default()
+        },
+        size: 0,
+    };
     let in_crate = |path: &str| text::name(&format!("{name}: {path}"));
+    let difference = |path, note, old: Option<&str>, new: Option<&str>| {
+        let mut file = Material::default();
+        file.add_text(path, Group::Package, note, old, new)?;
+        Ok::<_, Error>(file)
+    };
     for (path, reason) in &new.odd {
         let path = in_crate(path);
-        found.unread.push(format!("{path} ({reason})"));
+        found.unread(format!("{path} ({reason})"));
     }
     let mut old = old.map(|old| old.files).unwrap_or_default();
     for (path, new) in &new.files {
@@ -314,12 +368,12 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
         let same = old.as_ref() == Some(new);
         let path = in_crate(path);
         if new.len() as u64 > MAX_FILE {
-            found.unread.push(too_large(&path, new.len() as u64));
+            found.unread(too_large(&path, new.len() as u64));
             continue;
         }
         let Some(new) = text::decode(new) else {
             // Also if it is unchanged, because nobody has read it before either.
-            found.unread.push(format!("{path} (not text)"));
+            found.unread(format!("{path} (not text)"));
             continue;
         };
         if same {
@@ -328,27 +382,21 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
         // Without a huge old version, all of the new one is read.
         let old = old.filter(|old| old.len() as u64 <= MAX_FILE);
         let old = old.and_then(|old| text::decode(&old));
-        found.add_text(
-            path,
-            Group::Package,
-            note.clone(),
-            old.as_deref(),
-            Some(&new),
-        )?;
+        found.add(difference(path, note.clone(), old.as_deref(), Some(&new))?);
     }
     for (path, old) in &old {
+        let path = in_crate(path);
         if old.len() as u64 > MAX_FILE {
-            let path = in_crate(path);
-            found.unread.push(too_large(&path, old.len() as u64));
+            found.unread(too_large(&path, old.len() as u64));
             continue;
         }
         // The new version doesn't have it, so only text can tell something.
         if let Some(old) = text::decode(old) {
             let note = format!("{note}, deleted");
-            found.add_text(in_crate(path), Group::Package, note, Some(&old), None)?;
+            found.add(difference(path, note, Some(&old), None)?);
         }
     }
-    Ok(found)
+    Ok(found.finish())
 }
 
 enum Problem {
@@ -441,6 +489,13 @@ fn unpack(archive: &[u8], package: &Package) -> std::result::Result<Files, Probl
         let kind = entry.header().entry_type();
         let path = String::from_utf8_lossy(&entry.path_bytes()).into_owned();
         if kind.is_dir() {
+            continue;
+        }
+        // Different names can mean the same file when cargo unpacks them.
+        let parts = path.split('/').filter(|part| !matches!(*part, "" | "."));
+        let path = parts.collect::<Vec<_>>().join("/");
+        if path.split(['/', '\\']).any(|part| part == "..") || path.contains('\\') {
+            odd.push((path, "an unusual path"));
             continue;
         }
         let Some(path) = path.strip_prefix(&folder).map(String::from) else {
