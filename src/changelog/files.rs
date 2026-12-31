@@ -178,12 +178,15 @@ pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
     };
     for state in states.unwrap_or(before) {
         for path in names(root, &state)? {
-            if !kept.contains(&path) && !files.iter().any(|file| file.path == path) {
-                files.push(File {
-                    is_deleted: true,
-                    ..read(root, &state, &path)?
-                });
+            if kept.contains(&path) || files.iter().any(|f| f.is_deleted && f.path == path) {
+                continue;
             }
+            // One that has the name again before the tag came too late for the release.
+            files.retain(|file| file.path != path);
+            files.push(File {
+                is_deleted: true,
+                ..read(root, &state, &path)?
+            });
         }
     }
     Ok(files)

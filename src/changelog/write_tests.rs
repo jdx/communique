@@ -459,6 +459,7 @@ fn a_run_that_fails_leaves_everything_as_it_was() {
         }
         let error = result.unwrap_err().to_string();
         assert!(error.contains(what), "{error}");
+        assert!(error.ends_with("Nothing changed"), "{error}");
         assert_eq!(run(&repo, &["status", "--porcelain"]), "", "{protected}");
     }
     let written = write(repo.path(), "1.1.0", None, None).unwrap();
@@ -527,4 +528,25 @@ fn a_section_can_be_removed_and_come_back() {
             "again: {is_written_again}"
         );
     }
+}
+
+#[test]
+fn a_name_can_be_used_again_before_the_tag() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    repo.write_file("changes/topic.md", "- Fixed: Topic.\n");
+    repo.commit("docs: entries (#2)");
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    repo.commit("chore: release v1.1.0 (#3)");
+    repo.write_file("changes/1.md", "- Added: Too late.\n");
+    repo.write_file("changes/topic.md", "- Fixed: Too late.\n");
+    repo.commit("docs: more entries (#4)");
+    repo.tag("v1.1.0");
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    assert_eq!(
+        body(&written.section),
+        "\n### Added\n\n- One. (#1)\n\n### Fixed\n\n- Topic. (#2)\n"
+    );
+    assert_eq!(body(&release.markdown(None)), body(&written.section));
 }

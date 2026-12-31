@@ -123,30 +123,33 @@ pub fn write(
 
     // A second run takes a section for a finished one, so it comes last.
     let mut deleted = Vec::new();
-    let result = (|| -> Result<()> {
+    let result = (|| {
         for file in files {
             if !preview.unused.contains(&file.path) {
-                let path = root.join(&file.path);
-                std::fs::remove_file(&path).map_err(|e| failed("delete", &path, &e))?;
+                std::fs::remove_file(root.join(&file.path))
+                    .map_err(|error| format!("can't delete `{}`: {error}", file.path))?;
                 deleted.push(file.path);
             }
         }
-        std::fs::write(&path, new).map_err(|e| {
-            // It can have written a part.
+        std::fs::write(&path, new).map_err(|error| format!("can't write `{CHANGELOG}`: {error}"))
+    })();
+    if let Err(error) = result {
+        // It can have written a part.
+        let is_same = || std::fs::read_to_string(&path).ok() == old;
+        if !is_same() {
             let _ = match &old {
                 Some(old) => std::fs::write(&path, old),
                 None => std::fs::remove_file(&path),
             };
-            failed("write", &path, &e)
-        })
-    })();
-    if let Err(error) = result {
-        if !deleted.is_empty() {
-            let mut args = vec!["restore", "--source=HEAD", "--worktree", "--"];
-            args.extend(deleted.iter().map(String::as_str));
-            git(root, &args, None)?;
         }
-        return Err(error);
+        let mut args = vec!["restore", "--source=HEAD", "--worktree", "--"];
+        args.extend(deleted.iter().map(String::as_str));
+        let is_restored = deleted.is_empty() || git(root, &args, None).is_ok();
+        return Err(Error::Config(if is_same() && is_restored {
+            format!("{error}. Nothing changed")
+        } else {
+            format!("{error}. Not everything could be restored, so look at `git status`")
+        }));
     }
     // Git doesn't have empty directories. This fails if something is left.
     let _ = std::fs::remove_dir(root.join(files::DIR));
@@ -156,13 +159,6 @@ pub fn write(
         preview: Some(preview),
         deleted,
     })
-}
-
-fn failed(what: &str, path: &Path, error: &std::io::Error) -> Error {
-    Error::Config(format!(
-        "can't {what} {}, so nothing changed: {error}",
-        path.display()
-    ))
 }
 
 #[cfg(test)]

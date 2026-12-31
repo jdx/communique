@@ -613,11 +613,16 @@ impl Preview {
                 }
                 continue;
             }
-            // A name can be used again after a release.
-            let added = touched
+            // A name can be used again after a release. A deleted file was added before that.
+            let has = |files: &[(char, String)], kind: char| {
+                files.iter().any(|(status, p)| *status == kind && p == path)
+            };
+            let deleted = touched.iter().position(|(_, files)| has(files, 'D'));
+            let deleted = deleted.filter(|_| file.is_deleted).unwrap_or_default();
+            let added = touched[deleted..]
                 .iter()
                 .filter(|_| !is_new(&file))
-                .find(|(_, files)| files.iter().any(|(status, p)| *status == 'A' && p == path));
+                .find(|(_, files)| has(files, 'A'));
             if added.is_none() && file.is_deleted {
                 // It was left from an earlier release.
             } else if added.is_none() && !is_new(&file) && old.contains(path) {
