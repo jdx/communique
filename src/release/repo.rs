@@ -249,13 +249,14 @@ impl ReleaseRepo {
             .map_err(|_| Error::Git(format!("unexpected commit time: {out}")))
     }
 
-    /// First lines of the commits in `to` that aren't in `from`, without merge commits.
+    /// First lines of the commits in `to` that aren't in `from`. A repository can
+    /// have its conventional titles on the merge commits.
     pub fn subjects(&self, from: Option<&str>, to: &str) -> Result<Vec<String>> {
         let range = match from {
             Some(from) => format!("{from}..{to}"),
             None => to.to_string(),
         };
-        let out = self.read(&["log", "--no-merges", "--format=%s", &range])?;
+        let out = self.read(&["log", "--format=%s", &range])?;
         Ok(out.lines().map(String::from).collect())
     }
 

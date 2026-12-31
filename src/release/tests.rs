@@ -692,6 +692,35 @@ async fn a_scheduled_release_waits_for_running_checks() {
 }
 
 #[tokio::test]
+async fn a_missing_check_does_not_hide_a_running_one() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["feat".into()]);
+    f.config.checks = Some(vec!["final".into(), "test".into()]);
+    let source = f.merge("a.txt", "a");
+    f.check(&source, None).await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::NotDue);
+}
+
+#[tokio::test]
+async fn the_title_of_a_merge_commit_makes_a_release_due() {
+    let mut f = Fixture::new().await;
+    f.config.types = Some(vec!["fix".into()]);
+    let work = f.work();
+    git(&work, &["switch", "-q", "-c", "topic"]);
+    git(
+        &work,
+        &["commit", "-q", "--allow-empty", "-m", "try something"],
+    );
+    git(&work, &["switch", "-q", "main"]);
+    git(&work, &["merge", "-q", "--no-ff", "-m", "fix: b", "topic"]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let source = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    assert_eq!(start_if_due(&f).await.unwrap().status, Status::Started);
+}
+
+#[tokio::test]
 async fn a_scheduled_release_only_fails_once_no_check_is_running() {
     let mut f = Fixture::new().await;
     f.config.types = Some(vec!["feat".into()]);

@@ -392,7 +392,10 @@ async fn newest_passing_commit(ctx: &Context, last: Option<&str>) -> Result<Newe
             Some((name, state)) => {
                 log::info!("{}: {name} is {state}", short(&sha));
                 skipped.push(format!("{}: {name} is {state}", short(&sha)));
-                running |= state == CheckState::Pending;
+                // A missing check may start once another one is done.
+                running = running
+                    || state == CheckState::Pending
+                    || (state == CheckState::Missing && is_running(ctx, &sha, &checks).await?);
             }
         }
     }
@@ -420,6 +423,19 @@ async fn newest_passing_commit(ctx: &Context, last: Option<&str>) -> Result<Newe
             skipped.join("\n  ")
         ),
     })
+}
+
+/// Whether a commit has a running check, and none that failed.
+async fn is_running(ctx: &Context, sha: &str, checks: &[Check]) -> Result<bool> {
+    let mut running = false;
+    for check in checks {
+        match ctx.api.check_state(sha, check).await? {
+            CheckState::Failed => return Ok(false),
+            CheckState::Pending => running = true,
+            _ => {}
+        }
+    }
+    Ok(running)
 }
 
 async fn first_unpassed<'a>(
