@@ -59,6 +59,15 @@ for bad in 'INPUT_NOTARIZE=yes' 'INPUT_ARCHIVES=dist/*.txt' 'INPUT_ARCHIVES=miss
   fi
 done
 
+odd="$dir/work/dist/x"$'\nend-of-files\nresult=fake.tar.gz'
+touch "$odd"
+if run; then
+  echo "a line break in a name should fail"
+  exit 1
+fi
+expect "$dir/log" "line break"
+rm "$odd"
+
 mkdir -p "$dir/temp/communique-sign/communique-sign.x"
 touch "$dir/temp/communique-sign/communique-sign.x/communique.keychain-db"
 for _ in 1 2; do

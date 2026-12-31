@@ -56,6 +56,13 @@ while IFS= read -r line; do
   args+=("${found[@]}")
 done <<<"$INPUT_ARCHIVES"
 
+# A line break in a name could add outputs of its own.
+for path in "${args[@]:$first}"; do
+  if [[ $path == *[$'\n\r']* ]]; then
+    echo "::error::the name of an archive has a line break"
+    exit 1
+  fi
+done
 # The list of files has only names, without folders.
 twice=$(for path in "${args[@]:$first}"; do printf '%s\n' "${path##*/}"; done | sort | uniq -d)
 if [[ -n $twice ]]; then

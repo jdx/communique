@@ -188,11 +188,10 @@ async fn sign_with(options: &SignOptions, keys: &Keys, tools: &Tools) -> Result<
         None
     };
 
+    let (files, checksums): (Vec<_>, Vec<_>) = finished.into_iter().unzip();
+    replace_all(inputs.iter().map(|input| input.path).zip(files))?;
     let mut archives = Vec::new();
-    for (input, (file, sha256)) in inputs.into_iter().zip(finished) {
-        file.persist(input.path).map_err(|err| {
-            Error::Sign(format!("cannot replace {}: {err}", input.path.display()))
-        })?;
+    for (input, sha256) in inputs.into_iter().zip(checksums) {
         archives.push(SignedArchive {
             path: input.path.to_path_buf(),
             sha256,
@@ -211,6 +210,51 @@ async fn sign_with(options: &SignOptions, keys: &Keys, tools: &Tools) -> Result<
         submission,
         archives,
     })
+}
+
+/// Put the finished archives in place of the old ones: all of them or none.
+fn replace_all<'a>(files: impl Iterator<Item = (&'a Path, tempfile::NamedTempFile)>) -> Result<()> {
+    let mut replaced: Vec<(&Path, tempfile::NamedTempFile)> = Vec::new();
+    for (path, file) in files {
+        let result = keep_copy(path).and_then(|old| {
+            file.persist(path)?;
+            Ok(old)
+        });
+        match result {
+            Ok(old) => replaced.push((path, old)),
+            Err(err) => {
+                let mut message = format!("cannot replace {}: {err}", path.display());
+                for (path, old) in replaced {
+                    if let Err(err) = old.persist(path) {
+                        message.push_str(&format!(
+                            "\nThe signed {} could not be changed back: {err}",
+                            path.display()
+                        ));
+                    }
+                }
+                return Err(Error::Sign(message));
+            }
+        }
+    }
+    Ok(())
+}
+
+/// A copy of an archive next to it, which goes away unless it is needed.
+fn keep_copy(path: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let copy = temporary_file_beside(path)?;
+    // Also copies the permissions.
+    std::fs::copy(path, copy.path())?;
+    Ok(copy)
+}
+
+fn temporary_file_beside(path: &Path) -> std::io::Result<tempfile::NamedTempFile> {
+    let folder = match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
+    };
+    tempfile::Builder::new()
+        .prefix(".communique-sign.")
+        .tempfile_in(folder)
 }
 
 fn check_options(options: &SignOptions) -> Result<()> {
@@ -355,13 +399,7 @@ async fn pack(
         changes.insert(program.index, std::fs::read(&program.file)?);
     }
     let packed = input.archive.replace(&changes)?;
-    let folder = match input.path.parent() {
-        Some(folder) if !folder.as_os_str().is_empty() => folder,
-        _ => Path::new("."),
-    };
-    let mut file = tempfile::Builder::new()
-        .prefix(".communique-sign.")
-        .tempfile_in(folder)?;
+    let mut file = temporary_file_beside(input.path)?;
     file.write_all(&packed)?;
     file.as_file().sync_all()?;
     file.as_file()

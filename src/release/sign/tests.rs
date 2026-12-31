@@ -351,6 +351,29 @@ async fn a_failure_leaves_the_archive_and_no_keychain() {
 }
 
 #[tokio::test]
+async fn changes_archives_back_if_a_later_one_cannot_be_replaced() {
+    let f = Fixture::new();
+    let one = f.archive("one.tar.gz", &[("tool", MACHO)]);
+    let two = f.archive("two.tar.gz", &[("tool", MACHO)]);
+    std::fs::set_permissions(&one, std::fs::Permissions::from_mode(0o640)).unwrap();
+    let before = std::fs::read(&one).unwrap();
+    // The last step before the archives are replaced.
+    f.tool(
+        "xcrun",
+        r#"rm "$DIR/two.tar.gz"; mkdir "$DIR/two.tar.gz"; cat "$DIR/answer""#,
+    );
+    let err = f.sign(&f.options(&[&one, &two])).await.unwrap_err();
+    assert!(
+        err.contains("cannot replace") && err.contains("two.tar.gz"),
+        "{err}"
+    );
+    assert_eq!(std::fs::read(&one).unwrap(), before);
+    let mode = std::fs::metadata(&one).unwrap().permissions().mode();
+    assert_eq!(mode & 0o777, 0o640);
+    f.assert_clean();
+}
+
+#[tokio::test]
 async fn shows_apples_log_for_a_rejection() {
     let f = Fixture::new();
     let archive = f.archive("tool.tar.gz", &[("tool", MACHO)]);
