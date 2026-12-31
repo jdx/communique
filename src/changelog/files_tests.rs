@@ -987,3 +987,45 @@ fn merging_a_revert_decides_if_a_correction_is_left() {
         assert_eq!(body(&release), format!("### Added\n\n- {text}. (#1)\n"));
     }
 }
+
+#[test]
+fn a_correction_that_the_release_has_was_not_taken_back() {
+    let repo = repo();
+    let git = |args: &[&str]| git(repo.path(), args, None).unwrap();
+    commit(&repo, "feat: a (#1)");
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.1.0\n";
+    repo.write_file("changes/1.md", text);
+    commit_files(&repo, "docs: b (#2)");
+    let main = git(&["branch", "--show-current"]);
+    // The branch brings the file back when it merges the main one, which then follows it.
+    git(&["switch", "-q", "-c", "revert"]);
+    git(&["rm", "-r", "-q", "changes"]);
+    commit_files(&repo, "Revert \"docs: b\"\n\nReverts #2");
+    git(&["switch", "-q", main.trim()]);
+    commit(&repo, "fix: c (#3)");
+    git(&["switch", "-q", "revert"]);
+    git(&["merge", "-q", "--no-ff", "--no-commit", main.trim()]);
+    repo.write_file("changes/1.md", text);
+    commit_files(&repo, "Merge branch 'main' into revert");
+    git(&["switch", "-q", main.trim()]);
+    git(&["merge", "-q", "--ff-only", "revert"]);
+    let entries = next(&repo).entries;
+    let texts: Vec<&str> = entries.iter().map(|e| e.entry.text.as_str()).collect();
+    assert!(texts.contains(&"Old."), "{texts:?}");
+
+    repo.tag("v1.1.0");
+    git(&["rm", "-r", "-q", "changes"]);
+    commit_files(&repo, "chore: clean up (#4)");
+    assert_eq!(next(&repo).removals_due.len(), 1);
+    let report = run(
+        &repo,
+        "HEAD",
+        "feat: x",
+        "## Changelog\n\n- Removed #1: Gone.\n",
+    );
+    assert_eq!(report.status, Status::Ok, "{report:?}");
+
+    // A revert after the release still takes it back.
+    commit(&repo, "Revert \"docs: b\" (#5)\n\nReverts #2");
+    assert!(next(&repo).removals_due.is_empty());
+}

@@ -161,6 +161,16 @@ pub fn merged_by(root: &Path, commit: &str, head: &str) -> Result<Option<String>
     Ok(merges.next_back().map(String::from))
 }
 
+/// Whether a commit is `head` or came before it.
+pub fn contains(root: &Path, head: &str, commit: &str) -> Result<bool> {
+    let missing = git(
+        root,
+        &["rev-list", "-1", commit, &format!("^{head}"), "--"],
+        None,
+    )?;
+    Ok(missing.trim().is_empty())
+}
+
 /// The commits that changed files in a directory, the newest first, with the letter that
 /// git uses for the kind of change. With a pattern, only those count that add or remove a
 /// line that matches it.

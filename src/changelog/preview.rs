@@ -482,7 +482,7 @@ pub fn withdrawn(root: &Path, head: &str, added: &[(&str, &str)]) -> Result<Hash
     let reverts = Reverts::find(root, &changes)?;
     let mut withdrawn = HashSet::new();
     for (path, sha) in added {
-        if is_withdrawn_in(root, &changes, &reverts, path, sha, head)? {
+        if is_withdrawn_in(root, &changes, &reverts, path, sha, (head, head))? {
             withdrawn.insert(path.to_string());
         }
     }
@@ -490,23 +490,28 @@ pub fn withdrawn(root: &Path, head: &str, added: &[(&str, &str)]) -> Result<Hash
 }
 
 /// A revert that leaves the file doesn't withdraw the correction. Merging the revert can
-/// change what it leaves.
+/// change what it leaves. If the release still has the file, no revert before it did.
 fn is_withdrawn_in(
     root: &Path,
     changes: &[Change<'_>],
     reverts: &Reverts,
     path: &str,
     commit: &str,
-    head: &str,
+    (release, head): (&str, &str),
 ) -> Result<bool> {
+    let has_file = |commit: &str| -> Result<bool> {
+        let names = files::names(root, commit)?;
+        Ok(names.iter().any(|name| name == path))
+    };
     let own = changes.iter().position(|c| c.commit.sha == commit);
     let owner = owner(root, changes, commit, head)?;
     for change in own.iter().chain(&owner) {
         for revert in reverts.all.get(change).into_iter().flatten() {
             let revert = &changes[*revert].commit.sha;
             let merge = history::merged_by(root, revert, head)?;
-            let left = files::names(root, merge.as_ref().unwrap_or(revert))?;
-            if !left.iter().any(|name| name == path) {
+            if !has_file(merge.as_ref().unwrap_or(revert))?
+                && !(history::contains(root, release, revert)? && has_file(release)?)
+            {
                 return Ok(true);
             }
         }
@@ -931,10 +936,11 @@ impl Preview {
             let Some(own) = by_number.get(&number) else {
                 continue;
             };
+            let own = &changes[*own].commit.sha;
             let path = format!("{}{number}.md", files::DIR);
-            if let Some((own, added_in)) =
-                published(&changes[*own].commit.sha, &|f| f.path == path)?
-                && !is_withdrawn_in(root, &changes, &reverts, &path, &added_in, head)?
+            if let Some(release) = history::first_release(root, own)?
+                && let Some((own, added_in)) = published(own, &|f| f.path == path)?
+                && !is_withdrawn_in(root, &changes, &reverts, &path, &added_in, (&release, head))?
             {
                 messages.retain(|(n, ..)| *n != Some(number));
                 entries.extend(own.into_iter().map(|e| (Belongs::Number(number), e)));
