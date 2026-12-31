@@ -46,12 +46,15 @@ A dependency only counts as read if all of its files were read. So a crate with 
 compiled library is always in "Not read", with the names of those files. Its other files are
 still read.
 
-Two things in a crate are left out, because Cargo doesn't use them in a dependency:
+Two things in a crate are left out, because Cargo doesn't use them in a dependency, and the
+report says so:
 
-- its `Cargo.lock`
-- its folders `tests`, `benches` and `examples`, and the report says so. Test data has hidden
-  malware before, so the review reads them as soon as the crate could use them: if it has a
-  build script, is a procedural macro, or includes files in another way than with a plain name
+- its `Cargo.lock`, if Cargo made it
+- its folders `tests`, `benches` and `examples`
+
+Such files have hidden malware before, so the review reads them as soon as the crate could use
+them: if it has a build script, is a procedural macro, or includes files in another way than
+with a plain name.
 
 ## The report
 
