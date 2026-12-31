@@ -61,6 +61,11 @@ pub struct ReleaseConfig {
     pub condition: Option<String>,
     /// Lets communique choose and set the version, instead of `version_command`.
     pub version: Option<VersionRule>,
+    /// Files besides `Cargo.toml` in which `version` replaces the version.
+    #[serde(default)]
+    pub version_files: Vec<String>,
+    /// Shell command that runs after `version` has changed the files.
+    pub after_version: Option<String>,
     /// Shell command that updates the version, changelog and generated files.
     pub version_command: Option<String>,
     /// Branch that releases start from and are merged back into.
@@ -84,8 +89,10 @@ pub struct ReleaseConfig {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum VersionRule {
-    /// From the commits that change the crate, for `Cargo.toml` and `Cargo.lock`.
+    /// From the commits that change the crates, for `Cargo.toml` and `Cargo.lock`.
     Cargo,
+    /// From the last tag and the types of the commits since then.
+    Tag,
 }
 
 impl ReleaseConfig {
@@ -96,6 +103,18 @@ impl ReleaseConfig {
                  them"
                     .into(),
             ));
+        }
+        if self.version.is_none() {
+            for (key, is_set) in [
+                ("version_files", !self.version_files.is_empty()),
+                ("after_version", self.after_version.is_some()),
+            ] {
+                if is_set {
+                    return Err(Error::Config(format!(
+                        "release.{key} only works with release.version"
+                    )));
+                }
+            }
         }
         // The changelog reads the version from the tag.
         if self.version.is_some()

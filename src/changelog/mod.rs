@@ -19,7 +19,7 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
-pub use bump::{Bump, bump};
+pub use bump::{Bump, bump, is_for_users};
 use entry::{Entry, Kind, Section, Source};
 pub use files::edit;
 pub use history::version as version_of_tag;

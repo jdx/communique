@@ -48,14 +48,26 @@ impl Bump {
     }
 }
 
-/// The biggest change since `from` among the commits that changed a file for which
-/// `counts` is true, or nothing if there is no such commit.
-pub fn bump(root: &Path, from: &str, counts: impl Fn(&str) -> bool) -> Result<Option<Bump>> {
+/// Whether the title of a commit says that users notice it.
+pub fn is_for_users(message: &str) -> bool {
+    let title = message.trim().lines().next().unwrap_or_default();
+    let kind = TITLE.captures(title).map(|parts| parts[1].to_lowercase());
+    let kinds = ["feat", "fix", "perf", "revert", "security"];
+    Bump::of(message) == Bump::Breaking || kind.is_some_and(|kind| kinds.contains(&&*kind))
+}
+
+/// The biggest change since `from` among the commits for which `counts` is true, or
+/// nothing if there is no such commit. It gets the message and the changed files.
+pub fn bump(
+    root: &Path,
+    from: &str,
+    counts: impl Fn(&str, &[String]) -> bool,
+) -> Result<Option<Bump>> {
     let commits = history::commits(root, Some(from), "HEAD")?;
     let mut counted = HashSet::new();
     for commit in &commits {
         let files = history::own_files(root, &commit.sha)?;
-        if files.iter().any(|file| counts(file)) {
+        if counts(&commit.message, &files) {
             counted.insert(commit.sha.as_str());
         }
     }
