@@ -1,10 +1,22 @@
 //! Credentials for the Anthropic provider.
 //!
-//! Either a static API key, or Workload Identity Federation: an OIDC identity
-//! token from the environment is exchanged at `/v1/oauth/token` for a
-//! short-lived access token, so no long-lived secret has to be stored.
+//! In this order:
+//!
+//! 1. A static API key.
+//! 2. Workload Identity Federation: an OIDC identity token from the environment
+//!    is exchanged at `/v1/oauth/token` for a short-lived access token, so no
+//!    long-lived secret has to be stored.
+//! 3. A static bearer token.
+//! 4. The Claude Console login of Anthropic's `ant` CLI, which refreshes and
+//!    stores the login itself. Only its access token is read here.
+//!
+//! Anthropic's SDKs rank the bearer token and a profile named by
+//! `ANTHROPIC_PROFILE` above federation. Here federation comes first, because
+//! it did before the other two were supported.
 
+use std::ffi::OsString;
 use std::path::PathBuf;
+use std::process::Stdio;
 use std::time::{Duration, Instant};
 
 use serde::Deserialize;
@@ -14,6 +26,8 @@ use tokio::sync::Mutex;
 use crate::error::{Error, Result};
 
 const API_KEY: &str = "ANTHROPIC_API_KEY";
+const AUTH_TOKEN: &str = "ANTHROPIC_AUTH_TOKEN";
+const PROFILE: &str = "ANTHROPIC_PROFILE";
 const FEDERATION_RULE_ID: &str = "ANTHROPIC_FEDERATION_RULE_ID";
 const ORGANIZATION_ID: &str = "ANTHROPIC_ORGANIZATION_ID";
 const SERVICE_ACCOUNT_ID: &str = "ANTHROPIC_SERVICE_ACCOUNT_ID";
@@ -24,6 +38,7 @@ const IDENTITY_TOKEN_AUDIENCE: &str = "COMMUNIQUE_ANTHROPIC_IDENTITY_TOKEN_AUDIE
 const ACTIONS_ID_TOKEN_REQUEST_URL: &str = "ACTIONS_ID_TOKEN_REQUEST_URL";
 const ACTIONS_ID_TOKEN_REQUEST_TOKEN: &str = "ACTIONS_ID_TOKEN_REQUEST_TOKEN";
 
+const ANTHROPIC_HOST: &str = "api.anthropic.com";
 const DEFAULT_AUDIENCE: &str = "https://api.anthropic.com";
 const GRANT_TYPE: &str = "urn:ietf:params:oauth:grant-type:jwt-bearer";
 
@@ -41,6 +56,14 @@ const AUTH_REQUEST_TIMEOUT: Duration = Duration::from_secs(30);
 pub enum AnthropicAuth {
     ApiKey(String),
     Federation(Box<Federation>),
+    BearerToken(String),
+    ConsoleLogin(ConsoleLogin),
+}
+
+/// The login that `ant auth login` stored.
+pub struct ConsoleLogin {
+    /// The `ant` program, with any arguments that come before its own.
+    command: Vec<OsString>,
 }
 
 /// Where the identity provider's JWT comes from. Read again for every
@@ -83,27 +106,50 @@ struct GitHubIdToken {
 }
 
 impl AnthropicAuth {
-    /// An API key wins when both are configured, matching Anthropic's SDKs.
-    pub fn from_env() -> Result<Self> {
-        Self::resolve(|name| std::env::var(name).ok())
+    /// Fails right away if there is no usable credential, before any work is done.
+    pub async fn from_env(base_url: &str) -> Result<Self> {
+        let lookup = |name: &str| std::env::var(name).ok();
+        Self::from_sources(lookup, base_url, ConsoleLogin::new()).await
     }
 
-    fn resolve(lookup: impl Fn(&str) -> Option<String>) -> Result<Self> {
+    async fn from_sources(
+        lookup: impl Fn(&str) -> Option<String>,
+        base_url: &str,
+        login: ConsoleLogin,
+    ) -> Result<Self> {
+        if let Some(auth) = Self::resolve(lookup)? {
+            return Ok(auth);
+        }
+        // The endpoint can come from a repository's communique.toml. A personal
+        // login must not be sent wherever that points.
+        let reason = if !is_anthropic_api(base_url) {
+            format!("the Claude Console login is only used with https://{ANTHROPIC_HOST}")
+        } else {
+            match login.access_token().await {
+                Ok(_) => return Ok(Self::ConsoleLogin(login)),
+                Err(Error::Llm(reason)) => reason,
+                Err(e) => e.to_string(),
+            }
+        };
+        Err(Error::Llm(format!(
+            "{API_KEY} not set (alternatively, configure workload identity federation \
+             with {FEDERATION_RULE_ID} and {ORGANIZATION_ID}, or sign in to the Claude \
+             Console with `ant auth login`: {reason})"
+        )))
+    }
+
+    /// The credential that the environment configures, if any.
+    fn resolve(lookup: impl Fn(&str) -> Option<String>) -> Result<Option<Self>> {
         // CI often passes an unset secret through as an empty string.
         let get = |name: &str| lookup(name).filter(|v| !v.trim().is_empty());
 
         if let Some(key) = get(API_KEY) {
-            return Ok(Self::ApiKey(key));
+            return Ok(Some(Self::ApiKey(key)));
         }
 
         let (rule_id, organization_id) = match (get(FEDERATION_RULE_ID), get(ORGANIZATION_ID)) {
             (Some(rule_id), Some(organization_id)) => (rule_id, organization_id),
-            (None, None) => {
-                return Err(Error::Llm(format!(
-                    "{API_KEY} not set (alternatively, configure workload identity federation \
-                     with {FEDERATION_RULE_ID} and {ORGANIZATION_ID})"
-                )));
-            }
+            (None, None) => return Ok(get(AUTH_TOKEN).map(Self::BearerToken)),
             _ => {
                 return Err(Error::Llm(format!(
                     "workload identity federation needs both {FEDERATION_RULE_ID} and \
@@ -132,14 +178,87 @@ impl AnthropicAuth {
             )));
         };
 
-        Ok(Self::Federation(Box::new(Federation {
+        Ok(Some(Self::Federation(Box::new(Federation {
             rule_id,
             organization_id,
             service_account_id: get(SERVICE_ACCOUNT_ID),
             workspace_id: get(WORKSPACE_ID),
             source,
             cached: Mutex::new(None),
-        })))
+        }))))
+    }
+}
+
+fn is_anthropic_api(base_url: &str) -> bool {
+    reqwest::Url::parse(base_url).is_ok_and(|url| {
+        url.scheme() == "https"
+            && url.host_str() == Some(ANTHROPIC_HOST)
+            && url.port_or_known_default() == Some(443)
+    })
+}
+
+impl ConsoleLogin {
+    fn new() -> Self {
+        Self {
+            command: vec!["ant".into()],
+        }
+    }
+
+    #[cfg(test)]
+    pub fn for_test(command: &[&str]) -> Self {
+        Self {
+            command: command.iter().map(Into::into).collect(),
+        }
+    }
+
+    /// A valid access token. `ant` refreshes an expired one before it prints it,
+    /// so ask every time instead of keeping a token of unknown lifetime.
+    pub async fn access_token(&self) -> Result<String> {
+        let mut command = tokio::process::Command::new(&self.command[0]);
+        command
+            .args(&self.command[1..])
+            .args(["auth", "print-credentials", "--access-token"])
+            .stdin(Stdio::null())
+            .kill_on_drop(true);
+        // To `ant`, a variable that is set but empty isn't the same as no variable.
+        for name in [
+            API_KEY,
+            AUTH_TOKEN,
+            PROFILE,
+            FEDERATION_RULE_ID,
+            ORGANIZATION_ID,
+        ] {
+            if std::env::var_os(name).is_some_and(|v| v.to_string_lossy().trim().is_empty()) {
+                command.env_remove(name);
+            }
+        }
+        let output = tokio::time::timeout(AUTH_REQUEST_TIMEOUT, command.output())
+            .await
+            .map_err(|_| {
+                Error::Llm(format!(
+                    "`ant auth print-credentials` took longer than {} seconds",
+                    AUTH_REQUEST_TIMEOUT.as_secs()
+                ))
+            })?
+            .map_err(|e| match e.kind() {
+                std::io::ErrorKind::NotFound => Error::Llm("`ant` is not installed".into()),
+                _ => Error::Llm(format!("could not run `ant`: {e}")),
+            })?;
+        if !output.status.success() {
+            let stderr = String::from_utf8_lossy(&output.stderr);
+            let message = stderr.trim().lines().next().unwrap_or_default();
+            return Err(Error::Llm(format!(
+                "`ant auth print-credentials` failed: {message}"
+            )));
+        }
+        // Apache Ant has the same name. Never show the output, it is a secret.
+        let token = String::from_utf8_lossy(&output.stdout).trim().to_string();
+        if token.is_empty() || !token.bytes().all(|b| b.is_ascii_graphic()) {
+            return Err(Error::Llm(
+                "`ant auth print-credentials` printed no access token".into(),
+            ));
+        }
+        Ok(token)
     }
 }
 
@@ -377,12 +496,34 @@ mod tests {
             .map(|(k, v)| (k.to_string(), v.to_string()))
             .collect();
         AnthropicAuth::resolve(|name| vars.get(name).cloned())
+            .map(|auth| auth.expect("expected a credential"))
     }
+
+    async fn with_login(
+        vars: &[(&str, &str)],
+        base_url: &str,
+        login: &[&str],
+    ) -> Result<AnthropicAuth> {
+        let vars: HashMap<String, String> = vars
+            .iter()
+            .map(|(k, v)| (k.to_string(), v.to_string()))
+            .collect();
+        AnthropicAuth::from_sources(
+            |name| vars.get(name).cloned(),
+            base_url,
+            ConsoleLogin::for_test(login),
+        )
+        .await
+    }
+
+    const API: &str = "https://api.anthropic.com";
+    /// Fails the test if it is started, because its error would show up.
+    const UNUSED_LOGIN: &[&str] = &["communique-test-no-such-program"];
 
     fn federation(vars: &[(&str, &str)]) -> Box<Federation> {
         match resolve(vars) {
             Ok(AnthropicAuth::Federation(f)) => f,
-            Ok(AnthropicAuth::ApiKey(_)) => panic!("expected federation, got an API key"),
+            Ok(_) => panic!("expected federation, got another credential"),
             Err(e) => panic!("expected federation, got error: {e}"),
         }
     }
@@ -421,9 +562,79 @@ mod tests {
         assert!(matches!(&f.source, IdentitySource::Literal(t) if t == "jwt"));
     }
 
+    #[tokio::test]
+    async fn nothing_configured_names_the_api_key() {
+        let error = with_login(&[], API, UNUSED_LOGIN).await.err().unwrap();
+        let error = error.to_string();
+        assert!(error.contains("ANTHROPIC_API_KEY not set"), "{error}");
+        assert!(error.contains("`ant` is not installed"), "{error}");
+    }
+
+    #[tokio::test]
+    async fn configured_credentials_win_over_the_login() {
+        let auth = with_login(&[(API_KEY, "sk-ant-key")], API, UNUSED_LOGIN).await;
+        assert!(matches!(auth, Ok(AnthropicAuth::ApiKey(_))));
+        let auth = with_login(&[RULE, ORG, (IDENTITY_TOKEN, "jwt")], API, UNUSED_LOGIN).await;
+        assert!(matches!(auth, Ok(AnthropicAuth::Federation(_))));
+        let auth = with_login(&[(AUTH_TOKEN, "token")], API, UNUSED_LOGIN).await;
+        assert!(matches!(auth, Ok(AnthropicAuth::BearerToken(t)) if t == "token"));
+        // A mistake in the federation settings isn't covered up by a login.
+        let error = with_login(&[RULE], API, UNUSED_LOGIN).await.err().unwrap();
+        assert!(error.to_string().contains("needs both"));
+    }
+
     #[test]
-    fn nothing_configured_names_the_api_key() {
-        assert!(error(&[]).contains("ANTHROPIC_API_KEY not set"));
+    fn bearer_token_comes_after_the_api_key_and_federation() {
+        let token = (AUTH_TOKEN, "token");
+        assert!(matches!(
+            resolve(&[(API_KEY, "sk-ant-key"), token]),
+            Ok(AnthropicAuth::ApiKey(_))
+        ));
+        federation(&[RULE, ORG, (IDENTITY_TOKEN, "jwt"), token]);
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn login_is_used_when_nothing_is_configured() {
+        // `sh -c SCRIPT ant` hands ant's own arguments to the script.
+        let script = r#"test "$*" = "auth print-credentials --access-token" && echo login-token"#;
+        let vars = [(API_KEY, ""), (AUTH_TOKEN, " ")];
+        let auth = with_login(&vars, API, &["sh", "-c", script, "ant"]).await;
+        let Ok(AnthropicAuth::ConsoleLogin(login)) = auth else {
+            panic!("expected the login");
+        };
+        assert_eq!(login.access_token().await.unwrap(), "login-token");
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn login_is_never_sent_to_another_endpoint() {
+        for url in [
+            "https://example.com",
+            "http://api.anthropic.com",
+            "https://api.anthropic.com:8443",
+            "https://api.anthropic.com.example.com",
+            "https://api.anthropic.com@example.com",
+        ] {
+            let auth = with_login(&[], url, &["sh", "-c", "echo login-token"]).await;
+            let error = auth.err().expect(url).to_string();
+            assert!(error.contains("only used with https://api.anthropic.com"));
+        }
+    }
+
+    #[cfg(unix)]
+    #[tokio::test]
+    async fn unusable_login_says_why() {
+        for (script, reason) in [
+            ("echo 'not signed in' >&2; exit 1", "failed: not signed in"),
+            ("true", "printed no access token"),
+            ("echo 'Buildfile: secret'", "printed no access token"),
+        ] {
+            let auth = with_login(&[], API, &["sh", "-c", script]).await;
+            let error = auth.err().expect(script).to_string();
+            assert!(error.contains(reason), "{error}");
+            assert!(!error.contains("secret"), "{error}");
+        }
     }
 
     #[test]

@@ -342,7 +342,8 @@ async fn gather_context(
                 .or(defaults.openai_reasoning)
                 .unwrap_or_default(),
         },
-    )?;
+    )
+    .await?;
 
     let prev_tag = match &opts.prev_tag {
         Some(t) => t.clone(),
