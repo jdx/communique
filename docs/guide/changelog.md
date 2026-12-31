@@ -14,12 +14,8 @@ that itself, in a short section of its description:
 
 The check needs no model and no API key. It works without the rest of communiqué.
 
-::: warning
-communiqué doesn't write `CHANGELOG.md` from these entries yet. Until then, they are
-in the description and in the squash commit, and `communique generate` reads them
-there like the rest of the description. Keep the tool that writes your changelog.
-[`communique changelog preview`](#see-the-next-release) shows what it would say.
-:::
+[`communique changelog preview`](#see-the-next-release) shows what the next release
+says, and [`communique changelog write`](#write-changelog-md) puts it into `CHANGELOG.md`.
 
 ## Set it up
 
@@ -186,8 +182,9 @@ helps in two cases:
   so give the others a `## Changelog` section with `None`.
 - **An entry belongs to no pull request.**
 
-Only Markdown files directly in `changes/` count, and `README.md` doesn't. After a
-release, delete the files that it had. The preview names the ones that are left.
+Only Markdown files directly in `changes/` count, and `README.md` doesn't.
+`changelog write` deletes the files that a release used. The preview names the ones that
+are left.
 
 ## See the next release
 
@@ -239,6 +236,39 @@ The command needs the full history. If the tags of your repository have names in
 such as `cli/v1.2.3`, the next release is compared with the last tag without a name. If
 every tag has a name, and it's the same one, the last of them is used. If the names
 differ, use `--from`.
+
+## Write `CHANGELOG.md` {#write-changelog-md}
+
+```sh
+communique changelog write 1.5.0
+```
+
+This puts what the preview shows into `CHANGELOG.md`, with the version and today's date.
+The new section goes above the last release and below an `[Unreleased]` section.
+Everything else in the file stays as it is. The files in `changes/` that the release used
+are deleted. Nothing is committed.
+
+- **It prints the section,** for example for the description of a release pull request.
+- **Running it again changes nothing.** If the changelog has the version already, it only
+  prints that section. To write it again, undo the first run with
+  `git restore CHANGELOG.md`, and `git restore changes` if it deleted files. If it created
+  the changelog, delete that instead. If the first run is committed, revert that commit.
+- **The link gets the prefix of the last tag.** After `v1.4.0`, the version `1.5.0` links to
+  `v1.5.0`. For a tag with a name, pass the whole tag, such as `cli/v1.5.0`.
+- **It stops before it changes anything** if a file in `changes/` can't be read or isn't
+  committed, or if the version isn't newer than the last release.
+- **Prereleases such as `2.0.0-rc.1` can't be written.** Their changes belong to the
+  finished version.
+
+Commit the changelog and the deleted files together, in a commit of their own. The tag
+can be on that commit or on a later one: `communique changelog preview v1.5.0` finds the
+files there and shows the same entries again.
+
+Don't add them to a merge commit, and don't remove the section and put it back by hand.
+`CHANGELOG.md` stays right then, but a later preview of that release can miss a file or
+show an older version of it.
+
+With [release branches](/guide/release-branches), call it in the version command.
 
 ## Teach your coding agent
 

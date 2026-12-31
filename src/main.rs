@@ -211,8 +211,6 @@ fn changelog(
     command: cli::ChangelogCommand,
     config: Option<&std::path::Path>,
 ) -> jdx_err::Result<()> {
-    use jdx_err::IntoDiagnostic;
-
     match command {
         cli::ChangelogCommand::Check(args) => {
             let event = std::env::var_os("GITHUB_EVENT_PATH")
@@ -230,21 +228,28 @@ fn changelog(
         }
         cli::ChangelogCommand::Preview(args) => {
             let root = git::repo_root()?;
-            let config = match config {
-                Some(path) => Config::load_from(path).into_diagnostic()?,
-                None => Config::load(&root).into_diagnostic()?,
-            };
-            let defaults = config.and_then(|c| c.defaults).unwrap_or_default();
-            let settings = forge::RepoSettings {
-                repo: defaults.repo,
-                forge: defaults.forge,
-                forge_url: defaults.forge_url,
-                remote_url: git::remote_url(&root),
-            };
-            // Without a repository on a forge, the changelog just has no links.
-            let repo = forge::resolve_repo(settings, |name| std::env::var(name).ok()).ok();
+            let repo = changelog_repo(&root, config)?;
             let preview = changelog::preview(&root, args.to.as_deref(), args.from.as_deref())?;
             preview.print(repo.as_ref(), args.explain, args.json)?;
+        }
+        cli::ChangelogCommand::Write(args) => {
+            let root = git::repo_root()?;
+            let repo = changelog_repo(&root, config)?;
+            let from = args.from.as_deref();
+            let written = changelog::write(&root, &args.version, from, repo.as_ref())?;
+            print!("{}", written.section);
+            let version = written.version;
+            let Some(preview) = written.preview else {
+                eprintln!("CHANGELOG.md has {version} already, so nothing changed");
+                return Ok(());
+            };
+            for note in preview.notes(false) {
+                eprintln!("{note}");
+            }
+            for path in written.deleted {
+                eprintln!("Deleted {path}");
+            }
+            eprintln!("Wrote {version} to CHANGELOG.md");
         }
         cli::ChangelogCommand::Edit(args) => {
             let edit = changelog::edit(&git::repo_root()?, &args.number)?;
@@ -261,6 +266,27 @@ fn changelog(
         cli::ChangelogCommand::Guide => print!("{}", changelog::guide()),
     }
     Ok(())
+}
+
+/// The repository that the changelog links to. Without one on a forge, it has no links.
+fn changelog_repo(
+    root: &std::path::Path,
+    config: Option<&std::path::Path>,
+) -> jdx_err::Result<Option<forge::Repo>> {
+    use jdx_err::IntoDiagnostic;
+
+    let config = match config {
+        Some(path) => Config::load_from(path).into_diagnostic()?,
+        None => Config::load(root).into_diagnostic()?,
+    };
+    let defaults = config.and_then(|c| c.defaults).unwrap_or_default();
+    let settings = forge::RepoSettings {
+        repo: defaults.repo,
+        forge: defaults.forge,
+        forge_url: defaults.forge_url,
+        remote_url: git::remote_url(root),
+    };
+    Ok(forge::resolve_repo(settings, |name| std::env::var(name).ok()).ok())
 }
 
 fn init(force: bool) -> jdx_err::Result<()> {

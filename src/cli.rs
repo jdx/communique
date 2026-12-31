@@ -104,6 +104,7 @@ pub struct Changelog {
 pub enum ChangelogCommand {
     Check(Box<ChangelogCheck>),
     Preview(ChangelogPreview),
+    Write(ChangelogWrite),
     Edit(ChangelogEdit),
     /// Explain how to write a pull request description with changelog entries
     #[usage(effect = "read")]
@@ -170,6 +171,23 @@ pub struct ChangelogPreview {
     /// Print the result as JSON
     #[usage(long)]
     pub json: bool,
+}
+
+/// Write the section of a new release into CHANGELOG.md
+///
+/// Puts what `changelog preview` shows below an [Unreleased] section, or at the top, and
+/// deletes the files in changes/ that it used. Commits nothing. Prints the section, also if the
+/// changelog has it already. Then nothing changes.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ChangelogWrite {
+    /// Version of the release such as 1.2.3, or its tag. A version gets the same prefix as the last tag, or v
+    #[usage(arg)]
+    pub version: String,
+
+    /// Release before it, as a tag or another git reference (default: the last one that HEAD contains)
+    #[usage(long)]
+    pub from: Option<String>,
 }
 
 /// Make a release on its own branch and merge it back afterwards

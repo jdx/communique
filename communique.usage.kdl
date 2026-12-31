@@ -132,6 +132,18 @@ Collects the entries from the commit messages since the last release and from th
         flag "-h --help" help="Print help" action=help builtin=#true
         arg "[TO]" help="Release to show instead of the next one, as a tag or another git reference (default: HEAD)"
     }
+    cmd write help="Write the section of a new release into CHANGELOG.md" effect=write {
+        long_help #"""
+Write the section of a new release into CHANGELOG.md
+
+Puts what `changelog preview` shows below an [Unreleased] section, or at the top, and deletes the files in changes/ that it used. Commits nothing. Prints the section, also if the changelog has it already. Then nothing changes.
+"""#
+        flag --from help="Release before it, as a tag or another git reference (default: the last one that HEAD contains)" {
+            arg <FROM>
+        }
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg <VERSION> help="Version of the release such as 1.2.3, or its tag. A version gets the same prefix as the last tag, or v"
+    }
     cmd edit help="Correct the entries of a merged pull request" effect=write {
         long_help #"""
 Correct the entries of a merged pull request

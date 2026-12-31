@@ -2,6 +2,7 @@
 
 use std::collections::{HashMap, HashSet};
 use std::fmt::Write as _;
+use std::iter;
 use std::path::Path;
 use std::sync::LazyLock;
 
@@ -68,6 +69,9 @@ pub struct Preview {
     pub left_out: Vec<LeftOut>,
     pub removals_due: Vec<DueRemoval>,
     pub problems: Vec<String>,
+    /// Files for changes that aren't here yet.
+    #[serde(skip)]
+    pub unused: Vec<String>,
 }
 
 /// What a commit says about itself.
@@ -236,7 +240,7 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
         }
     };
     let files = match (tag, to) {
-        (Some(_), _) => files::in_release(root, &head)?,
+        (Some(tag), _) => files::in_release(root, tag)?,
         // What isn't committed yet shows up too, so that people can try it.
         (None, "HEAD") => files::on_disk(root)?,
         _ => files::in_commit(root, &head)?,
@@ -253,6 +257,7 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
         left_out: Vec::new(),
         removals_due: Vec::new(),
         problems: Vec::new(),
+        unused: Vec::new(),
     };
     let date = history::commit_date(root, &head)?;
     let files = preview.assign(root, &changes, files, base.as_deref(), &head)?;
@@ -441,13 +446,10 @@ fn drop_withdrawn(
     if corrections.values().all(&is_new) {
         return Ok(());
     }
-    let added = files::added(root, &format!("{head}\n"))?;
-    let committed = corrections.values().filter(|file| !is_new(file));
-    let committed: Vec<(&str, &str)> = committed
-        .filter_map(|file| {
-            let added = added.iter().find(|added| added.path == file.path)?;
-            Some((added.path.as_str(), added.commit.as_str()))
-        })
+    let committed = || corrections.values().filter(|file| !is_new(file));
+    let origins = files::origins(root, committed(), head, None)?;
+    let committed: Vec<(&str, &str)> = committed()
+        .filter_map(|file| Some((file.path.as_str(), origins.get(&file.path)?.as_str())))
         .collect();
     let withdrawn = withdrawn(root, head, &committed)?;
     corrections.retain(|_, file| !withdrawn.contains(&file.path));
@@ -513,10 +515,11 @@ fn is_withdrawn_in(
             if has_file(merge.as_ref().unwrap_or(revert))? {
                 continue;
             }
-            let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
             let mut is_left = false;
-            for state in [Some(release), before.as_deref()].into_iter().flatten() {
-                is_left = is_left || history::contains(root, state, revert)? && has_file(state)?;
+            let before = files::cleanup(root, release)?;
+            for state in iter::once(release.into()).chain(before.into_iter().flat_map(|c| c.before))
+            {
+                is_left = is_left || history::contains(root, &state, revert)? && has_file(&state)?;
             }
             if !is_left {
                 return Ok(true);
@@ -567,7 +570,7 @@ impl Preview {
         if let Some(base) = base {
             let _ = writeln!(revisions, "^{base}");
         }
-        let touched = history::touched(root, &revisions, files::DIR, None)?;
+        let touched = history::touched(root, &revisions, files::DIR, None, true)?;
         for (sha, _) in &touched {
             let own = history::commit_files(root, sha)?;
             if !own.is_empty()
@@ -587,14 +590,15 @@ impl Preview {
         };
         // One that isn't committed yet is new, even if its name was used before.
         let committed: HashSet<String> = files::names(root, head)?.into_iter().collect();
-        let is_new = |file: &File| !file.is_deleted && !committed.contains(&file.path);
+        let is_new = |file: &File| !file.is_deleted() && !committed.contains(&file.path);
+        let origins = files::origins(root, files.iter().filter(|f| !is_new(f)), head, base)?;
         let by_number = by_number(changes);
         for file in files {
             let path = &file.path;
             if let Some(number) = file.number {
                 if let Some(i) = by_number.get(&number) {
                     found.corrections.insert(*i, file);
-                } else if file.is_deleted {
+                } else if file.is_deleted() {
                     // It was left from an earlier release.
                 } else if let Some(reason) = files::already_released(root, number)? {
                     self.problems
@@ -603,18 +607,14 @@ impl Preview {
                     self.problems.push(format!(
                         "`{path}` isn't used, because #{number} isn't one of these changes."
                     ));
+                    self.unused.push(path.clone());
                 }
                 continue;
             }
-            // A name can be used again after a release.
-            let added = touched
-                .iter()
-                .filter(|_| !is_new(&file))
-                .find(|(_, files)| files.iter().any(|(status, p)| *status == 'A' && p == path));
-            if added.is_none() && !is_new(&file) && old.contains(path) {
-                if file.is_deleted {
-                    continue;
-                }
+            let added = origins.get(path);
+            if added.is_none() && file.is_deleted() {
+                // It was left from an earlier release.
+            } else if added.is_none() && !is_new(&file) && old.contains(path) {
                 self.problems.push(format!(
                     "`{path}` can be deleted: it belongs to {}. Correct the section of that release \
                      in the changelog instead.",
@@ -624,7 +624,7 @@ impl Preview {
                 self.problems.push(format!("{problem}."));
             } else {
                 let owner = match added {
-                    Some((sha, _)) => owner(root, changes, sha, head)?,
+                    Some(sha) => owner(root, changes, sha, head)?,
                     None => None,
                 };
                 found.added.entry(owner).or_default().push(file);
@@ -652,7 +652,7 @@ impl Preview {
             let added = files.added.remove(&Some(i)).unwrap_or_default();
             if let Some(revert) = reverts.undone.get(&i) {
                 let name = changes[*revert].name();
-                for file in correction.iter().chain(&added).filter(|f| !f.is_deleted) {
+                for file in correction.iter().chain(&added).filter(|f| !f.is_deleted()) {
                     self.problems.push(format!(
                         "`{}` can be deleted, because {name} reverted {} before a release.",
                         file.path,
@@ -1023,7 +1023,7 @@ impl Preview {
         Ok(())
     }
 
-    fn notes(&self, explain: bool) -> Vec<String> {
+    pub fn notes(&self, explain: bool) -> Vec<String> {
         let mut notes: Vec<String> = self
             .problems
             .iter()

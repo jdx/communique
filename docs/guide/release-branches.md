@@ -62,9 +62,14 @@ For example:
 set -eu
 version=$(git cliff --bumped-version | sed 's/^v//')
 cargo set-version "$version"
-git cliff --tag "v$version" --unreleased --prepend CHANGELOG.md
+communique changelog write "$version" > "$COMMUNIQUE_NOTES_FILE"
 echo "$version" > "$COMMUNIQUE_VERSION_FILE"
 ```
+
+[`communique changelog write`](/guide/changelog#write-changelog-md) makes the section from the
+[entries of your pull requests](/guide/changelog). Any other tool works too, for example
+`git cliff --tag "v$version" --unreleased --prepend CHANGELOG.md`.
+
 
 - It must not commit, push or tag anything.
 - Ignored files such as `node_modules` are missing in the temporary checkout, so

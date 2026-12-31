@@ -49,7 +49,8 @@ optionally publishes the result.
   real projects; `UPDATE_PLANS=1 cargo test real_projects` rewrites the plans.
 - `changelog/` checks the `## Changelog` section of pull request descriptions. Its
   format is explained in `skills/communique-pr/SKILL.md`, which `changelog guide` prints.
-  Files in `changes/` correct entries after the merge or add some.
+  Files in `changes/` correct entries after the merge or add some. `changelog write` puts the
+  entries into `CHANGELOG.md`, and `scripts/prepare-release` calls it for each release.
 - `release-site/` is a Cloudflare Worker of its own that asks for a passkey before a release
   goes out. `mise run test-site` tests it, and `mise run demo-site` shows it with made-up data.
 

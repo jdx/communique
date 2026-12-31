@@ -3,7 +3,8 @@
 //!
 //! `changes/123.md` replaces the entries of #123. Any other name adds entries.
 
-use std::collections::HashSet;
+use std::collections::{BTreeMap, HashMap, HashSet};
+use std::fmt::Write as _;
 use std::path::Path;
 
 use super::entry::{self, Entry, Section};
@@ -13,6 +14,8 @@ use crate::error::{Error, Result};
 
 pub const DIR: &str = "changes/";
 
+pub const CHANGELOG: &str = "CHANGELOG.md";
+
 #[derive(Debug)]
 pub struct File {
     pub path: String,
@@ -20,8 +23,9 @@ pub struct File {
     pub number: Option<u64>,
     /// The error says what is wrong, and names the file.
     pub section: std::result::Result<Section, String>,
-    /// The commit of the release deleted it, so nobody has to do anything about it.
-    pub is_deleted: bool,
+    /// If the release used and deleted it, the last commits that had it, one on each line.
+    /// Nobody has to do anything about it.
+    pub deleted_after: Option<String>,
 }
 
 impl File {
@@ -41,8 +45,12 @@ impl File {
             path: path.into(),
             number,
             section: section.map_err(|problem| format!("`{path}` can't be read: {problem}")),
-            is_deleted: false,
+            deleted_after: None,
         }
+    }
+
+    pub fn is_deleted(&self) -> bool {
+        self.deleted_after.is_some()
     }
 }
 
@@ -109,18 +117,83 @@ pub fn in_commit(root: &Path, commit: &str) -> Result<Vec<File>> {
         .collect()
 }
 
-/// The files of a release. Its commit can delete the ones that it used.
+/// The commit that deletes the files that a release used.
+pub struct Cleanup {
+    pub commit: String,
+    /// The commits before it, which still have the files. Only a merge has several.
+    pub before: Vec<String>,
+}
+
+/// The commit that wrote the section of a release into the changelog, and deleted the files
+/// that it used. The tag can be on a later commit, and a merge can have brought it. Later
+/// changes of the section don't count, because nobody knows whether they used a file.
+pub fn cleanup(root: &Path, release: &str) -> Result<Option<Cleanup>> {
+    let tag = match history::is_tag(root, release) {
+        true => Some(release.to_string()),
+        false => history::release_at(root, release)?,
+    };
+    let mut newest = None;
+    if let Some(tag) = &tag {
+        // The heading has no name in front, as in `app-v1.2.3`.
+        let version = history::version(tag).unwrap_or(tag);
+        let has_section = |commit: &str| {
+            git(root, &["show", &format!("{commit}:{CHANGELOG}")], None)
+                .is_ok_and(|text| crate::generate::changelog_entry(&text, version).is_some())
+        };
+        let last = history::release_before(root, release, Some(tag))?;
+        for commit in history::changes_of(root, last.as_deref(), release, CHANGELOG)? {
+            let before = history::parents(root, &commit)?;
+            if !has_section(&commit) || before.iter().any(|parent| has_section(parent)) {
+                continue;
+            }
+            // If somebody removed the section and put it back, an older one used the files.
+            let kept = names(root, &commit)?;
+            let mut deletes = false;
+            for parent in &before {
+                deletes = deletes || names(root, parent)?.iter().any(|file| !kept.contains(file));
+            }
+            let cleanup = Cleanup { commit, before };
+            if deletes {
+                return Ok(Some(cleanup));
+            }
+            newest.get_or_insert(cleanup);
+        }
+    }
+    if newest.is_some() {
+        return Ok(newest);
+    }
+    // Without a section in the changelog, only the tagged commit can say it.
+    let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
+    Ok(before.map(|before| Cleanup {
+        commit: release.into(),
+        before: vec![before],
+    }))
+}
+
+/// The files of a release, with those that it used and deleted.
 pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
     let mut files = in_commit(root, commit)?;
-    if let Ok(parent) = crate::git::verify_ref(root, &format!("{commit}^1")) {
-        let kept: HashSet<String> = files.iter().map(|file| file.path.clone()).collect();
-        for path in names(root, &parent)? {
-            if !kept.contains(&path) {
-                files.push(File {
-                    is_deleted: true,
-                    ..read(root, &parent, &path)?
-                });
+    let Some(Cleanup { commit, before }) = cleanup(root, commit)? else {
+        return Ok(files);
+    };
+    let kept = names(root, &commit)?;
+    let last = before.join("\n");
+    // Both sides of a merge can have a file, but the release used the merged one.
+    let states = match &before[..] {
+        [one, other] => history::merged_tree(root, one, other).map(|tree| vec![tree]),
+        _ => None,
+    };
+    for state in states.unwrap_or(before) {
+        for path in names(root, &state)? {
+            if kept.contains(&path) || files.iter().any(|f| f.is_deleted() && f.path == path) {
+                continue;
             }
+            // One that has the name again before the tag came too late for the release.
+            files.retain(|file| file.path != path);
+            files.push(File {
+                deleted_after: Some(last.clone()),
+                ..read(root, &state, &path)?
+            });
         }
     }
     Ok(files)
@@ -143,7 +216,7 @@ impl Added {
 /// was used again.
 pub fn added(root: &Path, revisions: &str) -> Result<Vec<Added>> {
     let mut added = Vec::new();
-    for (sha, files) in history::touched(root, revisions, DIR, None)? {
+    for (sha, files) in history::touched(root, revisions, DIR, None, true)? {
         for (status, path) in files {
             if status == 'A' && is_file(&path) {
                 added.push(Added {
@@ -156,10 +229,51 @@ pub fn added(root: &Path, revisions: &str) -> Result<Vec<Added>> {
     Ok(added)
 }
 
+/// The commits that added these files, by path. Without one, a file is older than `base`.
+/// Others can have had the same name, before it, after it or on another branch.
+pub fn origins<'a>(
+    root: &Path,
+    files: impl Iterator<Item = &'a File>,
+    head: &str,
+    base: Option<&str>,
+) -> Result<HashMap<String, String>> {
+    let mut by_start: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
+    for file in files {
+        let start = file.deleted_after.as_deref().unwrap_or(head);
+        by_start.entry(start).or_default().push(&file.path);
+    }
+    let mut origins = HashMap::new();
+    for (start, paths) in by_start {
+        let mut revisions = format!("{start}\n");
+        if let Some(base) = base {
+            let _ = writeln!(revisions, "^{base}");
+        }
+        let all = history::touched(root, &revisions, DIR, None, true)?;
+        let find = |commits: &[(String, Vec<(char, String)>)], path: &str, kinds: &[char]| {
+            let is_one = |(kind, p): &(char, String)| kinds.contains(kind) && p == path;
+            let found = commits.iter().filter(|(_, files)| files.iter().any(is_one));
+            found.map(|(sha, _)| sha.clone()).collect::<Vec<_>>()
+        };
+        for path in paths {
+            let mut added = find(&all, path, &['A']);
+            // Only git knows which one it is then.
+            if find(&all, path, &['A', 'D']).len() > 1 {
+                let only = format!(":(literal){path}");
+                let own = history::touched(root, &revisions, &only, None, false)?;
+                added = find(&own, path, &['A']);
+            }
+            if let Some(commit) = added.into_iter().next() {
+                origins.insert(path.to_string(), commit);
+            }
+        }
+    }
+    Ok(origins)
+}
+
 /// The files that ever announced a removal or had one.
 pub fn about_removals(root: &Path, revisions: &str) -> Result<HashSet<String>> {
     let pattern = entry::REMOVAL_LINES.join("|");
-    let commits = history::touched(root, revisions, DIR, Some(&pattern))?;
+    let commits = history::touched(root, revisions, DIR, Some(&pattern), true)?;
     let files = commits.into_iter().flat_map(|(_, files)| files);
     Ok(files
         .map(|(_, path)| path)
@@ -170,11 +284,12 @@ pub fn about_removals(root: &Path, revisions: &str) -> Result<HashSet<String>> {
 /// The files that a release had, each with the commit that added it. Whatever happened to
 /// them before or after that isn't part of the release.
 pub fn published(root: &Path, release: &str) -> Result<Vec<(File, String)>> {
-    let added = added(root, &format!("{release}\n"))?;
-    let files = in_release(root, release)?.into_iter();
+    let files = in_release(root, release)?;
+    let origins = origins(root, files.iter(), release, None)?;
     Ok(files
+        .into_iter()
         .filter_map(|file| {
-            let commit = added.iter().find(|a| a.path == file.path)?.commit.clone();
+            let commit = origins.get(&file.path)?.clone();
             Some((file, commit))
         })
         .collect())
@@ -289,9 +404,9 @@ impl InPullRequest {
 
 /// The release that a file with a name of its own belongs to, by what `base` has.
 pub fn released_in(root: &Path, base: &str, path: &str) -> Result<Option<String>> {
-    let added = added(root, &format!("{base}\n"))?;
-    match added.iter().find(|added| added.path == path) {
-        Some(added) => history::first_release(root, &added.commit),
+    let file = File::new(path, "");
+    match origins(root, [&file].into_iter(), base, None)?.get(path) {
+        Some(added_in) => history::first_release(root, added_in),
         None => Ok(None),
     }
 }
@@ -302,12 +417,15 @@ fn describing(root: &Path, commit: &Commit) -> Result<Vec<String>> {
     if commit.is_merge {
         commits.extend(history::merged_commits(root, &commit.sha, None)?);
     }
-    let added = added(root, "HEAD\n")?;
-    let files = on_disk(root)?.into_iter().filter(|file| {
-        let added = added.iter().find(|added| added.path == file.path);
-        !is_only_digits(&file.path) && added.is_some_and(|added| commits.contains(&added.commit))
-    });
-    Ok(files.map(|file| file.path).collect())
+    let mut files = on_disk(root)?;
+    files.retain(|file| !is_only_digits(&file.path));
+    let origins = origins(root, files.iter(), "HEAD", None)?;
+    let is_own = |path: &String| origins.get(path).is_some_and(|sha| commits.contains(sha));
+    Ok(files
+        .into_iter()
+        .map(|file| file.path)
+        .filter(is_own)
+        .collect())
 }
 
 /// Why a file can't correct this pull request, if it's released.

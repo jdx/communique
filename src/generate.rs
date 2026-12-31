@@ -826,7 +826,7 @@ async fn publish(
 fn split_changelog(content: &str, max_versions: usize) -> (&str, &str) {
     let mut version_count = 0;
 
-    for (start, line) in content.lines_with_offset() {
+    for (start, line) in lines_outside_code(content) {
         if !is_version_header(line) {
             continue;
         }
@@ -841,7 +841,7 @@ fn split_changelog(content: &str, max_versions: usize) -> (&str, &str) {
 }
 
 /// Returns today's date as YYYY-MM-DD using std only.
-fn today_iso() -> String {
+pub fn today() -> String {
     // Use UNIX_EPOCH + SystemTime to get days, then Hinnant civil_from_days
     let secs = std::time::SystemTime::now()
         .duration_since(std::time::UNIX_EPOCH)
@@ -909,38 +909,94 @@ fn is_version_like(value: &str) -> bool {
     value.chars().next().is_some_and(|c| c.is_ascii_digit()) && value.contains('.')
 }
 
-trait LinesWithOffset {
-    fn lines_with_offset(&self) -> LinesWithOffsetIter<'_>;
+/// The lines that can be headings, each with its place. What stands in a code block, such
+/// as the old changelog in an example, isn't one.
+fn lines_outside_code(contents: &str) -> Vec<(usize, &str)> {
+    let lines: Vec<&str> = contents.split_inclusive('\n').collect();
+    let mut outside = Vec::with_capacity(lines.len());
+    // Where the text of the list items starts that the line is in.
+    let mut items: Vec<usize> = Vec::new();
+    let mut start = 0;
+    let mut i = 0;
+    while let Some(line) = lines.get(i) {
+        let mut length = 1;
+        let mut text = line.trim();
+        if !text.is_empty() {
+            let mut column = indent(line);
+            items.retain(|item| *item <= column);
+            let base = |items: &[usize]| items.last().copied().unwrap_or_default();
+            // More than that makes it a code block without a fence.
+            let mut is_text = column - base(&items) < 4;
+            while is_text && let Some(width) = list_marker(text) {
+                column += width;
+                items.push(column);
+                text = &text[width..];
+            }
+            if is_text && let Some(found) = fenced_lines(text, &lines[i + 1..], base(&items)) {
+                length += found;
+                is_text = false;
+            }
+            if is_text {
+                outside.push((start, *line));
+            }
+        }
+        start += lines[i..i + length].iter().map(|l| l.len()).sum::<usize>();
+        i += length;
+    }
+    outside
 }
 
-impl LinesWithOffset for str {
-    fn lines_with_offset(&self) -> LinesWithOffsetIter<'_> {
-        LinesWithOffsetIter {
-            content: self,
-            offset: 0,
-        }
+/// The column where the text of a line starts.
+fn indent(line: &str) -> usize {
+    let spaces = line.chars().take_while(|c| matches!(c, ' ' | '\t'));
+    spaces.fold(0, |column, c| match c {
+        '\t' => column / 4 * 4 + 4,
+        _ => column + 1,
+    })
+}
+
+/// How wide the marker of a list item is, with the spaces after it.
+fn list_marker(text: &str) -> Option<usize> {
+    let rest = match text.strip_prefix(['-', '*', '+']) {
+        Some(rest) => rest,
+        None => text
+            .trim_start_matches(|c: char| c.is_ascii_digit())
+            .strip_prefix(['.', ')'])
+            .filter(|_| text.starts_with(|c: char| c.is_ascii_digit()))?,
+    };
+    let spaces = rest.len() - rest.trim_start_matches(' ').len();
+    match spaces {
+        0 => None,
+        1..=4 => Some(text.len() - rest.len() + spaces),
+        _ => Some(text.len() - rest.len() + 1),
     }
 }
 
-struct LinesWithOffsetIter<'a> {
-    content: &'a str,
-    offset: usize,
-}
-
-impl<'a> Iterator for LinesWithOffsetIter<'a> {
-    type Item = (usize, &'a str);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.offset >= self.content.len() {
-            return None;
-        }
-
-        let start = self.offset;
-        let rest = &self.content[start..];
-        let line_len = rest.find('\n').map_or(rest.len(), |idx| idx + 1);
-        self.offset += line_len;
-        Some((start, &self.content[start..start + line_len]))
+/// How many of the lines after `first` belong to the code block that it opens, if it opens
+/// one. `base` is where the text of its list item starts.
+fn fenced_lines(first: &str, rest: &[&str], base: usize) -> Option<usize> {
+    let marker = first.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let info = first.trim_start_matches(marker);
+    let length = first.len() - info.len();
+    if length < 3 || marker == '`' && info.contains('`') {
+        return None;
     }
+    for (i, line) in rest.iter().enumerate() {
+        let text = line.trim();
+        if text.is_empty() {
+            continue;
+        }
+        // The end of the list item ends its code block too.
+        if indent(line) < base {
+            return Some(i);
+        }
+        let is_marker = text.len() >= length && text.chars().all(|c| c == marker);
+        if is_marker && indent(line) - base < 4 {
+            return Some(i + 1);
+        }
+    }
+    // One that nobody closed must not hide the rest of the changelog.
+    None
 }
 
 fn changelog_version(tag: &str) -> &str {
@@ -951,8 +1007,8 @@ fn changelog_version(tag: &str) -> &str {
 fn find_version_section_start(contents: &str, version: &str) -> Option<usize> {
     let version = changelog_version(version);
 
-    contents
-        .lines_with_offset()
+    lines_outside_code(contents)
+        .into_iter()
         .find(|(_, line)| {
             header_version(line)
                 .map(|header| header.strip_prefix('v').unwrap_or(header) == version)
@@ -961,9 +1017,17 @@ fn find_version_section_start(contents: &str, version: &str) -> Option<usize> {
         .map(|(start, _)| start)
 }
 
+/// Where the first version of a changelog starts, which is the newest one.
+pub fn find_version_header(contents: &str) -> Option<usize> {
+    lines_outside_code(contents)
+        .into_iter()
+        .find(|(_, line)| is_version_header(line))
+        .map(|(start, _)| start)
+}
+
 fn find_next_version_section_start(contents: &str, after: usize) -> Option<usize> {
-    contents
-        .lines_with_offset()
+    lines_outside_code(contents)
+        .into_iter()
         .find(|(start, line)| *start > after && is_version_header(line))
         .map(|(start, _)| start)
 }
@@ -983,8 +1047,8 @@ fn join_changelog_head_tail(head: &str, tail: &str) -> String {
 
 fn format_version_header(existing: &str, version: &str, date: &str, release_url: &str) -> String {
     let version = changelog_version(version);
-    let template = existing
-        .lines_with_offset()
+    let template = lines_outside_code(existing)
+        .into_iter()
         .find(|(_, line)| is_version_header(line))
         .map(|(_, line)| line.trim());
 
@@ -1083,26 +1147,22 @@ fn repair_changelog_section_boundaries(content: &str) -> String {
 fn read_changelog_entry(repo_root: &Path, tag: &str) -> Option<String> {
     read_changelog_entry_at(&repo_root.join("CHANGELOG.md"), tag)
 }
-fn read_changelog_entry_at(path: &Path, tag: &str) -> Option<String> {
-    let contents = xx::file::read_to_string(path).ok()?;
+pub fn read_changelog_entry_at(path: &Path, tag: &str) -> Option<String> {
+    changelog_entry(&xx::file::read_to_string(path).ok()?, tag).map(String::from)
+}
 
-    let start = find_version_section_start(&contents, tag)?;
-    let end = find_next_version_section_start(&contents, start).unwrap_or(contents.len());
+/// The section of a version, with its heading.
+pub fn changelog_entry<'a>(contents: &'a str, tag: &str) -> Option<&'a str> {
+    let start = find_version_section_start(contents, tag)?;
+    let end = find_next_version_section_start(contents, start).unwrap_or(contents.len());
 
-    Some(contents[start..end].trim().to_string())
+    Some(contents[start..end].trim())
 }
 
 fn find_unreleased_section(contents: &str) -> jdx_err::Result<Option<ChangelogSection>> {
-    let mut lines = Vec::new();
-    let mut offset = 0;
-    for line in contents.split_inclusive('\n') {
-        let start = offset;
-        offset += line.len();
-        lines.push((start, offset, line));
-    }
-
+    let lines = lines_outside_code(contents);
     let mut unreleased_index = None;
-    for (index, (_, _, line)) in lines.iter().enumerate() {
+    for (index, (_, line)) in lines.iter().enumerate() {
         if is_unreleased_header(line) && unreleased_index.replace(index).is_some() {
             return Err(jdx_err::err!(
                 "CHANGELOG.md contains multiple Unreleased sections; cannot update safely."
@@ -1114,9 +1174,9 @@ fn find_unreleased_section(contents: &str) -> jdx_err::Result<Option<ChangelogSe
         return Ok(None);
     };
 
-    let body_start = lines[index].1;
+    let body_start = lines[index].0 + lines[index].1.len();
     let mut body_end = contents.len();
-    for (start, _, line) in lines.iter().skip(index + 1) {
+    for (start, line) in lines.iter().skip(index + 1) {
         if is_version_header(line) {
             body_end = *start;
             break;
@@ -1229,7 +1289,7 @@ async fn update_changelog(
     let existing = xx::file::read_to_string(&changelog_path)
         .unwrap_or_else(|_| "# Changelog\n\n## [Unreleased]\n".to_string());
 
-    let date = today_iso();
+    let date = today();
     let release_url = ctx.repo.release_url(&ctx.tag);
 
     let content =
@@ -2003,6 +2063,42 @@ mod tests {
                 .unwrap()
                 .contains("CLI feature")
         );
+    }
+
+    #[test]
+    fn headings_in_code_blocks_dont_count() {
+        for (block, is_code) in [
+            ("```md\n## 2.0.0\n```", true),
+            ("- New:\n\n  ~~~~\n  ```\n  ## 2.0.0\n  ~~~~", true),
+            // One that isn't closed doesn't hide what follows.
+            ("```md\n## 2.0.0", false),
+            (
+                "- New:\n\n  ```\n  example\n\n## 2.0.0\n\n```\ncode\n```",
+                false,
+            ),
+            ("```a``` b\n## 2.0.0\n```", false),
+            // Up to three spaces make no difference, and more of them no fence.
+            ("   ```\n## 2.0.0\n ```", true),
+            ("    ```\n## 2.0.0\n    ```", false),
+            ("\t```\n## 2.0.0\n\t```", false),
+            ("```\n    ```\n## 2.0.0\n```", true),
+            ("    ## 0.1.0\n\n## 2.0.0", false),
+            // In a list, the text of the item is where it starts.
+            ("- ```\n  ## 2.0.0\n  ```", true),
+            ("10. New:\n\n    ```\n    ## 2.0.0\n    ```", true),
+            ("- New:\n  - Sub:\n\n    ```\n    ## 2.0.0\n    ```", true),
+            ("- New:\n  ```\n## 2.0.0", false),
+            ("- New\n\nText.\n\n  ```\n## 2.0.0\n  ```", true),
+        ] {
+            let text = format!("# Changelog\n\n{block}\n\n## 1.0.0\n\n- Old\n");
+            let first = if is_code { "## 1.0.0" } else { "## 2.0.0" };
+            assert_eq!(find_version_header(&text), text.find(first), "{block}");
+            assert_eq!(
+                changelog_entry(&text, "v1.0.0"),
+                Some("## 1.0.0\n\n- Old"),
+                "{block}"
+            );
+        }
     }
 
     #[test]
@@ -3739,8 +3835,8 @@ mod tests {
     }
 
     #[test]
-    fn test_today_iso() {
-        let date = today_iso();
+    fn test_today() {
+        let date = today();
         // Should be YYYY-MM-DD format
         assert_eq!(date.len(), 10);
         assert_eq!(date.as_bytes()[4], b'-');
