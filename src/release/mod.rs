@@ -97,10 +97,14 @@ impl ReleaseConfig {
                     .into(),
             ));
         }
-        if self.version.is_some() && !self.tag_template().ends_with("{version}") {
+        // The changelog reads the version from the end of the tag.
+        let prefix = self.tag_template().strip_suffix("{version}");
+        if self.version.is_some()
+            && prefix.is_none_or(|p| p.ends_with(|c: char| c == '.' || c.is_ascii_digit()))
+        {
             return Err(Error::Config(format!(
-                "release.version needs a tag that ends with the version, so that the changelog \
-                 finds the last release. release.tag is '{}'",
+                "release.version needs a tag that ends with the version, without a digit or dot \
+                 before it, so that the changelog finds the last release. release.tag is '{}'",
                 self.tag_template()
             )));
         }

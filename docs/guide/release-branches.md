@@ -77,7 +77,7 @@ release. The changelog has the entries of all commits.
   Make the first release by hand.
 - It doesn't work in a workspace with several packages, or after a prerelease. Use a version
   command there. For a single release, `--version-command` replaces the setting.
-- `tag` has to end with `{version}`.
+- `tag` has to end with `{version}`, without a digit or dot right before it.
 - It needs cargo.
 
 ### The version command

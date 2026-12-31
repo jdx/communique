@@ -264,6 +264,15 @@ openai_reasoning = "always"
         assert!(load(suffix).is_err());
         let format = "[release]\nformat = 0\nversion = \"cargo\"\ntag = \"x-v{{ version }}\"\n";
         assert!(load(format).is_ok());
+        for (tag, ok) in [
+            ("x-{version}", true),
+            ("{version}", true),
+            ("v1.{version}", false),
+            ("v1{version}", false),
+        ] {
+            let config = format!("[release]\nversion = \"cargo\"\ntag = \"{tag}\"\n");
+            assert_eq!(load(&config).is_ok(), ok, "{tag}");
+        }
         assert!(load("[release]\nversion = \"cargo\"\nversion_command = \"x\"\n").is_err());
         assert!(load("[release]\ntypes = []\n").is_err());
         assert!(load("[release]\nif = \"days > 7\"\n").is_err());
