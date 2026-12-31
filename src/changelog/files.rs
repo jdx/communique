@@ -177,17 +177,32 @@ pub fn released_entries(root: &Path, number: u64, commit: &Commit) -> Result<Vec
     if commit.is_merge {
         commits.extend(history::merged_commits(root, &commit.sha, None)?);
     }
+    let files: Vec<(File, String)> = published(root, &release)?
+        .into_iter()
+        .filter(|(file, added_in)| match file.number {
+            Some(corrected) => corrected == number,
+            None => commits.contains(added_in),
+        })
+        .collect();
+    // The release says nothing about what was reverted before it.
+    let mut shas = vec![commit.sha.as_str()];
+    shas.extend(files.iter().map(|(_, added_in)| added_in.as_str()));
+    let undone = preview::undone(root, &release, &shas)?;
+    if undone.contains(&commit.sha) {
+        return Ok(Vec::new());
+    }
     let mut corrected = None;
     let mut entries = Vec::new();
-    for (file, added_in) in published(root, &release)? {
+    for (file, added_in) in files {
+        if undone.contains(&added_in) {
+            continue;
+        }
         let Ok(section) = file.section else {
             continue;
         };
-        if file.number == Some(number) {
-            if !preview::is_undone(root, &release, &added_in)? {
-                corrected = Some(section.entries);
-            }
-        } else if file.number.is_none() && commits.contains(&added_in) {
+        if file.number.is_some() {
+            corrected = Some(section.entries);
+        } else {
             entries.extend(section.entries);
         }
     }
@@ -301,7 +316,11 @@ pub fn edit(root: &Path, number: &str) -> Result<Edit> {
     if let Some(reason) = already_released(root, number)? {
         return Err(Error::Config(reason));
     }
-    let path = format!("{DIR}{number}.md");
+    // Its name can have zeros in front.
+    let present = on_disk(root)?
+        .into_iter()
+        .find(|file| file.number == Some(number));
+    let path = present.map_or_else(|| format!("{DIR}{number}.md"), |file| file.path);
     let file = root.join(&path);
     if file.symlink_metadata().is_ok() {
         return Ok(Edit {

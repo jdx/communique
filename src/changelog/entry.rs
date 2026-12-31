@@ -499,7 +499,7 @@ pub(super) static DATE: LazyLock<Regex> =
 /// find everything that the parser accepts, with any case and spacing.
 pub(super) const REMOVAL_LINES: [&str; 2] = [
     "^[[:space:]]*Removal:",
-    "^[[:space:]]*[-*+][[:space:]]+Removed.*#[0-9]",
+    "^[[:space:]]*([-*+][[:space:]]+)?Removed.*#[0-9]",
 ];
 
 fn is_none(text: &str) -> bool {

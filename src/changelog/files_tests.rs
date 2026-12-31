@@ -787,3 +787,87 @@ fn removals_are_found_with_any_spacing() {
         }
     }
 }
+
+#[test]
+fn a_removal_needs_no_bullet() {
+    let repo = repo();
+    let text = "Deprecated: Old.\nUpgrade: Use the new one.\nRemoval: 1.1.0\n";
+    commit(&repo, &format!("feat: a (#1)\n\n## Changelog\n\n{text}"));
+    commit(&repo, "feat: b (#2)");
+    repo.write_file("changes/2.md", text);
+    commit_files(&repo, "docs: c");
+    repo.tag("v1.1.0");
+    assert_eq!(next(&repo).removals_due.len(), 2);
+    commit(
+        &repo,
+        "feat!: d (#3)\n\n## Changelog\n\nRemoved #1: Gone.\n",
+    );
+    repo.write_file("changes/gone.md", "Removed #2: Gone.\n");
+    commit_files(&repo, "feat: e (#4)");
+    assert!(next(&repo).removals_due.is_empty());
+    repo.tag("v1.2.0");
+    assert!(next(&repo).removals_due.is_empty());
+}
+
+#[test]
+fn a_change_reverted_before_its_release_announced_nothing() {
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.1.0\n";
+    for in_file in [false, true] {
+        let repo = repo();
+        if in_file {
+            repo.write_file("changes/topic.md", text);
+            commit(&repo, "feat: a (#1)");
+        } else {
+            let text = text.replace("  ", "");
+            commit(&repo, &format!("feat: a (#1)\n\n## Changelog\n\n{text}"));
+        }
+        // It leaves the file.
+        commit(&repo, "Revert \"feat: a\" (#2)\n\nReverts #1");
+        repo.tag("v1.1.0");
+        assert!(next(&repo).removals_due.is_empty());
+        let report = run(
+            &repo,
+            "HEAD",
+            "feat: x",
+            "## Changelog\n\n- Removed #1: Gone.\n",
+        );
+        assert_eq!(report.status, Status::Failed, "{in_file}");
+    }
+}
+
+#[test]
+fn a_file_can_be_created_in_a_merge() {
+    let repo = repo();
+    let run = |args: &[&str]| git(repo.path(), args, None).unwrap();
+    run(&["switch", "-q", "-c", "topic"]);
+    commit(&repo, "feat: first try");
+    run(&["switch", "-q", "main"]);
+    repo.write_file("other", "x");
+    commit_files(&repo, "docs: other");
+    run(&["merge", "-q", "--no-ff", "--no-commit", "topic"]);
+    repo.write_file("changes/topic.md", "- Added: One.\n");
+    commit_files(&repo, "Merge pull request #1 from x/topic\n\nfeat: topic");
+    assert_eq!(body(&next(&repo)), "### Added\n\n- One. (#1)\n");
+}
+
+#[test]
+fn a_number_can_have_zeros_in_front() {
+    let repo = repo();
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.1.0\n";
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/001.md", text);
+    commit_files(&repo, "docs: b (#2)");
+    let done = edit(repo.path(), "1").unwrap();
+    assert_eq!((done.path.as_str(), done.existed), ("changes/001.md", true));
+    repo.write_file("changes/1.md", text);
+    let both = next(&repo);
+    assert_eq!(both.entries.len(), 1);
+    assert!(
+        both.problems[0].contains("corrects #1 too"),
+        "{:?}",
+        both.problems
+    );
+    std::fs::remove_file(repo.path().join("changes/1.md")).unwrap();
+    repo.tag("v1.1.0");
+    assert_eq!(next(&repo).removals_due.len(), 1);
+}

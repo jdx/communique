@@ -431,12 +431,18 @@ enum Belongs {
     Commit(String),
 }
 
-/// Whether a later commit reverted this one or the merge that brought it.
-pub fn is_undone(root: &Path, head: &str, commit: &str) -> Result<bool> {
+/// The ones of these commits that a later one reverted, or the merge that brought them.
+pub fn undone(root: &Path, head: &str, shas: &[&str]) -> Result<HashSet<String>> {
     let commits = history::commits(root, None, head)?;
     let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
     let reverts = Reverts::find(root, &changes)?;
-    is_undone_in(root, &changes, &reverts, commit, head)
+    let mut undone = HashSet::new();
+    for sha in shas {
+        if is_undone_in(root, &changes, &reverts, sha, head)? {
+            undone.insert(sha.to_string());
+        }
+    }
+    Ok(undone)
 }
 
 fn is_undone_in(
@@ -483,7 +489,8 @@ impl Preview {
         let touched = history::touched(root, &revisions, files::DIR, None)?;
         for (sha, _) in &touched {
             let own = history::commit_files(root, sha)?;
-            if own.iter().all(|path| files::is_file(path))
+            if !own.is_empty()
+                && own.iter().all(|path| files::is_file(path))
                 && let Some(i) = changes.iter().position(|c| c.commit.sha == *sha)
             {
                 found.only.insert(i);
@@ -502,7 +509,13 @@ impl Preview {
             let path = &file.path;
             if let Some(number) = file.number {
                 if let Some(i) = by_number.get(&number) {
-                    found.corrections.insert(*i, file);
+                    let path = path.clone();
+                    if let Some(other) = found.corrections.insert(*i, file) {
+                        self.problems.push(format!(
+                            "`{}` isn't used, because `{path}` corrects #{number} too.",
+                            other.path
+                        ));
+                    }
                 } else if file.is_deleted {
                     // It was left from an earlier release.
                 } else if let Some(reason) = files::already_released(root, number)? {
@@ -829,16 +842,16 @@ impl Preview {
         let reverts = Reverts::find(root, &changes)?;
         let by_number = by_number(&changes);
         let mut releases: HashMap<String, Vec<(File, String)>> = HashMap::new();
-        let mut published = |commit: &str, path: &str| -> Result<Option<(Vec<Entry>, String)>> {
+        let mut published = |commit: &str,
+                             is_wanted: &dyn Fn(&File) -> bool|
+         -> Result<Option<(Vec<Entry>, String)>> {
             let Some(release) = history::first_release(root, commit)? else {
                 return Ok(None);
             };
             if !releases.contains_key(&release) {
                 releases.insert(release.clone(), files::published(root, &release)?);
             }
-            let found = releases[&release]
-                .iter()
-                .find(|(file, _)| file.path == path);
+            let found = releases[&release].iter().find(|(file, _)| is_wanted(file));
             Ok(found.and_then(|(file, added_in)| {
                 Some((
                     file.section.as_ref().ok()?.entries.clone(),
@@ -850,8 +863,8 @@ impl Preview {
             let Some(own) = by_number.get(&number) else {
                 continue;
             };
-            let path = format!("{}{number}.md", files::DIR);
-            if let Some((own, added_in)) = published(&changes[*own].commit.sha, &path)?
+            if let Some((own, added_in)) =
+                published(&changes[*own].commit.sha, &|f| f.number == Some(number))?
                 && !is_undone_in(root, &changes, &reverts, &added_in, head)?
             {
                 messages.retain(|(n, ..)| *n != Some(number));
@@ -860,7 +873,7 @@ impl Preview {
         }
         for file in added {
             // The name can belong to another file by the time of the release.
-            if let Some((own, added_in)) = published(&file.commit, &file.path)?
+            if let Some((own, added_in)) = published(&file.commit, &|f| f.path == file.path)?
                 && added_in == file.commit
             {
                 entries.extend(

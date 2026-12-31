@@ -180,6 +180,8 @@ pub fn touched(
         "--stdin",
         "--topo-order",
         "--no-renames",
+        // For a merge, this only has what none of its parents has.
+        "-c",
         "--name-status",
         "-z",
         "--format=%H",
@@ -192,15 +194,20 @@ pub fn touched(
     let mut commits: Vec<(String, Vec<(char, String)>)> = Vec::new();
     let mut parts = log.split('\0').map(str::trim).filter(|p| !p.is_empty());
     while let Some(part) = parts.next() {
-        let mut letters = part.chars();
-        match (letters.next(), letters.next()) {
-            (Some(status), None) => {
-                let path = parts.next().unwrap_or_default().to_string();
-                if let Some((_, files)) = commits.last_mut() {
-                    files.push((status, path));
-                }
-            }
-            _ => commits.push((part.into(), Vec::new())),
+        // A merge has a letter for each parent.
+        let first = part.chars().next().filter(char::is_ascii_uppercase);
+        let Some(first) = first else {
+            commits.push((part.into(), Vec::new()));
+            continue;
+        };
+        let status = if part.chars().all(|c| c == first) {
+            first
+        } else {
+            'M'
+        };
+        let path = parts.next().unwrap_or_default().to_string();
+        if let Some((_, files)) = commits.last_mut() {
+            files.push((status, path));
         }
     }
     Ok(commits)
