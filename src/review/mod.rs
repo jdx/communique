@@ -153,7 +153,11 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
         }
     };
     // One of them can fail without the other, and the report is paid for.
-    let saved = options.output.as_deref().map(|output| report.save(output));
+    let save = |output: &PathBuf| {
+        let err = report.save(output).err()?;
+        Some(format!("could not write {}: {err}", output.display()))
+    };
+    let not_saved = options.output.as_ref().and_then(save);
     let sent = match &site {
         Some(site) => Some(site.send(&report).await),
         None => None,
@@ -166,8 +170,15 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
         places.push("on the release site".into());
     }
     let places = places.join(" and ");
-    saved.transpose()?;
-    sent.transpose()?;
+    let lost = [
+        not_saved,
+        sent.and_then(|sent| Some(sent.err()?.to_string())),
+    ];
+    let mut lost: Vec<String> = lost.into_iter().flatten().collect();
+    if !lost.is_empty() {
+        lost.extend(failure.map(|err| format!("the review stopped: {err}")));
+        return Err(jdx_err::err!("{}", lost.join(". Also, ")));
+    }
     match failure {
         None => {
             eprintln!("The review is done. The report is {places}");
@@ -517,14 +528,17 @@ async fn review(
             material.dependencies
         ));
     }
-    if material.vetted > 0 {
-        summary.push_str(&format!(" ({} others were vetted before)", material.vetted));
-    }
     let used = payment.used();
     if !used.is_empty() {
         summary.push_str(&format!(
             " with {model}, paid with the {}. That is about ${spent:.2} at API prices",
             used.join(" and the ")
+        ));
+    }
+    if material.vetted > 0 {
+        summary.push_str(&format!(
+            ". New dependencies that were vetted before and not read again: {}",
+            material.vetted
         ));
     }
     summary.push_str(". This is a smoke test for obvious malware, not an audit.");
