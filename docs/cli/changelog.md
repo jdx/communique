@@ -13,5 +13,6 @@ None of the commands calls a model or needs a token.
 ## Subcommands
 
 - [`communique changelog check [FLAGS] [DESCRIPTION]`](/cli/changelog/check.md)
+- [`communique changelog edit <NUMBER>`](/cli/changelog/edit.md)
 - [`communique changelog guide`](/cli/changelog/guide.md)
 - [`communique changelog preview [FLAGS] [TO]`](/cli/changelog/preview.md)
