@@ -579,3 +579,64 @@ fn a_file_that_can_not_be_read_hides_no_reminder() {
     assert_eq!(preview.problems.len(), 1);
     assert_eq!(preview.removals_due.len(), 1);
 }
+
+#[test]
+fn a_reverted_correction_does_not_count() {
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.2.0\n";
+    let due = |repo: &TempRepo| next(repo).removals_due.len();
+    for (message, in_file, expected) in [
+        ("feat: a (#1)".to_string(), text, 0),
+        (
+            format!("feat: a (#1)\n\n## Changelog\n\n{}", text.replace("  ", "")),
+            "- Added: One.\n",
+            1,
+        ),
+    ] {
+        // Reverted after the release, or already before it.
+        for is_early in [false, true] {
+            let repo = repo();
+            commit(&repo, &message);
+            repo.write_file("changes/1.md", in_file);
+            commit_files(&repo, "docs: b (#2)");
+            if !is_early {
+                repo.tag("v1.2.0");
+                assert_eq!(due(&repo), 1 - expected);
+            }
+            git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+            commit_files(&repo, "Revert \"docs: b\" (#3)\n\nReverts #2");
+            repo.tag(if is_early { "v1.2.0" } else { "v1.3.0" });
+            assert_eq!(due(&repo), expected, "{message}");
+            if is_early {
+                let report = run(
+                    &repo,
+                    "HEAD",
+                    "feat: x",
+                    "## Changelog\n\n- Removed #1: Gone.\n",
+                );
+                assert_eq!(report.status == Status::Ok, expected == 1, "{report:?}");
+            }
+        }
+    }
+}
+
+#[test]
+fn an_old_file_does_not_come_back() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.2.0\n";
+    repo.write_file("changes/1.md", text);
+    commit_files(&repo, "docs: b (#2)");
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit_files(&repo, "docs: c (#3)");
+    repo.write_file("changes/1.md", "- Foo: x\n");
+    commit_files(&repo, "docs: d (#4)");
+    repo.tag("v1.2.0");
+    assert!(next(&repo).removals_due.is_empty());
+    let report = run(
+        &repo,
+        "HEAD",
+        "feat: x",
+        "## Changelog\n\n- Removed #1: Gone.\n",
+    );
+    assert_eq!(report.status, Status::Failed);
+}

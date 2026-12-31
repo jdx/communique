@@ -429,6 +429,33 @@ fn owner(root: &Path, changes: &[Change<'_>], commit: &str, head: &str) -> Resul
 enum Belongs {
     Number(u64),
     Commit(String),
+    /// A file corrects this pull request, and this commit added it.
+    Correction(u64, String),
+    /// The message of a commit, which a correction can replace.
+    Message(String),
+}
+
+/// Whether a later commit reverted this one or the merge that brought it.
+pub fn is_undone(root: &Path, head: &str, commit: &str) -> Result<bool> {
+    let commits = history::commits(root, None, head)?;
+    let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
+    let reverts = Reverts::find(root, &changes)?;
+    is_undone_in(root, &changes, &reverts, commit, head)
+}
+
+fn is_undone_in(
+    root: &Path,
+    changes: &[Change<'_>],
+    reverts: &Reverts,
+    commit: &str,
+    head: &str,
+) -> Result<bool> {
+    let own = changes.iter().position(|c| c.commit.sha == commit);
+    let owner = owner(root, changes, commit, head)?;
+    Ok(own
+        .iter()
+        .chain(&owner)
+        .any(|i| reverts.undone.contains_key(i)))
 }
 
 /// The files with entries, by the change that they belong to.
@@ -753,8 +780,7 @@ impl Preview {
         // Entries of the whole history, by the commit or the pull request they belong to.
         let mut entries: Vec<(Belongs, Entry)> = Vec::new();
         let unreleased: HashSet<&str> = changes.iter().map(|c| c.commit.sha.as_str()).collect();
-        let mut corrected: HashSet<u64> =
-            replaced.iter().filter_map(|i| changes[*i].number).collect();
+        let corrected: HashSet<u64> = replaced.iter().filter_map(|i| changes[*i].number).collect();
         for item in self.entries.iter().filter(|item| item.file.is_some()) {
             let belongs = match item.changes.first() {
                 Some(number) => Belongs::Number(*number),
@@ -763,17 +789,22 @@ impl Preview {
             entries.push((belongs, item.entry.clone()));
         }
         let unreleased_numbers: HashSet<u64> = changes.iter().filter_map(|c| c.number).collect();
+        let mut known = HashSet::new();
+        let mut corrections = Vec::new();
         for past in files::past(root, &format!("{head}\n"))? {
             let belongs = match past.number() {
                 // The present files of unreleased changes are known already.
                 Some(number) if unreleased_numbers.contains(&number) => continue,
                 None if unreleased.contains(past.added_in.as_str()) => continue,
-                Some(number) if corrected.contains(&number) => continue,
-                Some(number) => Belongs::Number(number),
+                // Only the newest file can count. Without it, the message does.
+                Some(number) if !known.insert(number) => continue,
+                Some(number) => Belongs::Correction(number, past.added_in.clone()),
                 None => Belongs::Commit(past.added_in.clone()),
             };
             if let Ok(section) = past.read(root)?.section {
-                corrected.extend(past.number());
+                if let Belongs::Correction(number, commit) = &belongs {
+                    corrections.push((*number, commit.clone()));
+                }
                 entries.extend(section.entries.into_iter().map(|e| (belongs.clone(), e)));
             }
         }
@@ -786,7 +817,7 @@ impl Preview {
                     continue;
                 }
                 if let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit) {
-                    let belongs = Belongs::Commit(commit.sha);
+                    let belongs = Belongs::Message(commit.sha);
                     entries.extend(section.entries.into_iter().map(|e| (belongs.clone(), e)));
                 }
             }
@@ -800,17 +831,30 @@ impl Preview {
         let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
         let reverts = Reverts::find(root, &changes)?;
         let by_number = by_number(&changes);
+        let mut applied = HashSet::new();
+        for (number, commit) in corrections {
+            if !is_undone_in(root, &changes, &reverts, &commit, head)? {
+                applied.insert(number);
+            }
+        }
         let mut present = Vec::new();
         for (belongs, entry) in entries {
             let is_undone = |i: &usize| reverts.undone.contains_key(i);
             let (change, undone) = match belongs {
-                Belongs::Number(number) => {
+                Belongs::Correction(number, _) if !applied.contains(&number) => continue,
+                Belongs::Number(number) | Belongs::Correction(number, _) => {
                     (Some(number), by_number.get(&number).is_some_and(is_undone))
                 }
-                Belongs::Commit(sha) => {
-                    let own = changes.iter().position(|c| c.commit.sha == sha);
+                Belongs::Commit(ref sha) | Belongs::Message(ref sha) => {
+                    let own = changes.iter().position(|c| c.commit.sha == *sha);
+                    let number = own.and_then(|i| changes[i].number);
+                    if matches!(belongs, Belongs::Message(_))
+                        && number.is_some_and(|number| applied.contains(&number))
+                    {
+                        continue;
+                    }
                     let owner = match entry.removal {
-                        Some(_) => owner(root, &changes, &sha, head)?,
+                        Some(_) => owner(root, &changes, sha, head)?,
                         None => own,
                     };
                     (

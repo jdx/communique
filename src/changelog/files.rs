@@ -175,21 +175,24 @@ pub fn released_entries(root: &Path, number: u64, commit: &Commit) -> Result<Vec
         commits.extend(history::merged_commits(root, &commit.sha, None)?);
     }
     let mut corrected = None;
+    let mut is_newest = true;
     let mut entries = Vec::new();
     // What a later release has doesn't belong to the announcement.
     let release = history::first_release(root, &commit.sha)?.unwrap_or_default();
     for past in past(root, &format!("{release}\n"))? {
-        let corrects = past.number() == Some(number);
-        let adds = past.number().is_none() && commits.contains(&past.added_in);
-        if (corrects && corrected.is_none()) || adds {
-            let Ok(section) = past.read(root)?.section else {
-                continue;
-            };
-            if corrects {
+        if past.number() == Some(number) {
+            // If the newest one doesn't count, the message does, and not an older file.
+            if std::mem::take(&mut is_newest)
+                && let Ok(section) = past.read(root)?.section
+                && !preview::is_undone(root, &release, &past.added_in)?
+            {
                 corrected = Some(section.entries);
-            } else {
-                entries.extend(section.entries);
             }
+        } else if past.number().is_none()
+            && commits.contains(&past.added_in)
+            && let Ok(section) = past.read(root)?.section
+        {
+            entries.extend(section.entries);
         }
     }
     let own = corrected.or_else(|| {
