@@ -17,7 +17,7 @@ use super::text;
 use crate::error::{Error, Result};
 
 /// Larger files aren't compared.
-const MAX_FILE: u64 = 10_000_000;
+pub const MAX_FILE: u64 = 10_000_000;
 
 /// What a part of the review is about. The order is the one of reading.
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord)]

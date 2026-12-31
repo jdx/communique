@@ -13,7 +13,7 @@ use semver::Version;
 use serde::{Deserialize, Serialize};
 use sha2::{Digest, Sha256};
 
-use super::changes::{Group, Material, Repo, too_large};
+use super::changes::{Group, MAX_FILE, Material, Repo, too_large};
 use super::report::{Finding, Severity};
 use super::text;
 use crate::error::{Error, Result};
@@ -206,7 +206,7 @@ pub async fn add(
     while let Some((name, path, package, found)) = results.next().await {
         match found {
             Ok(mut found) => {
-                let size: usize = found.items.iter().map(|item| item.text.len()).sum();
+                let size = size(&found);
                 if size > MAX_TEXT {
                     found.unread = vec![too_large(&name, size as u64)];
                     found.items = Vec::new();
@@ -249,6 +249,14 @@ pub async fn add(
         material.findings.append(&mut found.findings);
     }
     Ok(())
+}
+
+/// About how much memory this takes. Files without any text have names too.
+fn size(found: &Material) -> usize {
+    let items = found.items.iter();
+    let items = items.map(|item| item.text.len() + item.name.len() + item.note.len() + 100);
+    let unread = found.unread.iter().map(|name| name.len() + 100);
+    items.chain(unread).sum()
 }
 
 /// Leaves out the largest crates until all others fit.
@@ -305,6 +313,10 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
         let old = old.remove(path);
         let same = old.as_ref() == Some(new);
         let path = in_crate(path);
+        if new.len() as u64 > MAX_FILE {
+            found.unread.push(too_large(&path, new.len() as u64));
+            continue;
+        }
         let Some(new) = text::decode(new) else {
             // Also if it is unchanged, because nobody has read it before either.
             found.unread.push(format!("{path} (not text)"));
@@ -313,6 +325,8 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
         if same {
             continue;
         }
+        // Without a huge old version, all of the new one is read.
+        let old = old.filter(|old| old.len() as u64 <= MAX_FILE);
         let old = old.and_then(|old| text::decode(&old));
         found.add_text(
             path,

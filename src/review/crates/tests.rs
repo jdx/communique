@@ -239,6 +239,22 @@ async fn large_crates_are_named_and_not_read() {
 }
 
 #[test]
+fn files_that_take_much_memory_are_not_read() {
+    let files = |files: Vec<(String, Vec<u8>)>| Files {
+        files: files.into_iter().collect(),
+        odd: Vec::new(),
+        version: "1.0.0".into(),
+    };
+    let huge = vec![b'\n'; MAX_FILE as usize + 1];
+    let found = compare("a", files(vec![("huge".into(), huge)]), None).unwrap();
+    assert_eq!(found.unread, ["a: huge (too large: 10.0 MB)"]);
+
+    let empty = (0..MAX_TEXT / 100).map(|n| (format!("{n}"), Vec::new()));
+    let found = compare("a", files(empty.collect()), None).unwrap();
+    assert!(size(&found) > MAX_TEXT);
+}
+
+#[test]
 fn an_archive_that_unpacks_to_too_much_is_refused() {
     let zeros = vec![0; MAX_UNPACKED as usize / 2];
     let bomb = archive(&[
