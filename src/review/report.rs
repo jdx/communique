@@ -104,6 +104,15 @@ impl Report {
         out
     }
 
+    /// Fails if there is no way to save a report there.
+    pub fn check_place(path: &Path) -> Result<()> {
+        if path.is_dir() {
+            return Err(std::io::Error::from(std::io::ErrorKind::IsADirectory).into());
+        }
+        tempfile::NamedTempFile::new_in(folder(path))?;
+        Ok(())
+    }
+
     /// Writes a file that only its owner can read.
     pub fn save(&self, path: &Path) -> Result<()> {
         let content = if path.extension().is_some_and(|end| end == "md") {
@@ -111,14 +120,18 @@ impl Report {
         } else {
             format!("{}\n", serde_json::to_string_pretty(self)?)
         };
-        let folder = match path.parent() {
-            Some(folder) if !folder.as_os_str().is_empty() => folder,
-            _ => Path::new("."),
-        };
-        let mut file = tempfile::NamedTempFile::new_in(folder)?;
+        let mut file = tempfile::NamedTempFile::new_in(folder(path))?;
         std::io::Write::write_all(&mut file, content.as_bytes())?;
         file.persist(path).map_err(|e| e.error)?;
         Ok(())
+    }
+}
+
+/// The folder that a file is in.
+fn folder(path: &Path) -> &Path {
+    match path.parent() {
+        Some(folder) if !folder.as_os_str().is_empty() => folder,
+        _ => Path::new("."),
     }
 }
 
