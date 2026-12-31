@@ -176,10 +176,14 @@ impl Checkout {
             }
         }
         // A crate in a test folder can have the same name as a real one, so the
-        // members of the workspace come first, and what it excludes last.
+        // members of the workspace come first, and what it excludes last. A
+        // workspace below another manifest is a test's, not the project's.
+        let depth = |path: &str| path.matches('/').count();
+        let top = paths.first().map_or(0, |path| depth(path));
         let workspace = paths.iter().copied().find_map(|path| {
-            let folder = Path::new(path).parent()?;
-            Some((folder, tables.get(folder)?.get("workspace")?))
+            let folder = path.strip_suffix("Cargo.toml")?;
+            let table = tables.get(Path::new(folder))?;
+            (depth(path) == top).then_some((folder, table.get("workspace")?))
         });
         if let Some((root, workspace)) = workspace {
             let list = |key: &str| -> Vec<String> {
@@ -187,10 +191,11 @@ impl Checkout {
                 list.into_iter()
                     .flatten()
                     .filter_map(|path| path.as_str())
-                    .map(|path| plain_path(&root.join(path).to_string_lossy()))
+                    .map(|path| plain_path(&format!("{root}{path}")))
                     .collect()
             };
             let members = list("members");
+            // Cargo reads these literally, without wildcards.
             let excluded = list("exclude");
             let mut found = BTreeSet::new();
             for member in &members {
@@ -204,7 +209,7 @@ impl Checkout {
                 let named = members.iter().any(|member| Path::new(member) == folder);
                 if !named && excluded.iter().any(|path| folder.starts_with(path)) {
                     2
-                } else if folder == root || found.contains(*path) {
+                } else if folder == Path::new(root) || found.contains(*path) {
                     0
                 } else {
                     1

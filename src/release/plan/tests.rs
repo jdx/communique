@@ -436,6 +436,10 @@ fn a_prerelease_is_not_the_latest() {
     assert!(step("1.2.3").contains(", as the latest one,"));
     let plan = step("1.2.3-beta.1");
     assert!(plan.contains(", not as the latest one because"), "{plan}");
+    // The setting decides, not the look of the version.
+    let text = format!("{HEAD}{ONE_BUILD}[publish.github]\nlatest = true\nprerelease = false\n");
+    let plan = plan_for(&text, "tool", "1.2.3-beta.1").unwrap().to_string();
+    assert!(plan.contains(", as the latest one,"), "{plan}");
 }
 
 #[test]

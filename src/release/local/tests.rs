@@ -175,3 +175,53 @@ fn workspace_members_win_over_other_crates_with_their_name() {
     let lib = plan.crates.iter().find(|c| c.name == "lib").unwrap();
     assert_eq!(lib.version.as_deref(), Some("3.0.0"));
 }
+
+#[test]
+fn a_workspace_of_a_test_does_not_win_over_the_root_crate() {
+    let repo = repo(CONFIG);
+    repo.write_file(
+        "Cargo.toml",
+        "[package]\nname = \"tool\"\nversion = \"2.0.0\"\n",
+    );
+    repo.write_file(
+        "lib/Cargo.toml",
+        "[package]\nname = \"lib\"\nversion = \"3.0.0\"\n",
+    );
+    repo.write_file(
+        "tests/data/Cargo.toml",
+        "[workspace]\n[package]\nname = \"tool\"\nversion = \"9.9.9\"\npublish = false\n",
+    );
+    let checkout = load(&repo);
+    let plan = checkout
+        .plan(&checkout.release(Some("2.0.0")).unwrap())
+        .unwrap();
+    assert_eq!(plan.crates[0].version.as_deref(), Some("2.0.0"));
+}
+
+#[test]
+fn a_workspace_can_be_in_a_folder() {
+    let repo = repo(
+        &CONFIG
+            .replace("\"tool\", {", "{")
+            .replace("build.tool", "build.lib"),
+    );
+    git(
+        repo.path(),
+        &["rm", "-q", "-r", "--cached", "Cargo.toml", "lib", "tests"],
+    )
+    .unwrap()
+    .unwrap();
+    repo.write_file(
+        "rust/Cargo.toml",
+        "[workspace]\nmembers = [\"crates/deep/*\"]\n",
+    );
+    let lib = |version: &str| format!("[package]\nname = \"lib\"\nversion = \"{version}\"\n");
+    repo.write_file("rust/crates/deep/lib/Cargo.toml", &lib("3.0.0"));
+    repo.write_file("rust/data/Cargo.toml", &lib("0.0.1"));
+    git(repo.path(), &["add", "rust"]).unwrap().unwrap();
+    let checkout = load(&repo);
+    let plan = checkout
+        .plan(&checkout.release(Some("2.0.0")).unwrap())
+        .unwrap();
+    assert_eq!(plan.crates[0].version.as_deref(), Some("3.0.0"));
+}

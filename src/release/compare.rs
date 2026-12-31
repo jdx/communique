@@ -3,7 +3,6 @@
 
 use std::collections::BTreeSet;
 use std::fmt::{self, Display, Write};
-use std::path::Path;
 
 use reqwest::{Method, StatusCode};
 use serde::Serialize;
@@ -74,11 +73,9 @@ impl Display for Comparison {
     }
 }
 
-/// The commit of an earlier release, which file names can have in them.
-pub async fn commit(api: &GitHubClient, root: &Path, tag: &str) -> Result<String> {
-    if let Ok(commit) = crate::git::verify_ref(root, &format!("refs/tags/{tag}")) {
-        return Ok(commit);
-    }
+/// The commit of an earlier release, which file names can have in them. A tag of
+/// the checkout can be old or from a fork, so GitHub is asked.
+pub async fn commit(api: &GitHubClient, tag: &str) -> Result<String> {
     let path = format!("/commits/tags/{}", crate::forge::encode_path(tag, true));
     let (status, body) = api.request(Method::GET, &path, None).await?;
     match body["sha"].as_str().filter(|_| status.is_success()) {

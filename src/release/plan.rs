@@ -969,7 +969,7 @@ fn steps(
                 "the GitHub release{} and its tag {}",
                 match latest {
                     // GitHub's latest release is never a pre-release.
-                    Auto::Fixed(true) if values.get("prerelease").is_empty() => {
+                    Auto::Fixed(true) if !is_prerelease(settings, values) => {
                         ", as the latest one,"
                     }
                     Auto::Fixed(true) => ", not as the latest one because it is a pre-release,",
