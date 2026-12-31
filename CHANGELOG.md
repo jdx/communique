@@ -11,6 +11,33 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.18.0](https://github.com/jdx/communique/compare/v1.17.0...v1.18.0) - 2026-12-31
+
+### Before you upgrade
+
+- The release site works without the setting `REPORTERS`. Workflows of a repository's default branch can state what they publish and send reports if the GitHub App is installed there and a push, a schedule or the button started them. If your site has no `REPORTERS` and should go on refusing all of them, set it to `{}`. ([#602](https://github.com/jdx/communique/pull/602))
+- The release site only takes statements and reports from workflows of the default branch, also if `REPORTERS` lists another branch or a tag. Start the workflow that states the release and sends its review on the default branch, with the release branch as an input. ([#602](https://github.com/jdx/communique/pull/602))
+- The release site only shows and counts reports of the run that waits, and no longer those of another run for the same commit. Make the review a job of the workflow that publishes. ([#602](https://github.com/jdx/communique/pull/602))
+
+### Added
+
+- Two shared workflows for projects that only publish crates, `shared-start.yml` and `shared-crates.yml`, replace most of the workflow files for release branches. ([#607](https://github.com/jdx/communique/pull/607))
+- `version = "cargo"` in `[release]` also sets the version of a workspace whose crates share it. ([#606](https://github.com/jdx/communique/pull/606))
+- `version = "tag"` in `[release]` works out the next version from the last tag, for projects without a crate. `version_files` names files such as `package.json` that have the version too, and `after_version` runs a command afterwards. ([#606](https://github.com/jdx/communique/pull/606))
+- `moving_tags` in `[release]` lets tags such as `v5` follow the newest release. ([#606](https://github.com/jdx/communique/pull/606))
+- `version = "cargo"` under `[release]` lets `communique release start` choose and set the version of a Rust crate and write its changelog, without a script. ([#603](https://github.com/jdx/communique/pull/603))
+- The action `release-commit` finds the commit that a release run publishes, and tells your release site about it. ([#604](https://github.com/jdx/communique/pull/604))
+- The action `release-crates` compiles the crates of a release without secrets, and gives out their checksums for `release-publish`. ([#604](https://github.com/jdx/communique/pull/604))
+- The action `release-notes` can show the notes on your release site with its new input `site`. ([#604](https://github.com/jdx/communique/pull/604))
+
+### Changed
+
+- The release site accepts notes and reviews from a shared workflow of another repository, if that belongs to an account in `ACCOUNTS` and is called by its full commit. ([#607](https://github.com/jdx/communique/pull/607))
+
+### Fixed
+
+- `release-publish` no longer stops when the runner got a newer Rust after `release-crates` had packed the crates. It installs the same version. ([#606](https://github.com/jdx/communique/pull/606))
+
 ## [1.17.0](https://github.com/jdx/communique/compare/v1.16.0...v1.17.0) - 2026-12-31
 
 ### Added
