@@ -122,16 +122,27 @@ jobs:
           fetch-depth: 0
           ref: ${{ needs.plan.outputs.commit }}
           persist-credentials: false
-      - name: Write the notes with the new communique
+      # Nothing is compiled in this job: with its token, a dependency's build
+      # script could publish the crate. The release being made is still a draft,
+      # so this is the one before it.
+      - name: Install the released communique
+        id: communique
         env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          INPUT_VERSION=$(gh release view --repo "$GITHUB_REPOSITORY" --json tagName --jq .tagName)
+          export INPUT_VERSION
+          action/install.sh
+      - name: Write the notes
+        env:
+          COMMUNIQUE: ${{ steps.communique.outputs.path }}
           GITHUB_TOKEN: ${{ github.token }}
           # The rule only accepts this workflow file on main.
           ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
           ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
           TAG: ${{ needs.plan.outputs.tag }}
         run: |
-          cargo build --locked
-          ./target/debug/communique generate "$TAG" --draft "$RUNNER_TEMP/draft.json"
+          "$COMMUNIQUE" generate "$TAG" --draft "$RUNNER_TEMP/draft.json"
           mkdir notes
           jq -er .release_title "$RUNNER_TEMP/draft.json" > notes/title.txt
           jq -er .release_body "$RUNNER_TEMP/draft.json" > "$RUNNER_TEMP/body.md"
