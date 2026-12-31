@@ -60,12 +60,13 @@ const place = (source) => source.replace(/[?#].*$/, "");
 
 /**
  * What `after` has that `before` hasn't. Packages of the repository itself don't count.
- * `moved` marks an updated one that comes from somewhere else now, or has other contents
+ * `moved` marks an updated one that may come from somewhere else now, or has other contents
  * under the same version.
  */
 export function changed(before, after) {
   const foreign = (all) => all.filter(({ source }) => source);
   const ids = new Set(foreign(before).map(idOf));
+  const still = new Set(foreign(after).map(idOf));
   const names = new Map();
   for (const one of foreign(before)) names.set(one.name, [...names.get(one.name) ?? [], one]);
   const added = [], updated = [];
@@ -74,8 +75,10 @@ export function changed(before, after) {
     const old = names.get(one.name);
     if (old) {
       const same = old.filter(({ source }) => place(source) === place(one.source));
+      // One from another place is gone, so this can be what replaced it.
+      const left = old.some((other) => !same.includes(other) && !still.has(idOf(other)));
       updated.push({ ...one, before: old.map(({ version }) => version),
-        moved: !same.length || same.some(({ version }) => version === one.version) });
+        moved: !same.length || left || same.some(({ version }) => version === one.version) });
     }
     else added.push(one);
   }

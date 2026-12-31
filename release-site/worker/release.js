@@ -34,12 +34,13 @@ function difference(before, after) {
 
 /** The site reads what these two bring. The others only have a name. */
 const READ = new Set(["cargo.lock", "cargo.toml"]);
+const isRead = (path) => READ.has(path.toLowerCase().split("/").at(-1));
 
 /** Changed files that can bring dependencies which the site doesn't list. */
-export const unlisted = (found) => found.files.dependencies.filter(({ path }) =>
-  !READ.has(path.toLowerCase().split("/").at(-1)));
+export const unlisted = (found) => found.files.dependencies.filter(({ path }) => !isRead(path));
 
-const isSetup = ({ path }) => care(path).some((kind) => kind !== "dependencies");
+/** Changes that matter where only the workflow comes from. `Cargo.lock` is about the release. */
+const isSetup = ({ path }) => care(path).some((kind) => kind !== "dependencies" || !isRead(path));
 
 /** The newest published release that isn't this one. */
 export async function published(github, repository, subject) {
