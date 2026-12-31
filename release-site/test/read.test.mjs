@@ -2,6 +2,7 @@ import { test } from "node:test";
 import assert from "node:assert/strict";
 import { care } from "../worker/care.js";
 import { CRATES_IO, changed, packages, unique } from "../worker/lockfile.js";
+import { closely, published } from "../worker/release.js";
 import { report, statement } from "../worker/reports.js";
 import { environments, reporters, wrong } from "../worker/settings.js";
 
@@ -48,7 +49,40 @@ test("new packages are told apart from updated ones", () => {
   assert.deepEqual(removed, ["gone"]);
   // The same version from somewhere else, or with other contents, is a change too.
   const fork = packages(lock(entry("gone", "1.0.0", 'source = "git+https://example.org/gone#1234"')));
-  assert.equal(changed(before, fork).updated.length, 1);
+  assert.equal(changed(before, fork).updated[0].moved, true);
+  const altered = before.map((one) => ({ ...one, checksum: one.checksum && "1".repeat(64) }));
+  assert.ok(changed(before, altered).updated.every(({ moved }) => moved));
+  assert.equal(updated[0].moved, false);
+  const git = (revision) => packages(lock(entry("gone", "1.0.0", `source = "git+https://example.org/gone?rev=${revision}#${revision}"`)));
+  assert.equal(changed(git("1234"), git("5678")).updated[0].moved, true);
+});
+
+test("a release stands out if something in it needs a look", () => {
+  const calm = { base: { kind: "confirmed" }, gaps: [], ahead: true, without: [], setup: null,
+    files: { workflows: [], release: [], dependencies: [{ path: "Cargo.lock" }, { path: "lib/Cargo.toml" }] },
+    packages: { added: [], updated: [{ name: "alpha", moved: false }] } };
+  assert.equal(closely(calm), false);
+  const file = [{ path: "x" }];
+  for (const change of [
+    { base: null }, { base: { kind: "published" } }, { gaps: ["Something"] }, { ahead: false }, { without: ["1"] },
+    { setup: { files: file } }, { files: { ...calm.files, workflows: file } }, { files: { ...calm.files, release: file } },
+    { files: { ...calm.files, dependencies: [{ path: "mise.toml" }] } }, { files: { ...calm.files, dependencies: [{ path: ".cargo/config.toml" }] } },
+    { packages: { added: file, updated: [] } }, { packages: { added: [], updated: [{ name: "alpha", moved: true }] } },
+  ]) assert.equal(closely({ ...calm, ...change }), true, JSON.stringify(change));
+});
+
+test("the last release is found behind many others", async () => {
+  const github = (count) => ({
+    read: async (_, path) => {
+      const page = Number(/&page=(\d+)$/.exec(path)[1]);
+      const all = [...Array(count).fill({ prerelease: true, tag_name: "v2.0.0-rc" }), { tag_name: "v1.0.0" }];
+      return all.slice((page - 1) * 100, page * 100);
+    },
+    tip: async () => "1".repeat(40),
+  });
+  const find = (count) => published(github(count), { name: "example/widget" }, { name: "2.0.0", commit });
+  assert.equal((await find(250)).name, "1.0.0");
+  await assert.rejects(find(1000), /can't be found among its newest 1000/);
 });
 
 const commit = "a".repeat(40);

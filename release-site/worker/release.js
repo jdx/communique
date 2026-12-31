@@ -8,6 +8,7 @@ import { must } from "./problem.js";
 
 const MAX_COMMITS = 2000;
 const MAX_LOCK_FILES = 30;
+const MAX_RELEASE_PAGES = 10;
 /** Longest change of one file that the page shows itself. */
 const MAX_PATCH = 20_000;
 const MAX_NAMES = 500;
@@ -31,19 +32,29 @@ function difference(before, after) {
   return found.sort((a, b) => (a.path < b.path ? -1 : 1));
 }
 
+/** The site reads what these two bring. The others only have a name. */
+const READ = new Set(["cargo.lock", "cargo.toml"]);
+
+/** Changed files that can bring dependencies which the site doesn't list. */
+export const unlisted = (found) => found.files.dependencies.filter(({ path }) =>
+  !READ.has(path.toLowerCase().split("/").at(-1)));
+
 const isSetup = ({ path }) => care(path).some((kind) => kind !== "dependencies");
 
 /** The newest published release that isn't this one. */
 export async function published(github, repository, subject) {
-  const releases = await github.read(repository, "releases?per_page=30", "the releases");
-  for (const { draft, prerelease, tag_name: tag } of releases) {
-    if (draft || prerelease || releaseName(tag) === subject.name) continue;
-    const commit = await github.tip(repository, "refs/tags/" + tag);
-    if (commit && commit !== subject.commit) {
-      return { commit, name: releaseName(tag), program: null, kind: "published" };
+  for (let page = 1; page <= MAX_RELEASE_PAGES; page++) {
+    const releases = await github.read(repository, `releases?per_page=100&page=${page}`, "the releases");
+    for (const { draft, prerelease, tag_name: tag } of releases) {
+      if (draft || prerelease || releaseName(tag) === subject.name) continue;
+      const commit = await github.tip(repository, "refs/tags/" + tag);
+      if (commit && commit !== subject.commit) {
+        return { commit, name: releaseName(tag), program: null, kind: "published" };
+      }
     }
+    if (releases.length < 100) return null;
   }
-  return null;
+  must(false, `the last release of ${repository.name} can't be found among its newest ${MAX_RELEASE_PAGES * 100}`);
 }
 
 async function history(github, repository, base, commit) {
@@ -66,24 +77,27 @@ async function history(github, repository, base, commit) {
 }
 
 /** The pull requests that brought these commits. */
-async function pulls(github, repository, commits, release) {
+async function pulls(github, repository, commits, release, gaps) {
   const [owner, name] = repository.name.split("/");
   const found = new Map(), without = [];
+  let more = 0;
   for (let i = 0; i < commits.length; i += 50) {
     const part = commits.slice(i, i + 50);
     const { repository: data } = await github.query(repository,
       `query($owner: String!, $name: String!) { repository(owner: $owner, name: $name) {
         ${part.map((sha, j) => `c${j}: object(oid: "${sha}") { ... on Commit {
-          associatedPullRequests(first: 5) { nodes { number title merged baseRepository { databaseId } } } } }`).join("\n")}
+          associatedPullRequests(first: 50) { pageInfo { hasNextPage } nodes { number title merged baseRepository { databaseId } } } } }`).join("\n")}
       } }`, { owner, name });
     part.forEach((sha, j) => {
       const merged = (data[`c${j}`]?.associatedPullRequests?.nodes ?? [])
         .filter((pull) => pull.merged && pull.baseRepository?.databaseId === repository.id);
+      if (data[`c${j}`]?.associatedPullRequests?.pageInfo?.hasNextPage) more++;
       for (const { number, title } of merged) found.set(number, title);
       // The pull request of the release's own commit isn't merged yet.
       if (!merged.length && sha !== release) without.push(sha);
     });
   }
+  if (more) gaps.push(`GitHub knows more than 50 pull requests for ${more} of the commits. Only those were read.`);
   return { pulls: [...found].map(([number, title]) => ({ number, title })), without };
 }
 
@@ -125,7 +139,7 @@ export async function details(github, repository, subject, base) {
   const now = await locked(github, repository, after, gaps);
   const before = base ? await files(github, repository, base.commit) : new Map();
   const past = base ? await history(github, repository, base.commit, commit) : null;
-  const brought = past && await pulls(github, repository, past.commits, commit);
+  const brought = past && await pulls(github, repository, past.commits, commit, gaps);
   if (past && past.total > past.commits.length) {
     gaps.push(`There are ${past.total} commits. Pull requests were only read for the first ${past.commits.length}.`);
   }
@@ -167,7 +181,9 @@ export async function details(github, repository, subject, base) {
 
 /** Whether there is something that the owner should look at before ticking it. */
 export function closely(found) {
-  return !found.base || found.gaps.length > 0 || !found.ahead || found.without.length > 0 || found.files.workflows.length > 0 ||
-    found.files.release.length > 0 || Boolean(found.setup?.files.length) || found.packages.added.length > 0;
+  // What somebody published isn't what the owner has confirmed.
+  return found.base?.kind !== "confirmed" || found.gaps.length > 0 || !found.ahead || found.without.length > 0 || found.files.workflows.length > 0 ||
+    found.files.release.length > 0 || Boolean(found.setup?.files.length) || found.packages.added.length > 0 ||
+    found.packages.updated.some(({ moved }) => moved) || unlisted(found).length > 0;
 }
 
