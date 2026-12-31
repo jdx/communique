@@ -5,7 +5,7 @@ import { DurableObject } from "cloudflare:workers";
 import wasm from "../build/communique_release_site_bg.wasm";
 import { Challenge, initSync } from "../build/communique_release_site.js";
 import { publishedBy } from "./crates.js";
-import { DAY, FIXED, answerFor, keyOf, releaseName, subject } from "./gate.js";
+import { DAY, FIXED, MOST, answerFor, keyOf, releaseName, subject } from "./gate.js";
 import { GitHub } from "./github.js";
 import { CRATES_IO } from "./lockfile.js";
 import { sameRun } from "./oidc.js";
@@ -18,7 +18,6 @@ initSync({ module: wasm });
 
 const MINUTE = 60_000;
 /** Most releases in one confirmation. */
-const MAX_TARGETS = 50;
 /** The largest value that a row can have is 2 MB. */
 const MAX_ROW = 1_800_000;
 
@@ -143,7 +142,12 @@ export class ReleaseDesk extends DurableObject {
   async lookNow(wait, hinted) {
     const { environment } = wait;
     const repository = (await this.github.repositories()).get(wait.repository);
-    if (!repository) return this.forget(wait);
+    if (!repository) {
+      // The App can have been installed after the list was read.
+      const [row] = this.rows("SELECT at FROM waits WHERE repository = ? AND run = ? AND environment = ?",
+        wait.repository, wait.run, environment);
+      return row && this.github.known.at < row.at ? null : this.forget(wait);
+    }
     let run;
     try {
       run = await this.github.run(repository, wait.run);
@@ -169,13 +173,9 @@ export class ReleaseDesk extends DurableObject {
       run.run_attempt, JSON.stringify(about), JSON.stringify(shown), repository.id, run.id, environment);
     const answer = answerFor(this.decisions(repository.id), about, at, this.now());
     if (!answer) return null;
-    // GitHub can take a moment to notice. A new request always gets its answer.
-    const [last] = this.rows("SELECT at FROM answers WHERE repository = ? AND run = ? AND attempt = ? " +
-      "AND environment = ? ORDER BY id DESC LIMIT 1", repository.id, at.run, at.attempt, environment);
-    if (!hinted && last && this.now() - last.at < MINUTE) {
-      this.forget(wait);
-      return answer.state;
-    }
+    // GitHub can take a moment to notice. A new request always gets its answer, and this one
+    // stays, because it can also be another job: the alarm looks at it again.
+    if (!hinted && this.justSaid({ ...at, repository: repository.id }, answer.state)) return answer.state;
     const send = await this.github.answerer(repository, at);
     // The run can have been repeated in the meantime, and the owner can have decided again.
     const again = await this.github.run(repository, run.id);
@@ -190,6 +190,13 @@ export class ReleaseDesk extends DurableObject {
       this.forget(wait);
     });
     return answer.state;
+  }
+
+  /** Whether GitHub got this answer less than a minute ago. */
+  justSaid({ repository, run, attempt, environment }, state) {
+    const [last] = this.rows("SELECT state, at FROM answers WHERE repository = ? AND run = ? AND attempt = ? " +
+      "AND environment = ? ORDER BY id DESC LIMIT 1", repository, run, attempt, environment);
+    return last?.state === state && this.now() - last.at < MINUTE;
   }
 
   async isWaiting(repository, run, environment) {
@@ -320,8 +327,11 @@ export class ReleaseDesk extends DurableObject {
     const text = JSON.stringify(rest);
     must(text.length <= MAX_ROW, "the report is too long", 413);
     const { run, attempt, job, workflow, called, program } = from;
+    // The time also tells reports apart.
+    const [last] = this.rows("SELECT at FROM reports WHERE repository = ? AND sha = ? AND kind = ?", repository.id, commit, kind);
+    const at = Math.max(this.now(), (last?.at ?? 0) + 1);
     this.sql.exec("INSERT OR REPLACE INTO reports VALUES (?, ?, ?, ?, ?, ?, ?)", repository.id, commit, kind, state,
-      JSON.stringify({ run, attempt, job, workflow: called ?? workflow, program }), text, this.now());
+      JSON.stringify({ run, attempt, job, workflow: called ?? workflow, program }), text, at);
     return { kind, state };
   }
 
@@ -436,7 +446,9 @@ export class ReleaseDesk extends DurableObject {
     if (!by || by.checksum !== checksum || !Number.isSafeInteger(by.run)) return false;
     for (const { repository, sha } of releases) {
       const [passed] = this.rows("SELECT d.repository_name AS repository, d.name FROM answers a JOIN decisions d ON d.id = a.decision " +
-        "WHERE a.state = 'approved' AND a.repository = ? AND a.run = ? AND d.sha = ? AND d.reviewed = 1", repository, by.run, sha);
+        "WHERE a.state = 'approved' AND a.repository = ? AND a.run = ? AND d.sha = ? AND d.reviewed = 1 " +
+        "AND NOT EXISTS (SELECT 1 FROM decisions r WHERE r.id > d.id AND r.state = 'rejected' AND r.repository = d.repository " +
+        "AND r.sha = d.sha AND r.name = d.name)", repository, by.run, sha);
       if (passed && passed.repository.toLowerCase() === by.repository.toLowerCase()) {
         this.vet({ name, version, checksum }, "reviewed", `${passed.repository} ${passed.name}`);
         return true;
@@ -500,6 +512,8 @@ export class ReleaseDesk extends DurableObject {
     for (const { repository, about, shown, at, run, attempt, environment } of this.waits()) {
       const known = repositories.get(repository);
       if (!about || !known) continue;
+      const answer = answerFor(this.decisions(repository), about, { run, attempt, environment }, this.now());
+      if (answer && this.justSaid({ repository, run, attempt, environment }, answer.state)) continue;
       const key = keyOf(repository, about);
       if (!groups.has(key)) groups.set(key, { repository: known, about, waits: [] });
       groups.get(key).waits.push({ ...shown, at, run, attempt, environment });
@@ -594,8 +608,8 @@ export class ReleaseDesk extends DurableObject {
     must(["confirm", "confirm-unreviewed", "reject"].includes(action), "this isn't possible");
     const [saved] = this.rows("SELECT text FROM pages WHERE id = ? AND at > ?", String(page), this.now() - DAY);
     must(saved, "this page is too old. Load it again");
-    must(Array.isArray(releases) && releases.length > 0 && releases.length <= MAX_TARGETS &&
-      new Set(releases).size === releases.length, "select at least one release");
+    must(!(releases?.length > MOST), `select at most ${MOST} releases`);
+    must(Array.isArray(releases) && releases.length > 0 && new Set(releases).size === releases.length, "select at least one release");
     const shown = JSON.parse(saved.text);
     const targets = releases.map((key) => {
       const target = shown.find((one) => one.key === key);
@@ -722,7 +736,13 @@ export class ReleaseDesk extends DurableObject {
       "reviewed, waits, at) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) RETURNING id", confirmation,
     action === "reject" ? "rejected" : "confirmed", repository, name, about.commit, about.name, about.program, about.only,
     Number(reviewed), JSON.stringify([...all.values()]), now).one();
-    if (action === "reject") return id;
+    if (action === "reject") {
+      // What this release published counts as reviewed only as long as the release does.
+      this.sql.exec("DELETE FROM vetted WHERE state = 'reviewed' AND origin = ? AND EXISTS (SELECT 1 FROM own_crates o " +
+        "WHERE o.name = vetted.name AND o.version = vetted.version AND o.repository = ? AND o.sha = ?)",
+      `${name} ${about.name}`, repository, about.commit);
+      return id;
+    }
     const [saved] = this.rows("SELECT text FROM details WHERE id = ?", details);
     must(saved, "this page is too old. Load it again");
     const { packages } = JSON.parse(saved.text);

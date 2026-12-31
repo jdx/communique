@@ -1,6 +1,7 @@
 // What the owner sees. Names, titles, notes and reviews come from GitHub or from jobs, so
 // they are only ever text.
 
+import { MOST } from "./gate.js";
 import { html, textOf } from "./html.js";
 import { unlisted } from "./release.js";
 
@@ -102,11 +103,11 @@ const size = ({ found }) => found && html`<span class="meta">${found.base
     found.base.kind === "confirmed" ? "which you confirmed last" : "the newest release"}`
   : many(found.files.count, "file")}</span>`;
 
-function entry(one, i) {
+function entry(one, i, ticked) {
   const { key, about, repository, waits, found } = one;
   const id = `release-${i}`;
   return html`<li class="pull pick"><input type="checkbox" id="${id}" value="${encoded(key)}" data-reviewed="${String(one.review.state === "done")}"${
-    one.problem && html` data-problem`}${!one.closely && html` checked`}><div>
+    one.problem && html` data-problem`}${ticked && html` checked`}><div>
     <label for="${id}"><span class="what">${nameOf(one)}</span><br>${size(one)}</label>
     ${warnings(one)}
     ${reviewLine(one)}
@@ -119,16 +120,16 @@ const compareLink = (repository, found, about) => found?.base &&
 
 const names = html`<p class="why">Warnings go by file names, so other files can still do harm. Titles, notes and reviews are what others wrote.</p>`;
 
-const dock = (page) => html`<div class="dock" data-page="${page}"><p class="meta" id="said" role="status"></p><div class="buttons">
+const dock = (page) => html`<div class="dock" data-page="${page}" data-most="${String(MOST)}"><p class="meta" id="said" role="status"></p><div class="buttons">
   <button data-action="reject">Reject</button>
   <button data-action="confirm-unreviewed">Confirm without review</button>
   <button class="main" data-action="confirm">Confirm</button></div></div>`;
 
 export function listPage(env, { page, releases, failed, confirmed, repositories }) {
   const look = releases.filter(({ closely }) => closely), rest = releases.filter(({ closely }) => !closely);
-  let i = 0;
+  let i = 0, ticked = 0;
   const section = (title, why, list) => list.length > 0 && html`<section><h2>${title}</h2>${why && html`<p class="why">${why}</p>`}
-    <ul>${list.map((one) => entry(one, i++))}</ul></section>`;
+    <ul>${list.map((one) => entry(one, i++, !one.closely && ticked++ < MOST))}</ul></section>`;
   return textOf(html`<div><h1>${releases.length ? `${many(releases.length, "release waits", "releases wait")} for you` : "Nothing waits for you"}</h1>
     ${failed.length > 0 && html`<div class="doubt" role="status"><b>Something may be missing here</b>
       ${failed.map(({ name, why }) => html`<p>${name}: ${why}</p>`)}<p><a href="/">Try again</a></p></div>`}

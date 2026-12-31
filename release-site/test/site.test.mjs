@@ -240,6 +240,38 @@ test("a review that arrives during the passkey prompt stops the confirmation", a
   assert.deepEqual(await answers(), []);
 });
 
+test("a job of a repository that was just installed isn't forgotten", async () => {
+  await site.look();
+  await site.hub((hub) => { hub.repositories.push({ ...structuredClone(hub.repositories[0]), id: 9, name: "example/new" }); });
+  await site.webhook(site.asks(7, 9));
+  const kept = () => site.test("sql", ["SELECT about FROM waits WHERE repository = 9"]);
+  assert.equal((await kept()).length, 1);
+  await site.test("ahead", 61_000);
+  assert.match((await site.look()).html, /example\/new 1\.2\.3|example\/new main/);
+});
+
+test("a later job that waits right after an answer gets one too", async () => {
+  await state();
+  await site.decide();
+  await site.hub((hub) => Object.assign(hub.repositories[0].runs[0], { status: "waiting", environments: ["release"] }));
+  // It could still be the same job, so the site waits a minute.
+  assert.match((await site.look()).html, /Nothing waits for you/);
+  assert.deepEqual(await answers(), ["7 approved"]);
+  await site.test("ahead", 61_000);
+  await site.test("alarm");
+  assert.deepEqual(await answers(), ["7 approved", "7 approved"]);
+});
+
+test("a review that replaces another one in the same moment is told apart", async () => {
+  await state();
+  await site.job("/api/v1/reports", review());
+  // As if the first one had come later.
+  await site.test("sql", ["UPDATE reports SET at = at + 600000"]);
+  const [{ at }] = await site.test("sql", ["SELECT at FROM reports"]);
+  await site.job("/api/v1/reports", review({ summary: "Something else." }));
+  assert.equal((await site.test("sql", ["SELECT at FROM reports"]))[0].at, at + 1);
+});
+
 test("a run that is repeated just before the answer doesn't get it", async () => {
   await site.webhook(site.asks(7));
   const shown = await site.look();
@@ -531,6 +563,13 @@ test("an own crate is vetted if a confirmed run has published it", async () => {
   await site.test("ahead", 61 * 60_000);
   await site.look();
   assert.equal(await vetted(), 1);
+  // The owner changes their mind about the release that published it.
+  const key = JSON.stringify([1, R, "1.2.3", M, null]);
+  await site.decide("reject", { shown: await site.look("/release?key=" + encodeURIComponent(key)), releases: [key] });
+  assert.equal(await vetted(), 0);
+  await site.test("ahead", 61 * 60_000);
+  await site.look();
+  assert.equal(await vetted(), 0);
 });
 
 test("the newest release can be the starting point, with the passkey", async () => {
