@@ -59,8 +59,9 @@ See the [GitLab guide](./gitlab.md) for GitLab.com and self-managed GitLab.
 
 ### `[release]`
 
-Settings of [`communique release start` and `communique release finish`](./release-branches.md).
-Other commands ignore them.
+Settings of the `communique release` commands, mainly of
+[`start` and `finish`](./release-branches.md). Other commands don't use them, but
+also stop at a mistake in them.
 
 ```toml
 [release]
@@ -78,6 +79,10 @@ labels = ["release"]
 | `checks` | Names of the checks that a commit must have passed. An empty list takes the newest commit | The checks that `base` requires |
 | `every` | Shortest time between two scheduled releases, such as `"7d"`, `"12h"` or `"2w"`. Only for [`--if-due`](./release-branches.md#release-on-a-schedule) | None |
 | `types` | A scheduled release needs at least one commit of these types, such as `["feat", "fix"]`. Only for `--if-due` | All types |
+
+With `format = 0`, the file can also say what a release builds and publishes. See
+[Planning a release](./release-plan.md). `tag` and `title` are then written with
+`{{ version }}` instead of `{version}`. That part isn't stable yet.
 
 ## Resolution Order
 

@@ -1,0 +1,43 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[build.pitchfork]
+type = "rust"
+package = "pitchfork-cli"
+profile = "serious"
+before = "mise run build:ui"
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "aarch64-unknown-linux-gnu",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+check = "{{ bin }} --version"
+on = { linux = { tool = "cross", env = { PITCHFORK_NO_PIE = "1" } } }
+
+[generate.pitchfork]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "pitchfork.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "pitchfork.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "pitchfork.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "pitchfork.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+}
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+
+[publish]
+github = {}
+crates-io.packages = [
+  { name = "pitchfork-client", tag = "pitchfork-client-v{{ version }}" },
+  "pitchfork-cli",
+]
+packslip.resources = { "skill/pitchfork" = "repo:skills/pitchfork" }

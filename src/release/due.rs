@@ -63,6 +63,11 @@ impl ReleaseConfig {
 /// Why no release is due yet, or `None` if one is.
 pub(super) fn not_due_yet(ctx: &Context, last: Option<&str>) -> Result<Option<String>> {
     let config = &ctx.config;
+    if config.condition.is_some() {
+        return Err(Error::Config(
+            "--if-due can't decide by release.if yet. Set `every` or `types` instead".into(),
+        ));
+    }
     if config.every.is_none() && config.types.is_none() {
         return Err(Error::Config(
             "nothing says when a release is due. Set `every` or `types` under [release] in \

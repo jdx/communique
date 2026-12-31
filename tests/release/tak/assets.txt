@@ -1,0 +1,15 @@
+# tak v0.0.20
+SHA256SUMS
+packslip.sigstore.json
+tak-aarch64-apple-darwin.tar.gz
+tak-aarch64-pc-windows-msvc.zip
+tak-aarch64-unknown-linux-gnu.tar.gz
+tak-aarch64-unknown-linux-musl.tar.gz
+tak-x86_64-pc-windows-msvc.zip
+tak-x86_64-unknown-linux-gnu.tar.gz
+tak-x86_64-unknown-linux-musl.tar.gz
+tak.bash
+tak.fish
+tak.powershell
+tak.usage.kdl
+tak.zsh

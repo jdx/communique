@@ -841,6 +841,12 @@ async fn a_release_is_never_due_without_a_rule() {
     f.merge("a.txt", "a");
     let error = start_if_due(&f).await.unwrap_err().to_string();
     assert!(error.contains("`every` or `types`"), "{error}");
+
+    let mut f = Fixture::new().await;
+    f.config.format = Some(0);
+    f.config.condition = Some("days >= 7".into());
+    let error = start_if_due(&f).await.unwrap_err().to_string();
+    assert!(error.contains("release.if"), "{error}");
 }
 
 #[tokio::test]

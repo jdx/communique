@@ -1,0 +1,29 @@
+proxy-trial 0.4.1 from 0123456789, tag v0.4.1
+format 0 isn't stable yet and can change in any version
+
+Build (4 jobs)
+  proxy-trial  aarch64-apple-darwin      macos-latest    cargo  check runs
+  proxy-trial  x86_64-unknown-linux-gnu  ubuntu-latest   cargo  check runs
+  proxy-trial  x86_64-pc-windows-msvc    windows-latest  cargo  check runs
+
+Crates (2, in one job)
+  proxy-trial-core
+  proxy-trial
+
+Files (9, 9 on GitHub)
+  proxy-trial-aarch64-apple-darwin.tar.gz      proxy-trial
+  proxy-trial-x86_64-unknown-linux-gnu.tar.gz  proxy-trial
+  proxy-trial-x86_64-pc-windows-msvc.zip       proxy-trial.exe
+  proxy-trial.usage.kdl                        <out>/proxy-trial usage
+  proxy-trial.bash                             <out>/proxy-trial completion bash
+  proxy-trial.zsh                              <out>/proxy-trial completion zsh
+  proxy-trial.fish                             <out>/proxy-trial completion fish
+  proxy-trial.powershell                       <out>/proxy-trial completion powershell
+  packslip.sigstore.json                       for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  notes              notes by the model
+  2  stage              GitHub draft with 9 files, including the packslip
+  3  publish.crates-io  2 crates to crates.io, without the versions it already has; can't be taken back from here on
+  4  publish.github     the GitHub release and its tag v0.4.1
+  5  finish             merge the release branch back

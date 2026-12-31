@@ -1,0 +1,23 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+checks = ["test"]
+
+[build.proxy-trial]
+type = "rust"
+targets = ["aarch64-apple-darwin", "x86_64-unknown-linux-gnu", "x86_64-pc-windows-msvc"]
+check = "{{ bin }} --version"
+
+[generate.proxy-trial]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "proxy-trial.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "proxy-trial.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash" },
+  "proxy-trial.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh" },
+  "proxy-trial.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish" },
+  "proxy-trial.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell" },
+}
+
+[publish]
+github = {}
+crates-io.packages = ["proxy-trial-core", "proxy-trial"]

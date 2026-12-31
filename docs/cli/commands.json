@@ -1070,6 +1070,147 @@
             "hidden_aliases": [],
             "examples": [],
             "headings": []
+          },
+          "plan": {
+            "full_cmd": [
+              "release",
+              "plan"
+            ],
+            "usage": "release plan [--json] [VERSION]",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "VERSION",
+                "usage": "[VERSION]",
+                "help": "Version or tag (default: the checked out release branch's, or the last tag's with -dev)",
+                "help_first_line": "Version or tag (default: the checked out release branch's, or the last tag's with -dev)",
+                "required": false,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the plan as JSON; `matrix` in it is a matrix for GitHub Actions",
+                "help_first_line": "Print the plan as JSON; `matrix` in it is a matrix for GitHub Actions",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "read",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Show what a release would build, contain and publish (not stable yet)",
+            "help_long": "Show what a release would build, contain and publish (not stable yet)\n\nReads [release] with `format = 0`, [build.*], [archive.*], [publish.*] and the other release sections of communique.toml. It changes nothing and needs no token. The settings and the output can still change in any version.",
+            "name": "plan",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
+          },
+          "compare": {
+            "full_cmd": [
+              "release",
+              "compare"
+            ],
+            "usage": "release compare [--json] [--repo <REPO>] <VERSION>",
+            "subcommands": {},
+            "args": [
+              {
+                "name": "VERSION",
+                "usage": "<VERSION>",
+                "help": "Version or tag of the earlier release",
+                "help_first_line": "Version or tag of the earlier release",
+                "required": true,
+                "double_dash": "Optional",
+                "hide": false
+              }
+            ],
+            "flags": [
+              {
+                "name": "json",
+                "usage": "--json",
+                "help": "Print the result as JSON",
+                "help_first_line": "Print the result as JSON",
+                "short": [],
+                "long": [
+                  "json"
+                ],
+                "hide": false,
+                "global": false
+              },
+              {
+                "name": "repo",
+                "usage": "--repo <REPO>",
+                "help": "GitHub owner/repo (auto-detected from git remote)",
+                "help_first_line": "GitHub owner/repo (auto-detected from git remote)",
+                "short": [],
+                "long": [
+                  "repo"
+                ],
+                "hide": false,
+                "global": false,
+                "arg": {
+                  "name": "REPO",
+                  "usage": "<REPO>",
+                  "required": true,
+                  "double_dash": "Optional",
+                  "hide": false
+                }
+              },
+              {
+                "name": "help",
+                "usage": "-h --help",
+                "help": "Print help",
+                "help_first_line": "Print help",
+                "short": [
+                  "h"
+                ],
+                "long": [
+                  "help"
+                ],
+                "hide": false,
+                "global": false,
+                "action": "help",
+                "builtin": true
+              }
+            ],
+            "mounts": [],
+            "effect": "read",
+            "unknown_flags": null,
+            "hide": false,
+            "args_override_self": true,
+            "help": "Compare the planned file names with those of an earlier release (not stable yet)",
+            "help_long": "Compare the planned file names with those of an earlier release (not stable yet)\n\nOnly reads. GITHUB_TOKEN is optional for public repositories.",
+            "name": "compare",
+            "aliases": [],
+            "hidden_aliases": [],
+            "examples": [],
+            "headings": []
           }
         },
         "args": [],
@@ -1097,7 +1238,7 @@
         "subcommand_required": true,
         "args_override_self": true,
         "help": "Make a release on its own branch and merge it back afterwards",
-        "help_long": "Make a release on its own branch and merge it back afterwards\n\nNeither command calls a model. Both need GITHUB_TOKEN and only support GitHub.",
+        "help_long": "Make a release on its own branch and merge it back afterwards\n\nNone of the commands calls a model. `start` and `finish` need GITHUB_TOKEN and only support GitHub.",
         "name": "release",
         "aliases": [],
         "hidden_aliases": [],

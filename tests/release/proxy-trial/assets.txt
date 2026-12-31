@@ -1,0 +1,10 @@
+# proxy-trial v0.4.1
+packslip.sigstore.json
+proxy-trial-aarch64-apple-darwin.tar.gz
+proxy-trial-x86_64-pc-windows-msvc.zip
+proxy-trial-x86_64-unknown-linux-gnu.tar.gz
+proxy-trial.bash
+proxy-trial.fish
+proxy-trial.powershell
+proxy-trial.usage.kdl
+proxy-trial.zsh

@@ -5,9 +5,13 @@
 //! command calls a model.
 
 mod api;
+mod compare;
 mod due;
 mod finish;
+mod local;
+pub mod plan;
 mod repo;
+pub mod settings;
 mod start;
 
 use std::path::{Path, PathBuf};
@@ -34,6 +38,11 @@ const SOURCE_TRAILER: &str = "Release-source";
 #[derive(Debug, Clone, Default, Deserialize)]
 #[serde(deny_unknown_fields)]
 pub struct ReleaseConfig {
+    /// Version of the format of everything below. See `settings`.
+    pub format: Option<i64>,
+    /// Condition instead of `every` and `types`.
+    #[serde(rename = "if")]
+    pub condition: Option<String>,
     /// Shell command that updates the version, changelog and generated files.
     pub version_command: Option<String>,
     /// Branch that releases start from and are merged back into.
@@ -55,8 +64,15 @@ pub struct ReleaseConfig {
 
 impl ReleaseConfig {
     pub fn validate(&self) -> Result<()> {
+        if self.format.is_none() && self.condition.is_some() {
+            return Err(Error::Config(
+                "release.if needs `format = 0` under [release]".into(),
+            ));
+        }
         for (key, value) in [("tag", &self.tag), ("title", &self.title)] {
+            // With `format`, the title is a template that was checked before.
             if let Some(value) = value
+                && (key == "tag" || self.format.is_none())
                 && value.matches("{version}").count() != 1
             {
                 return Err(Error::Config(format!(
@@ -84,11 +100,30 @@ impl ReleaseConfig {
         self.tag_template().replace("{version}", version)
     }
 
-    fn title_for(&self, version: &str) -> String {
-        self.title
-            .as_deref()
-            .unwrap_or("chore: release {version}")
-            .replace("{version}", version)
+    fn title_for(&self, version: &str) -> Result<String> {
+        let title = match &self.title {
+            Some(title) if self.format.is_some() => {
+                let values = settings::text::Values::version(version, &self.tag_for(version), "");
+                settings::text::render(title, &values)
+                    .map_err(|(message, _)| Error::Config(format!("release.title: {message}")))?
+            }
+            Some(title) => title.replace("{version}", version),
+            None => format!("chore: release {version}"),
+        };
+        if title.contains('\n') {
+            return Err(Error::Config("release.title must be a single line".into()));
+        }
+        Ok(title)
+    }
+
+    /// With `format`, the tag is written `v{{ version }}`. Everything else here
+    /// works with the older spelling.
+    pub fn use_old_tag_spelling(&mut self) {
+        if self.format.is_some()
+            && let Some((before, after)) = self.tag.as_deref().and_then(settings::tag_parts)
+        {
+            self.tag = Some(format!("{before}{{version}}{after}"));
+        }
     }
 
     fn tag_template(&self) -> &str {
@@ -185,6 +220,58 @@ impl Outcome {
         }
         Ok(())
     }
+}
+
+/// Print what a release would contain. Reads only the checkout.
+pub fn print_plan(config: Option<&Path>, version: Option<&str>, json: bool) -> Result<()> {
+    let checkout = local::Checkout::load(config)?;
+    let plan = checkout.plan(&checkout.release(version)?)?;
+    if json {
+        println!("{}", serde_json::to_string(&plan)?);
+    } else {
+        println!("{plan}");
+    }
+    Ok(())
+}
+
+/// Print how the planned file names differ from those of an earlier release.
+pub async fn print_comparison(
+    config: Option<&Path>,
+    version: &str,
+    repo: Option<String>,
+    json: bool,
+) -> Result<()> {
+    let checkout = local::Checkout::load(config)?;
+    let mut release = checkout.release(Some(version))?;
+    let forge = forge::resolve_repo(
+        forge::RepoSettings {
+            repo: repo.or(checkout.defaults.repo),
+            forge: checkout.defaults.forge,
+            forge_url: checkout.defaults.forge_url,
+            remote_url: crate::git::remote_url(&checkout.root),
+        },
+        |name| std::env::var(name).ok(),
+    )?;
+    if forge.kind != ForgeKind::GitHub {
+        return Err(Error::Config(
+            "the release commands only support GitHub".into(),
+        ));
+    }
+    let api = GitHubClient::new(
+        std::env::var("GITHUB_TOKEN").unwrap_or_default(),
+        &forge.path,
+    )?;
+    let assets = compare::assets(&api, &release.tag).await?;
+    release.commit = compare::commit(&api, &release.tag).await?;
+    // Only the names matter, so the crates of today's checkout don't.
+    let plan = plan::Plan::new(&checkout.settings, &release, &None)?;
+    let comparison = compare::Comparison::new(&plan, &release.tag, &assets);
+    if json {
+        println!("{}", serde_json::to_string(&comparison)?);
+    } else {
+        println!("{comparison}");
+    }
+    Ok(())
 }
 
 /// Everything both commands need to know about the repository.

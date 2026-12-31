@@ -162,6 +162,7 @@ export default defineConfig({
           { text: "GitLab", link: "/guide/gitlab" },
           { text: "Changelog Entries", link: "/guide/changelog" },
           { text: "Release Branches", link: "/guide/release-branches" },
+          { text: "Release Plan", link: "/guide/release-plan" },
           { text: "Contributing", link: "/contributing" },
         ],
       },
