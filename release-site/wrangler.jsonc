@@ -1,0 +1,13 @@
+{
+  // Your address and settings aren't in here. docs/guide/release-site.md says how to set them.
+  "name": "release-site",
+  "main": "worker/index.js",
+  "compatibility_date": "2026-12-01",
+  "workers_dev": false,
+  "preview_urls": false,
+  // Logs could name private repositories.
+  "observability": { "enabled": false },
+  "rules": [{ "type": "Text", "globs": ["**/*.css", "**/*-script.js"], "fallthrough": true }],
+  "durable_objects": { "bindings": [{ "name": "DESK", "class_name": "ReleaseDesk" }] },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReleaseDesk"] }]
+}

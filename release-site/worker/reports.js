@@ -1,0 +1,75 @@
+// The format of what a job sends. It is described in docs/guide/release-site.md.
+
+import { isCommit } from "./gate.js";
+import { must } from "./problem.js";
+
+/** Longest body in bytes. */
+export const MAX_BODY = 1_000_000;
+const MAX_TEXT = 200_000;
+
+function read(value, fields, what) {
+  must(value && typeof value === "object" && !Array.isArray(value), `${what} has to be an object`);
+  for (const key of Object.keys(value)) must(Object.hasOwn(fields, key), `${what} has an unknown field`);
+  const found = {};
+  for (const [key, check] of Object.entries(fields)) found[key] = check(value[key], `${what}.${key}`);
+  return found;
+}
+
+const text = (max, required = false) => (value, what) => {
+  if (value === undefined && !required) return null;
+  must(typeof value === "string" && value.length <= max && (value.length || !required),
+    `${what} has to be text with at most ${max} characters`);
+  return value;
+};
+const one = (...values) => (value, what) => {
+  must(values.includes(value), `${what} has to be ${values.map((v) => JSON.stringify(v)).join(" or ")}`);
+  return value;
+};
+const many = (max, fields) => (value = [], what) => {
+  must(Array.isArray(value) && value.length <= max, `${what} has to be a list with at most ${max} entries`);
+  return value.map((entry) => typeof fields === "function" ? fields(entry, `${what}[]`) : read(entry, fields, `${what}[]`));
+};
+const commit = (value, what) => {
+  must(isCommit(value), `${what} has to be a complete commit`);
+  return value;
+};
+const line = (value, what) => {
+  must(value === undefined || (Number.isSafeInteger(value) && value > 0), `${what} has to be a number`);
+  return value ?? null;
+};
+const checksum = (value, what) => {
+  must(typeof value === "string" && /^[0-9a-f]{64}$/.test(value), `${what} has to be a SHA-256 checksum`);
+  return value;
+};
+
+/** "This run publishes this commit of this branch or tag." */
+export function statement(body) {
+  return read(body, {
+    commit,
+    ref: (value, what) => {
+      must(typeof value === "string" && value.length < 256 && /^refs\/(heads|tags)\/[\w./+-]+$/.test(value) &&
+        !value.includes(".."), `${what} has to be a complete ref such as refs/heads/release/1.2.3`);
+      return value;
+    },
+  }, "the body");
+}
+
+const STATE = one("running", "done", "failed");
+
+export function report(body) {
+  const kind = one("notes", "review")(body?.kind, "kind");
+  const found = kind === "notes" ? read(body, {
+    kind: () => kind, commit, state: STATE, title: text(500), text: text(MAX_TEXT),
+  }, "the body") : read(body, {
+    kind: () => kind, commit, state: STATE, summary: text(MAX_TEXT),
+    findings: many(500, {
+      severity: one("high", "medium", "low"), text: text(10_000, true), path: text(1000), line,
+    }),
+    read: many(5000, text(1000, true)),
+    unread: many(5000, text(1000, true)),
+    packages: many(10_000, { name: text(200, true), version: text(200, true), checksum }),
+  }, "the body");
+  const said = kind === "notes" ? found.text : found.summary;
+  must(found.state !== "done" || said, `${kind === "notes" ? "text" : "summary"} is missing`);
+  return found;
+}

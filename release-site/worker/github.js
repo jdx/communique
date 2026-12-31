@@ -1,0 +1,216 @@
+// Only this module uses the key of the GitHub App. Everything is read with a token that
+// can't change anything. Each answer about a job uses its own token for one repository.
+// No address from an answer or a webhook is ever called.
+
+import { Problem } from "./problem.js";
+import { accounts } from "./settings.js";
+
+const base64url = (bytes) => btoa(String.fromCharCode(...bytes))
+  .replaceAll("+", "-").replaceAll("/", "_").replace(/=+$/, "");
+const encode = (value) => base64url(new TextEncoder().encode(JSON.stringify(value)));
+
+const READ = { actions: "read", contents: "read", metadata: "read", pull_requests: "read" };
+const MINUTE = 60_000;
+
+/** GitHub said no, or nothing. `status` is 0 if there was no answer. */
+export class GitHubError extends Problem {
+  constructor(what, status) {
+    super(status ? `GitHub answered ${status} for ${what}` : `GitHub didn't answer for ${what}`, 502);
+    this.github = status;
+  }
+}
+
+async function send(what, path, token, body) {
+  let response;
+  try {
+    response = await fetch("https://api.github.com" + path, {
+      method: body ? "POST" : "GET",
+      headers: {
+        accept: "application/vnd.github+json",
+        authorization: "Bearer " + token,
+        "content-type": "application/json",
+        "user-agent": "communique-release-site",
+        "x-github-api-version": "2022-11-28",
+      },
+      // A renamed repository would answer with the address of the new one.
+      redirect: "manual",
+      signal: AbortSignal.timeout(20_000),
+      body: body && JSON.stringify(body),
+    });
+  } catch {
+    throw new GitHubError(what, 0);
+  }
+  if (response.status < 200 || response.status >= 300) {
+    await response.body?.cancel();
+    throw new GitHubError(what, response.status);
+  }
+  if (response.status === 204) return null;
+  try {
+    return await response.json();
+  } catch {
+    throw new GitHubError(what, 0);
+  }
+}
+
+const isId = (value) => Number.isSafeInteger(value) && value > 0;
+
+export class GitHub {
+  constructor(env, now = Date.now) {
+    this.env = env;
+    this.now = now;
+    this.tokens = new Map();
+  }
+
+  async login() {
+    let key;
+    try {
+      key = await crypto.subtle.importKey("pkcs8",
+        Uint8Array.from(atob(this.env.APP_KEY), (c) => c.charCodeAt(0)),
+        { name: "RSASSA-PKCS1-v1_5", hash: "SHA-256" }, false, ["sign"]);
+    } catch {
+      // The error itself could be about the key.
+      throw new Problem("the setting APP_KEY can't be read", 500);
+    }
+    // GitHub compares the times with its own clock.
+    const now = Math.floor(Date.now() / 1000);
+    const input = encode({ alg: "RS256", typ: "JWT" }) + "." +
+      encode({ iss: this.env.APP_ID, iat: now - 60, exp: now + 300 });
+    const signature = await crypto.subtle.sign(key.algorithm.name, key, new TextEncoder().encode(input));
+    return input + "." + base64url(new Uint8Array(signature));
+  }
+
+  /** Every repository where the App is installed in one of the listed accounts, by its number. */
+  async repositories() {
+    if (this.known && this.now() - this.known.at < MINUTE) return this.known.repositories;
+    // What is installed while this reads may be missing.
+    const at = this.now();
+    const login = await this.login();
+    const listed = accounts(this.env);
+    const installations = await this.pages("the installations", "/app/installations", login, (page) => page);
+    const repositories = new Map();
+    // The App can be public. What strangers install doesn't count.
+    await Promise.all(installations.filter((one) => !one.suspended_at &&
+      String(one.app_id) === this.env.APP_ID &&
+      listed.includes(String(one.account?.login).toLowerCase())).map(async ({ id }) => {
+      if (!isId(id)) throw new GitHubError("the installations", 0);
+      const token = await this.readToken(id, login);
+      const found = await this.pages("the repositories", "/installation/repositories", token,
+        (page) => page.repositories);
+      for (const one of found) {
+        if (!isId(one.id) || !/^[\w-]+\/[\w.-]+$/.test(one.full_name)) {
+          throw new GitHubError("the repositories", 0);
+        }
+        repositories.set(one.id, { id: one.id, name: one.full_name, installation: id });
+      }
+    }));
+    this.known = { at, repositories };
+    return repositories;
+  }
+
+  async pages(what, path, token, read) {
+    const all = [];
+    for (let page = 1; page <= 50; page++) {
+      const found = read(await send(what, `${path}${path.includes("?") ? "&" : "?"}per_page=100&page=${page}`, token));
+      if (!Array.isArray(found)) throw new GitHubError(what, 0);
+      all.push(...found);
+      if (found.length < 100) return all;
+    }
+    throw new Problem(`GitHub lists too many of ${what}`, 502);
+  }
+
+  /** Reads of one installation share a token. GitHub's last for an hour. */
+  readToken(installation, login) {
+    const known = this.tokens.get(installation);
+    if (known && this.now() < known.until) return known.token;
+    const token = this.newToken(installation, { permissions: READ }, login);
+    const entry = { token, until: this.now() + 45 * MINUTE };
+    this.tokens.set(installation, entry);
+    token.catch(() => {
+      if (this.tokens.get(installation) === entry) this.tokens.delete(installation);
+    });
+    return token;
+  }
+
+  async newToken(installation, body, login) {
+    const what = "a token of the App";
+    const answer = await send(what, `/app/installations/${installation}/access_tokens`,
+      login ?? await this.login(), body);
+    if (typeof answer?.token !== "string" || !answer.token) throw new GitHubError(what, 0);
+    return answer.token;
+  }
+
+  async read(repository, path, what) {
+    const token = await this.readToken(repository.installation);
+    return send(`${what} of ${repository.name}`, `/repos/${repository.name}/${path}`, token);
+  }
+
+  /** The same, but null if there is no such thing. */
+  async find(repository, path, what) {
+    try {
+      return await this.read(repository, path, what);
+    } catch (error) {
+      if (error.github === 404) return null;
+      throw error;
+    }
+  }
+
+  async query(repository, query, variables) {
+    const token = await this.readToken(repository.installation);
+    const what = `the pull requests of ${repository.name}`;
+    const { data, errors } = await send(what, "/graphql", token, { query, variables });
+    if (errors || !data) throw new GitHubError(what, 0);
+    return data;
+  }
+
+  async run(repository, id) {
+    const run = await this.read(repository, `actions/runs/${id}`, `run ${id}`);
+    if (run.id !== id || run.repository?.id !== repository.id ||
+        !/^[0-9a-f]{40}$/.test(run.head_sha) || !isId(run.run_attempt)) {
+      throw new GitHubError(`run ${id} of ${repository.name}`, 0);
+    }
+    return run;
+  }
+
+  /** The numbers of the runs that GitHub lists as waiting. */
+  async waitingRuns(repository) {
+    const token = await this.readToken(repository.installation);
+    const runs = await this.pages(`the runs of ${repository.name}`,
+      `/repos/${repository.name}/actions/runs?status=waiting`, token, (page) => page.workflow_runs);
+    return runs.map(({ id }) => id).filter(isId);
+  }
+
+  /** The names of the environments that a run waits for. */
+  async pending(repository, run) {
+    const found = await this.read(repository, `actions/runs/${run}/pending_deployments`, `run ${run}`);
+    return found.map(({ environment }) => environment.name);
+  }
+
+  async jobs(repository, run) {
+    const token = await this.readToken(repository.installation);
+    return this.pages(`the jobs of run ${run} of ${repository.name}`,
+      `/repos/${repository.name}/actions/runs/${run}/jobs?filter=latest`, token, (page) => page.jobs);
+  }
+
+  /** The commit of a branch or tag such as `refs/tags/v1.2.3`, or null if it doesn't exist. */
+  async tip(repository, ref) {
+    const path = ref.replace(/^refs\//, "").split("/").map(encodeURIComponent).join("/");
+    let object = (await this.find(repository, `git/ref/${path}`, ref))?.object;
+    // A tag with a message is an object of its own.
+    for (let i = 0; object?.type === "tag" && i < 5; i++) {
+      object = (await this.read(repository, `git/tags/${object.sha}`, ref)).object;
+    }
+    return object?.type === "commit" ? object.sha : null;
+  }
+
+  /**
+   * Prepare to let the waiting jobs of a run go on, or to refuse them. GitHub's answer has
+   * no room for the attempt, so the caller looks once more before it calls the result.
+   */
+  async answerer(repository, { run, environment }) {
+    const token = await this.newToken(repository.installation,
+      { repository_ids: [repository.id], permissions: { deployments: "write" } });
+    return (state, comment) => send(`run ${run} of ${repository.name}`,
+      `/repos/${repository.name}/actions/runs/${run}/deployment_protection_rule`, token,
+      { environment_name: environment, state, comment });
+  }
+}

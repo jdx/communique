@@ -51,6 +51,8 @@ optionally publishes the result.
   format is explained in `skills/communique-pr/SKILL.md`, which `changelog guide` prints.
   Files in `changes/` correct entries after the merge or add some. `changelog write` puts the
   entries into `CHANGELOG.md`, and `scripts/prepare-release` calls it for each release.
+- `release-site/` is a Cloudflare Worker of its own that asks for a passkey before a release
+  goes out. `mise run test-site` tests it, and `mise run demo-site` shows it with made-up data.
 
 Use `jdx_err::Result` for diagnostics and tokio for asynchronous work. Tests use
 `wiremock` and `test_helpers::TempRepo`. Preserve the path-traversal checks in

@@ -1,0 +1,48 @@
+# The passkey part of the release site. A package of its own: communique itself
+# doesn't need it, and it isn't published.
+[package]
+name = "communique-release-site"
+version = "0.0.0"
+edition = "2024"
+description = "Passkeys for communique's release site"
+license = "MIT"
+publish = false
+
+[workspace]
+
+[lib]
+crate-type = ["cdylib", "rlib"]
+
+[[bin]]
+name = "enroll"
+path = "src/main.rs"
+
+[dependencies]
+jdx-err = "0.1"
+serde = { version = "1", features = ["derive"] }
+serde_json = "1"
+webauthn-rs = { version = "0.6", default-features = false }
+
+[target.'cfg(not(target_arch = "wasm32"))'.dependencies]
+form_urlencoded = "1"
+jdx-err = { version = "0.1", features = ["cli"] }
+rpassword = "7"
+sha2 = "0.11"
+
+[target.'cfg(target_arch = "wasm32")'.dependencies]
+getrandom = { version = "0.4", features = ["wasm_js"] }
+uuid = { version = "1", features = ["js"] }
+# The same version as `wasm-bindgen` in the task that builds this.
+wasm-bindgen = "=0.2.131"
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[profile.release]
+lto = true
+opt-level = "s"
+codegen-units = 1
+strip = true
+
+[profile.dev]
+debug = 1

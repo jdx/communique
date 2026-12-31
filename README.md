@@ -335,4 +335,5 @@ If `CHANGELOG.md` updates fail, make sure the file has an `## [Unreleased]` or
 - [Configuration](docs/guide/configuration.md)
 - [GitHub Actions](docs/guide/github-actions.md)
 - [GitLab](docs/guide/gitlab.md)
+- [Release site](docs/guide/release-site.md), which asks for your passkey before a release goes out
 - [CLI reference](docs/cli/index.md)

@@ -26,6 +26,46 @@ run = "hk fix --all"
 dir = "docs"
 run = "npm i && exec npm run docs:dev"
 
+[tasks.build-site]
+description = "Compile the passkey check of the release site"
+dir = "release-site"
+tools = { "github:wasm-bindgen/wasm-bindgen" = "0.2.131" }
+run = """
+rustup target add wasm32-unknown-unknown
+cargo build --locked --release --lib --target wasm32-unknown-unknown
+wasm-bindgen --target web --no-typescript --out-dir build \
+  "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/communique_release_site.wasm"
+"""
+
+[tasks.test-site]
+description = "Test the release site"
+depends = ["test-site-*"]
+
+[tasks.test-site-passkey]
+description = "Test the passkey check of the release site"
+dir = "release-site"
+run = "cargo test --locked"
+
+[tasks.test-site-rules]
+description = "Test what the release site lets through, and what it reads"
+dir = "release-site"
+tools = { node = "24" }
+run = "node --test test/gate.test.mjs test/read.test.mjs test/oidc.test.mjs test/pages.test.mjs"
+
+[tasks.test-site-pages]
+description = "Test the whole release site with a software passkey and a stand-in for GitHub"
+depends = ["build-site"]
+dir = "release-site"
+tools = { node = "24", "npm:wrangler" = "4.177.0" }
+run = ["cargo build --locked --bin enroll", "node --test test/site.test.mjs"]
+
+[tasks.demo-site]
+description = "Show the release site with made-up releases"
+depends = ["build-site"]
+dir = "release-site"
+tools = { node = "24", "npm:wrangler" = "4.177.0" }
+run = ["cargo build --locked --bin enroll", "node test/demo.mjs"]
+
 # rust is managed by rustup, not mise
 [tools]
 mr-boxington = { version = "latest", minimum_release_age = "0s" }
