@@ -93,7 +93,7 @@ pub struct Init {
 
 /// Work with changelog entries in pull request descriptions
 ///
-/// Neither command calls a model or needs a token.
+/// None of the commands calls a model or needs a token.
 #[derive(Debug, Args)]
 pub struct Changelog {
     #[usage(subcommand)]
@@ -103,6 +103,7 @@ pub struct Changelog {
 #[derive(Debug, Subcommands)]
 pub enum ChangelogCommand {
     Check(Box<ChangelogCheck>),
+    Preview(ChangelogPreview),
     /// Explain how to write a pull request description with changelog entries
     #[usage(effect = "read")]
     Guide,
@@ -126,6 +127,31 @@ pub struct ChangelogCheck {
     /// Show the problems without failing
     #[usage(long)]
     pub warn_only: bool,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+}
+
+/// Show what the changelog of the next release says
+///
+/// Collects the entries from the commit messages since the last release. A change
+/// without an entry is listed with its title. Changes no file, and needs a clone with
+/// the full history.
+#[derive(Debug, Args)]
+#[usage(effect = "read")]
+pub struct ChangelogPreview {
+    /// Release to show instead of the next one, as a tag or another git reference (default: HEAD)
+    #[usage(arg)]
+    pub to: Option<String>,
+
+    /// Release before it, as a tag or another git reference (default: the last one that it contains)
+    #[usage(long)]
+    pub from: Option<String>,
+
+    /// List the changes that are left out, and why
+    #[usage(long)]
+    pub explain: bool,
 
     /// Print the result as JSON
     #[usage(long)]

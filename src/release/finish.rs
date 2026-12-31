@@ -164,7 +164,8 @@ fn describe(release: &PublishedRelease) -> Outcome {
     }
 }
 
-/// Look up a release by version or tag, and check that `release start` made it.
+/// Look up a release by version or tag, and check that it comes from
+/// `release start`.
 fn named_release(ctx: &Context, name: &str) -> Result<PublishedRelease> {
     let version = ctx
         .config
@@ -179,12 +180,16 @@ fn named_release(ctx: &Context, name: &str) -> Result<PublishedRelease> {
              A release is merged back after publishing"
         ))
     })?;
-    let source = ctx.repo.release_source(&commit)?.ok_or_else(|| {
-        Error::Git(format!(
-            "{tag} points to {}, which isn't a commit made by `communique release start`",
-            short(&commit)
-        ))
-    })?;
+    let source = ctx
+        .repo
+        .published_source(&commit, &ctx.base)?
+        .ok_or_else(|| {
+            Error::Git(format!(
+                "{tag} points to {}, which isn't a commit made by `communique release start` \
+             or a later one on top of it",
+                short(&commit)
+            ))
+        })?;
     Ok(PublishedRelease {
         version,
         tag,

@@ -18,6 +18,7 @@ The check needs no model and no API key. It works without the rest of communiqu√
 communiqu√© doesn't write `CHANGELOG.md` from these entries yet. Until then, they are
 in the description and in the squash commit, and `communique generate` reads them
 there like the rest of the description. Keep the tool that writes your changelog.
+[`communique changelog preview`](#see-the-next-release) shows what it would say.
 :::
 
 ## Set it up
@@ -43,7 +44,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: jdx/communique/changelog-check@v1.15.0
+      - uses: jdx/communique/changelog-check@v1.16.0
         with:
           warn-only: true
 ```
@@ -150,6 +151,56 @@ communique changelog check description.md --title "fix(proxy): keep connections 
 ```
 
 `-` reads the description from standard input, and `--json` prints the result as JSON.
+
+## See the next release
+
+```sh
+communique changelog preview
+```
+
+This collects the entries of all commits since the last release and prints them as they
+would appear in a changelog. It changes no file:
+
+```md
+## [Unreleased](https://github.com/example/app/compare/v1.4.0...HEAD)
+
+### Before you upgrade
+
+- The macOS sandbox now blocks the Keychain, so tools that sign in through it appear
+  signed out. To allow it again, set `sandbox_allow_keychain = true`.
+  ([#12](https://github.com/example/app/pull/12))
+
+### Fixed
+
+- Keep connections open ([#14](https://github.com/example/app/pull/14))
+```
+
+- **"Before you upgrade" comes first.** It has every `Breaking` and `Removed` entry, and
+  all others with an `Upgrade:` line except deprecations.
+- **A change without an entry is listed with its title,** as #14 is here. So the preview
+  works before anybody has written an entry. The types `feat`, `fix`, `perf` and
+  `security` are listed, and so are titles without a type. A title with `!` is listed as
+  breaking, whatever its type. Other types and dependency updates are left out, unless
+  the update names a security advisory.
+- **`Part of #12` adds a number** to the entry of #12.
+- **A revert removes both changes** if no release had the first one. If the revert has an
+  entry of its own, that one stays. A revert of something released always needs one.
+- **Removals that are due are named** on standard error. That's when the last release
+  has reached the version in a `Removal:` line, or the last commit its date.
+
+`--explain` lists what is left out and why. `--json` prints everything as data.
+
+To see a release that exists already, name its tag. The release before it is found by
+its tag, or named with `--from`:
+
+```sh
+communique changelog preview v1.4.0 --from v1.2.0
+```
+
+The command needs the full history. If the tags of your repository have names in front,
+such as `cli/v1.2.3`, the next release is compared with the last tag without a name. If
+every tag has a name, and it's the same one, the last of them is used. If the names
+differ, use `--from`.
 
 ## Teach your coding agent
 

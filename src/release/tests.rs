@@ -452,6 +452,82 @@ async fn start_refuses_while_a_published_release_is_not_merged_back() {
     assert!(err.contains("communique release finish 1.1.0"), "{err}");
 }
 
+/// Publish 1.1.0 from a second commit on its release branch.
+async fn published_with_a_second_commit(f: &Fixture, message: &str) -> String {
+    let source = f.merge("a.txt", "a");
+    f.check(&source, Some("success")).await;
+    f.accept_new_pr().await;
+    let release = f.start(BUMP).await.unwrap().commit.unwrap();
+    let work = f.work();
+    git(&work, &["fetch", "-q", "origin"]);
+    git(&work, &["switch", "-q", "release/1.1.0"]);
+    std::fs::write(work.join("checksums.txt"), "abc").unwrap();
+    git(&work, &["add", "-A"]);
+    let message = message.replace("{release}", &release);
+    git(&work, &["commit", "-q", "-m", &message]);
+    git(&work, &["push", "-q", "origin", "release/1.1.0"]);
+    let tagged = git(&work, &["rev-parse", "HEAD"]);
+    git(&work, &["switch", "-q", "main"]);
+    git(&f.origin(), &["tag", "v1.1.0", &tagged]);
+    f.open_pr("release/1.1.0", &tagged).await;
+    tagged
+}
+
+#[tokio::test]
+async fn an_unmerged_release_is_found_when_its_tag_is_on_a_later_commit() {
+    for message in ["checksums", "checksums\n\nRelease-source: {release}"] {
+        let f = Fixture::new().await;
+        let tagged = published_with_a_second_commit(&f, message).await;
+        let source = git(&f.origin(), &["rev-parse", &format!("{tagged}~2")]);
+        git(&f.work(), &["config", "grep.patternType", "fixed"]);
+        let newer = f.merge("b.txt", "b");
+        f.check(&newer, Some("success")).await;
+
+        let err = f.start(BUMP).await.unwrap_err().to_string();
+        assert!(err.contains("communique release finish 1.1.0"), "{err}");
+
+        for version in [None, Some("1.1.0".to_string())] {
+            let opts = FinishOptions {
+                version,
+                dry_run: true,
+                ..Default::default()
+            };
+            let outcome = finish(&f.context().await, &opts).await.unwrap();
+            assert_eq!(outcome.status, Status::DryRun);
+            assert_eq!(outcome.commit.as_deref(), Some(tagged.as_str()));
+            assert_eq!(outcome.source.as_deref(), Some(source.as_str()));
+        }
+
+        // Naming it again after the merge is no error.
+        let work = f.work();
+        git(&work, &["merge", "-q", "--no-ff", "-m", "back", &tagged]);
+        git(&work, &["push", "-q", "origin", "main"]);
+        let opts = FinishOptions {
+            version: Some("1.1.0".into()),
+            ..Default::default()
+        };
+        let outcome = finish(&f.context().await, &opts).await.unwrap();
+        assert_eq!(outcome.status, Status::AlreadyMerged);
+        assert_eq!(outcome.source.as_deref(), Some(source.as_str()));
+    }
+}
+
+#[tokio::test]
+async fn naming_a_release_that_main_was_fast_forwarded_to_is_no_error() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    let work = f.work();
+    git(&work, &["fetch", "-q", "origin"]);
+    git(&work, &["merge", "-q", "--ff-only", &release]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let opts = FinishOptions {
+        version: Some("1.1.0".into()),
+        ..Default::default()
+    };
+    let outcome = finish(&f.context().await, &opts).await.unwrap();
+    assert_eq!(outcome.status, Status::AlreadyMerged);
+}
+
 #[tokio::test]
 async fn start_refuses_a_version_whose_tag_exists() {
     let f = Fixture::new().await;
