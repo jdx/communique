@@ -268,9 +268,16 @@ async fn a_lock_file_that_is_a_link_is_named() {
     let repo = Repo::new(temp.path());
     let commit = repo.commit("HEAD").unwrap();
     let mut material = Material::default();
-    add(&mut material, &repo, None, &commit, "http://127.0.0.1:1")
-        .await
-        .unwrap();
+    add(
+        &mut material,
+        &repo,
+        None,
+        &commit,
+        None,
+        "http://127.0.0.1:1",
+    )
+    .await
+    .unwrap();
     assert!(material.unread[0].starts_with("the packages in Cargo.lock (a link"));
 }
 
