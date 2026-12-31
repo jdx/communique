@@ -109,6 +109,9 @@ A smoke test before a release, not a security audit. Claude reads the changes as
     flag "-o --output" help="File for the report: Markdown if its name ends in .md, otherwise JSON" {
         arg <OUTPUT>
     }
+    flag --site help="Send the report to the release site at this address. Works in GitHub Actions jobs with `id-token: write`" {
+        arg <SITE>
+    }
     flag "-n --dry-run" help="Show what would be read and about what it would cost, without calling a model"
     flag --repo help="GitHub repository, as owner/repo (auto-detected from git remote)" {
         arg <REPO>

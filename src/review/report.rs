@@ -40,7 +40,7 @@ pub enum State {
     Failed,
 }
 
-#[derive(Debug, Serialize)]
+#[derive(Debug, Clone, Serialize)]
 pub struct Report {
     pub kind: &'static str,
     pub commit: String,

@@ -11,6 +11,7 @@ mod crates;
 mod parts;
 mod payment;
 mod report;
+mod site;
 #[cfg(test)]
 mod tests;
 mod text;
@@ -32,6 +33,7 @@ use crates::Package;
 use parts::Part;
 use payment::Payment;
 use report::{Finding, Report, State};
+use site::Site;
 
 const DEFAULT_MODEL: &str = "claude-opus-5-6";
 const DEFAULT_MAX_COST: f64 = 10.0;
@@ -66,6 +68,10 @@ impl ReviewConfig {
         Ok(())
     }
 
+    fn model(&self) -> &str {
+        self.model.as_deref().unwrap_or(DEFAULT_MODEL)
+    }
+
     /// Reads the settings of the review, and nothing else, from a whole file.
     fn read(text: &str) -> Result<Self> {
         #[derive(Default, Deserialize)]
@@ -94,6 +100,7 @@ pub struct Options {
     pub base: Option<String>,
     pub repo: Option<String>,
     pub output: Option<PathBuf>,
+    pub site: Option<String>,
     pub model: Option<String>,
     pub claude: Option<BillingOrder>,
     pub max_cost: Option<f64>,
@@ -106,14 +113,15 @@ pub struct Options {
 struct Base {
     commit: String,
     name: String,
-    /// Whether somebody could have moved the tag since the release.
-    movable: bool,
+    /// Why somebody could have moved the tag since the release.
+    movable: Option<&'static str>,
 }
 
 pub async fn run(options: Options) -> jdx_err::Result<()> {
-    if options.output.is_none() && !options.dry_run {
+    if options.output.is_none() && options.site.is_none() && !options.dry_run {
         return Err(jdx_err::err!(
-            "pass --output FILE for the report. Findings aren't shown in the terminal"
+            "pass --output FILE or --site ADDRESS for the report. Findings aren't shown in the \
+             terminal"
         ));
     }
     if let Some(output) = options.output.as_ref().filter(|_| !options.dry_run) {
@@ -124,50 +132,141 @@ pub async fn run(options: Options) -> jdx_err::Result<()> {
     let root = crate::git::repo_root()?;
     let repo = Repo::new(&root);
     let commit = repo.commit(options.commit.as_deref().unwrap_or("HEAD"))?;
-    let start = find_base(&options, &root, &repo, &commit).await?;
-    match &start {
+    let lookup = |name: &str| std::env::var(name).ok();
+    let site = options.site.as_deref();
+    let site = site.map(|address| Site::new(address, lookup)).transpose()?;
+    if options.dry_run {
+        let (settings, material, _) =
+            prepare(&options, &root, &repo, &commit, site.as_ref()).await?;
+        println!("{}", plan(settings.model(), &material));
+        return Ok(());
+    }
+    if let Some(site) = &site {
+        site.running(&commit).await?;
+    }
+    let result = review_commit(&options, &root, &repo, &commit, site.as_ref()).await;
+    let (report, failure) = match result {
+        Ok(result) => result,
+        Err(err) => {
+            if let Some(site) = &site {
+                let reason = format!("The review stopped: {err}");
+                if let Err(err) = site.failed(&commit, &reason).await {
+                    log::warn!("could not tell the release site that the review failed: {err}");
+                }
+            }
+            return Err(err.into());
+        }
+    };
+    // One of them can fail without the other, and the report is paid for.
+    let save = |output: &PathBuf| {
+        let err = report.save(output).err()?;
+        Some(format!("could not write {}: {err}", output.display()))
+    };
+    let not_saved = options.output.as_ref().and_then(save);
+    let sent = match &site {
+        Some(site) => Some(site.send(&report).await),
+        None => None,
+    };
+    let mut places = Vec::new();
+    if let Some(output) = &options.output {
+        places.push(format!("in {}", output.display()));
+    }
+    if site.is_some() {
+        places.push("on the release site".into());
+    }
+    let places = places.join(" and ");
+    let lost = [
+        not_saved,
+        sent.and_then(|sent| Some(sent.err()?.to_string())),
+    ];
+    let mut lost: Vec<String> = lost.into_iter().flatten().collect();
+    if !lost.is_empty() {
+        lost.extend(failure.map(|err| format!("the review stopped: {err}")));
+        return Err(jdx_err::err!("{}", lost.join(". Also, ")));
+    }
+    match failure {
+        None => {
+            eprintln!("The review is done. The report is {places}");
+            Ok(())
+        }
+        Some(err) => Err(jdx_err::err!(
+            "the review stopped: {err}. What it has so far is {places}"
+        )),
+    }
+}
+
+/// Finds out where to start, and collects what to read.
+async fn prepare(
+    options: &Options,
+    root: &Path,
+    repo: &Repo,
+    commit: &str,
+    site: Option<&Site>,
+) -> Result<(ReviewConfig, Material, Option<Base>)> {
+    let release = match site {
+        Some(site) => Some(site.release(commit).await?),
+        None => None,
+    };
+    let base = match (&options.base, &release) {
+        (None, Some(release)) => match &release.base {
+            Some(base) => Some(Base {
+                commit: repo.commit(&base.commit)?,
+                name: text::name(&base.name),
+                movable: (base.kind.as_deref() != Some("confirmed"))
+                    .then_some("The release site doesn't say that this commit was confirmed"),
+            }),
+            None => None,
+        },
+        _ => find_base(options, root, repo, commit).await?,
+    };
+    match &base {
         Some(base) => eprintln!("Reviewing {} since {}", &commit[..12], base.name),
         None => eprintln!(
             "Reviewing all of {}, there is no release yet",
             &commit[..12]
         ),
     }
-    let settings = settings(&options, &repo, start.as_ref())?;
-    let base = start.as_ref().map(|base| &*base.commit);
-    let mut material = repo.material(base, &commit)?;
-    crates::add(&mut material, &repo, base, &commit, crates::CRATES_IO).await?;
-    let model = settings.model.as_deref().unwrap_or(DEFAULT_MODEL);
-    if options.dry_run {
-        println!("{}", plan(model, &material));
-        return Ok(());
-    }
+    let settings = settings(options, repo, base.as_ref())?;
+    let start = base.as_ref().map(|base| &*base.commit);
+    let mut material = repo.material(start, commit)?;
+    // A package that is missing in an incomplete list doesn't have to be vetted.
+    let unvetted = release.as_ref().filter(|release| release.complete);
+    let unvetted = unvetted.map(|release| &release.packages);
+    let url = crates::CRATES_IO;
+    crates::add(&mut material, repo, start, commit, unvetted, url).await?;
+    Ok((settings, material, base))
+}
+
+/// The report, with the error if the review stopped.
+async fn review_commit(
+    options: &Options,
+    root: &Path,
+    repo: &Repo,
+    commit: &str,
+    site: Option<&Site>,
+) -> Result<(Report, Option<Error>)> {
+    let (settings, material, base) = prepare(options, root, repo, commit, site).await?;
+    let model = settings.model();
     let payment = Payment::new(
         model.into(),
         settings.claude.as_ref(),
         options.base_url.clone(),
     );
     let max_cost = settings.max_cost.unwrap_or(DEFAULT_MAX_COST);
-    let (mut report, failure) = review(commit, material, model, &payment, max_cost).await;
-    if let Some(base) = start.filter(|base| base.movable) {
+    let (mut report, failure) = review(commit.into(), material, model, &payment, max_cost).await;
+    if let Some(Base {
+        commit,
+        name,
+        movable: Some(reason),
+    }) = &base
+    {
         report.summary.push_str(&format!(
-            " It started at the tag {}, which is on {}. That release isn't immutable, so \
-             somebody could have moved its tag in order to hide changes.",
-            base.name,
-            &base.commit[..12]
+            " It started at the tag {name}, which is on {}. {reason}, so somebody could have moved \
+             its tag in order to hide changes.",
+            &commit[..12]
         ));
     }
-    let output = options.output.as_deref().expect("checked above");
-    report.save(output)?;
-    match failure {
-        None => {
-            eprintln!("The review is done. The report is in {}", output.display());
-            Ok(())
-        }
-        Some(err) => Err(jdx_err::err!(
-            "the review stopped: {err}. What it has so far is in {}",
-            output.display()
-        )),
-    }
+    Ok((report, failure))
 }
 
 /// A change could weaken its own review with other settings. So they come from
@@ -199,7 +298,7 @@ async fn find_base(
         return Ok(Some(Base {
             commit: repo.commit(name)?,
             name: text::name(name),
-            movable: false,
+            movable: None,
         }));
     }
     let forge = forge::resolve_repo(
@@ -250,7 +349,7 @@ async fn newest_release(client: &GitHubClient, repo: &Repo, commit: &str) -> Res
                 return Ok(Some(Base {
                     commit: repo.commit(found)?,
                     name: text::name(&release.tag_name),
-                    movable: !release.immutable,
+                    movable: (!release.immutable).then_some("That release isn't immutable"),
                 }));
             }
         }
@@ -448,6 +547,12 @@ async fn review(
         summary.push_str(&format!(
             " with {model}, paid with the {}. That is about ${spent:.2} at API prices",
             used.join(" and the ")
+        ));
+    }
+    if material.vetted > 0 {
+        summary.push_str(&format!(
+            ". New dependencies that were vetted before and not read again: {}",
+            material.vetted
         ));
     }
     summary.push_str(". This is a smoke test for obvious malware, not an audit.");

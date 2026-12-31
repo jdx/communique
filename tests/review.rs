@@ -487,3 +487,160 @@ async fn a_dry_run_calls_no_model() {
     assert!(output.status.success());
     assert!(shown(&output).contains("Would read 2 files in 2 parts with claude-sonnet-5-6"));
 }
+
+#[tokio::test]
+async fn the_site_says_where_to_start_and_gets_the_report() {
+    let setup = Setup::new(answer).await;
+    let base = std::process::Command::new("git")
+        .args(["rev-parse", "v1"])
+        .current_dir(setup.repo())
+        .output()
+        .unwrap();
+    let base = String::from_utf8(base.stdout).unwrap().trim().to_string();
+    // Is there when a review starts and gone when it ends.
+    let folder = setup.repo().join("lost");
+    let run = async |base: String, kind: &str, args: &[&str]| {
+        let site = MockServer::start().await;
+        Mock::given(path("/token"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": "job" })))
+            .mount(&site)
+            .await;
+        Mock::given(method("GET"))
+            .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+                "name": "2", "commit": "x", "packages": [],
+                "base": { "name": "1", "commit": base, "kind": kind },
+            })))
+            .mount(&site)
+            .await;
+        Mock::given(method("POST"))
+            .and(path("/api/v1/reports"))
+            .respond_with({
+                let folder = folder.clone();
+                move |_: &wiremock::Request| {
+                    let _ = std::fs::remove_dir(&folder);
+                    ResponseTemplate::new(200).set_body_json(json!({}))
+                }
+            })
+            .mount(&site)
+            .await;
+        let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
+            .args(["review", "--claude", "api", "--site", &site.uri()])
+            .args(["--base-url", &setup.api.uri()])
+            .args(args)
+            .current_dir(setup.repo())
+            .env("ANTHROPIC_API_KEY", "test-key")
+            .env(
+                "ACTIONS_ID_TOKEN_REQUEST_URL",
+                format!("{}/token?v=2", site.uri()),
+            )
+            .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "test-token")
+            .output()
+            .await
+            .unwrap();
+        assert!(!shown(&output).contains(SECRET));
+        let requests = site.received_requests().await.unwrap();
+        let reports: Vec<Value> = requests
+            .iter()
+            .filter(|request| request.url.path() == "/api/v1/reports")
+            .map(|request| request.body_json().unwrap())
+            .collect();
+        (output, reports)
+    };
+
+    let (output, reports) = run(base.clone(), "confirmed", &[]).await;
+    assert!(output.status.success(), "{}", shown(&output));
+    assert!(shown(&output).contains("The report is on the release site"));
+    assert_eq!(reports.len(), 2);
+    assert_eq!(reports[0]["state"], "running");
+    assert_eq!(reports[1]["state"], "done");
+    assert_eq!(reports[1]["findings"][0]["text"], SECRET);
+    assert_eq!(
+        reports[1]["read"],
+        json!(["scripts/publish", "src/main.rs"])
+    );
+    let warns = |report: &Value| {
+        report["summary"]
+            .as_str()
+            .unwrap()
+            .contains("doesn't say that this commit was confirmed")
+    };
+    assert!(!warns(&reports[1]));
+
+    let (_, reports) = run(base.clone(), "published", &[]).await;
+    assert!(warns(&reports[1]));
+
+    // The site gets the report, even if the file can't be written.
+    std::fs::create_dir(&folder).unwrap();
+    let args = ["--output", "lost/report.json"];
+    let (output, reports) = run(base.clone(), "confirmed", &args).await;
+    assert!(!output.status.success());
+    assert_eq!(reports[1]["state"], "done");
+    assert!(shown(&output).contains("could not write lost/report.json"));
+
+    let (output, reports) = run(base, "confirmed", &["--dry-run"]).await;
+    assert!(shown(&output).contains("since 1\n"), "{}", shown(&output));
+    assert!(shown(&output).contains("Would read 2 files"));
+    assert!(reports.is_empty());
+
+    let (output, reports) = run("1".repeat(40), "confirmed", &[]).await;
+    assert!(!output.status.success());
+    assert_eq!(reports[1]["state"], "failed");
+    let summary = reports[1]["summary"].as_str().unwrap();
+    assert!(summary.contains("isn't in this clone"), "{summary}");
+}
+
+#[tokio::test]
+async fn both_lost_copies_of_the_report_are_named() {
+    let setup = Setup::new(answer).await;
+    let site = MockServer::start().await;
+    // It is there when the review starts.
+    let folder = setup.repo().join("lost");
+    std::fs::create_dir(&folder).unwrap();
+    Mock::given(path("/token"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": "job" })))
+        .mount(&site)
+        .await;
+    Mock::given(method("GET"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!({
+            "name": "2", "commit": "x", "packages": [], "base": null,
+        })))
+        .mount(&site)
+        .await;
+    Mock::given(method("POST"))
+        .and(path("/api/v1/reports"))
+        .and(wiremock::matchers::body_partial_json(
+            json!({ "state": "running" }),
+        ))
+        .respond_with(move |_: &wiremock::Request| {
+            std::fs::remove_dir(&folder).unwrap();
+            ResponseTemplate::new(200).set_body_json(json!({}))
+        })
+        .mount(&site)
+        .await;
+    Mock::given(method("POST"))
+        .respond_with(ResponseTemplate::new(403).set_body_json(json!({ "error": "not this one" })))
+        .mount(&site)
+        .await;
+    let output = tokio::process::Command::new(env!("CARGO_BIN_EXE_communique"))
+        .args(["review", "--claude", "api", "--site", &site.uri()])
+        .args(["--base-url", &setup.api.uri()])
+        .args(["--output", "lost/report.json"])
+        .current_dir(setup.repo())
+        .env("ANTHROPIC_API_KEY", "test-key")
+        .env(
+            "ACTIONS_ID_TOKEN_REQUEST_URL",
+            format!("{}/token?v=2", site.uri()),
+        )
+        .env("ACTIONS_ID_TOKEN_REQUEST_TOKEN", "test-token")
+        .output()
+        .await
+        .unwrap();
+    assert!(!output.status.success());
+    let shown = shown(&output);
+    assert!(
+        shown.contains("could not write lost/report.json"),
+        "{shown}"
+    );
+    assert!(shown.contains("not this one"), "{shown}");
+    assert!(!shown.contains(SECRET));
+}

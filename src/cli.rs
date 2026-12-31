@@ -102,6 +102,10 @@ pub struct Review {
     #[usage(long, short)]
     pub output: Option<PathBuf>,
 
+    /// Send the report to the release site at this address. Works in GitHub Actions jobs with `id-token: write`
+    #[usage(long)]
+    pub site: Option<String>,
+
     /// Show what would be read and about what it would cost, without calling a model
     #[usage(long, short = 'n')]
     pub dry_run: bool,

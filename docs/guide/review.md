@@ -75,6 +75,68 @@ writes. Don't upload it as an artifact of a public repository.
 If the review stops, for example because the sign-in failed, the command fails. The report
 then has everything up to that point.
 
+## In a workflow
+
+The action `release-review` runs the review in GitHub Actions. With a
+[release site](./release-site.md), the report is shown there, next to the button that
+confirms the release:
+
+```yaml
+  review:
+    needs: plan # the job that tells the site what this run publishes
+    runs-on: ubuntu-latest
+    timeout-minutes: 60
+    environment: review
+    permissions:
+      contents: read
+      id-token: write # signs in to the release site and to Claude
+    steps:
+      - uses: jdx/communique/release-review@v1.17.0
+        with:
+          commit: ${{ needs.plan.outputs.commit }}
+          site: https://releases.example.org
+          claude: api,subscription
+        env:
+          ANTHROPIC_FEDERATION_RULE_ID: ${{ vars.ANTHROPIC_FEDERATION_RULE_ID }}
+          ANTHROPIC_ORGANIZATION_ID: ${{ vars.ANTHROPIC_ORGANIZATION_ID }}
+          CLAUDE_CODE_OAUTH_TOKEN: ${{ secrets.CLAUDE_CODE_OAUTH_TOKEN }}
+```
+
+The action checks out the commit with its whole history, so the job needs no
+`actions/checkout`. It installs released programs and compiles nothing.
+
+| Input | Description |
+|-------|-------------|
+| `commit` | Full hash of the release commit. The default is the commit of the workflow run |
+| `site` | Address of your release site. The workflow has to be in its `REPORTERS` |
+| `base` | Commit or tag where the review starts. The default is what the site says, or the newest published release |
+| `claude` | `api`, `subscription`, or `api,subscription`. The default is `api`. The setting in `communique.toml` doesn't count here |
+| `model`, `max-cost` | As [below](#model-payment-and-cost) |
+| `token` | Token for finding the newest release. The default is the built-in one |
+| `version` | Exact communiqué version. The default is the version of the action |
+
+**Keep this job for the review alone,** and give it no secrets for publishing. Everything in
+it can sign in as your workflow. Publishing shouldn't wait for this job either: you decide
+on the site, also if the review failed.
+
+**To sign in with the API,** use
+[workload identity federation](./github-actions.md#anthropic-workload-identity-federation).
+Then no key is stored.
+
+**To sign in with a subscription,** run `claude setup-token` on your computer. Save the token
+as the secret `CLAUDE_CODE_OAUTH_TOKEN` of an environment, such as `review` above, and limit
+its branches to those that your release workflow runs from. It is valid for a year. The
+action then also installs a fixed version of Anthropic's `claude` program.
+
+**With the site, the review reads less.** It starts at the last release that you confirmed,
+and skips dependencies that are on the list of vetted versions. If the site couldn't read all
+lock files, the review reads every new dependency.
+
+**Without a site,** the output `path` is a file with the report. A later step of the same job
+can send it somewhere private. Don't print it, and don't upload it in a public repository.
+
+On your computer, `--site` doesn't work, because only a workflow can sign in to the site.
+
 ## Model, payment and cost
 
 The review needs a Claude model. It uses `claude-opus-5-6` unless you choose another one, and

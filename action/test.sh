@@ -5,6 +5,12 @@ cd "$(dirname "$0")"
 dir=$(mktemp -d)
 trap 'rm -rf "$dir"' EXIT
 
+# GitHub only notices when somebody uses the action.
+if grep -nE "^ *[a-z-]+: [^\"'|>{[].*: " ../*/action.yml; then
+  echo "a value with a colon and a space needs quotes"
+  exit 1
+fi
+
 cat >"$dir/communique" <<'STUB'
 #!/usr/bin/env bash
 if [[ $* == "release start --help" || $* == "release finish --help" ]]; then
@@ -335,6 +341,56 @@ fi
 notes STUB_BODY="$body" INPUT_TAG=v9.0.0 "$scripts/notes.sh" write
 if notes STUB_BODY=$'## Sponsor tool\n\nx' INPUT_FOOTER="$dir/footer.md" "$scripts/notes.sh" write; then
   echo "notes that are only the footer should fail"
+  exit 1
+fi
+
+# review.sh
+cat >"$dir/communique" <<'STUB'
+#!/usr/bin/env bash
+printf '[%s]' "$@" >"$ARGS_FILE"
+command -v claude >>"$ARGS_FILE" || true
+echo '{"findings":[{"text":"a leak"}]}' >"$3"
+exit "${STUB_EXIT:-0}"
+STUB
+review() {
+  : >"$dir/output"
+  : >"$dir/summary"
+  env COMMUNIQUE="$dir/communique" ARGS_FILE="$dir/args" GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir" \
+    GITHUB_STEP_SUMMARY="$dir/summary" INPUT_COMMIT="$commit" INPUT_CLAUDE=api "$@" >"$dir/log" 2>&1
+}
+
+review "$scripts/review.sh" check
+expect "$dir/output" "subscription=false"
+for order in subscription api,subscription "api, subscription"; do
+  review INPUT_CLAUDE="$order" "$scripts/review.sh" check
+  expect "$dir/output" "subscription=true"
+done
+for bad in INPUT_COMMIT=main INPUT_COMMIT=0123456 INPUT_CLAUDE=other; do
+  if review "$bad" "$scripts/review.sh" check; then
+    echo "$bad should be refused"
+    exit 1
+  fi
+done
+
+review "$scripts/review.sh" run
+report=$(sed -n 's/^path=//p' "$dir/output")
+[[ $(cat "$dir/args") == "[review][--output][$report][--claude][api][--][$commit]"* ]]
+expect "$report" "a leak"
+
+mkdir "$dir/claude"
+printf '#!/bin/sh\n' >"$dir/claude/claude"
+chmod +x "$dir/claude/claude"
+if review STUB_EXIT=3 CLAUDE_DIR="$dir/claude" INPUT_SITE=https://releases.example.org INPUT_BASE=v1.2.0 \
+  INPUT_MODEL=claude-x INPUT_MAX_COST=5 "$scripts/review.sh" run; then
+  echo "a failed review should fail the step"
+  exit 1
+fi
+expect "$dir/args" "[--site][https://releases.example.org][--base=v1.2.0][--model=claude-x][--max-cost=5][--][$commit]"
+expect "$dir/args" "$dir/claude/claude"
+# The report of a stopped review is there too, and findings are never shown.
+expect "$(sed -n 's/^path=//p' "$dir/output")" "a leak"
+if grep -q "a leak" "$dir/log" "$dir/summary" "$dir/output"; then
+  echo "a finding was shown"
   exit 1
 fi
 echo "ok"

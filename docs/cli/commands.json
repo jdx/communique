@@ -680,6 +680,25 @@
             }
           },
           {
+            "name": "site",
+            "usage": "--site <SITE>",
+            "help": "Send the report to the release site at this address. Works in GitHub Actions jobs with `id-token: write`",
+            "help_first_line": "Send the report to the release site at this address. Works in GitHub Actions jobs with `id-token: write`",
+            "short": [],
+            "long": [
+              "site"
+            ],
+            "hide": false,
+            "global": false,
+            "arg": {
+              "name": "SITE",
+              "usage": "<SITE>",
+              "required": true,
+              "double_dash": "Optional",
+              "hide": false
+            }
+          },
+          {
             "name": "dry-run",
             "usage": "-n --dry-run",
             "help": "Show what would be read and about what it would cost, without calling a model",

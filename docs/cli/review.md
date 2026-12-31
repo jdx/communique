@@ -14,6 +14,7 @@ A smoke test before a release, not a security audit. Claude reads the changes as
 ## Flags
 - **`--base <BASE>`** — Where the review starts, as a commit or tag (default: the newest published GitHub release)
 - **`-o --output <OUTPUT>`** — File for the report: Markdown if its name ends in .md, otherwise JSON
+- **`--site <SITE>`** — Send the report to the release site at this address. Works in GitHub Actions jobs with `id-token: write`
 - **`-n --dry-run`** — Show what would be read and about what it would cost, without calling a model
 - **`--repo <REPO>`** — GitHub repository, as owner/repo (auto-detected from git remote)
 - **`--model <MODEL>`** — Claude model to use (default: claude-opus-5-6)

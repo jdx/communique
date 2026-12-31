@@ -59,6 +59,15 @@ async fn serve(server: &MockServer, package: &Package, archive: Vec<u8>) {
 
 /// What a review finds between two lock files.
 async fn review(server: &MockServer, old: &str, new: &str) -> Material {
+    review_unvetted(server, old, new, None).await
+}
+
+async fn review_unvetted(
+    server: &MockServer,
+    old: &str,
+    new: &str,
+    unvetted: Option<&BTreeSet<Package>>,
+) -> Material {
     let temp = TempRepo::new();
     temp.write_file("Cargo.lock", old);
     temp.commit("one");
@@ -69,9 +78,16 @@ async fn review(server: &MockServer, old: &str, new: &str) -> Material {
     let repo = Repo::new(temp.path());
     let (one, two) = (repo.commit("one").unwrap(), repo.commit("HEAD").unwrap());
     let mut material = Material::default();
-    add(&mut material, &repo, Some(&one), &two, &server.uri())
-        .await
-        .unwrap();
+    add(
+        &mut material,
+        &repo,
+        Some(&one),
+        &two,
+        unvetted,
+        &server.uri(),
+    )
+    .await
+    .unwrap();
     material
 }
 
@@ -325,9 +341,16 @@ async fn a_lock_file_that_is_a_link_is_named() {
     let repo = Repo::new(temp.path());
     let commit = repo.commit("HEAD").unwrap();
     let mut material = Material::default();
-    add(&mut material, &repo, None, &commit, "http://127.0.0.1:1")
-        .await
-        .unwrap();
+    add(
+        &mut material,
+        &repo,
+        None,
+        &commit,
+        None,
+        "http://127.0.0.1:1",
+    )
+    .await
+    .unwrap();
     assert!(material.unread[0].starts_with("the packages in Cargo.lock (a link"));
 }
 
@@ -370,6 +393,21 @@ fn names_from_the_lock_file_cannot_leave_the_address() {
     assert!(locked.package().is_some());
     locked.version = "../../x".into();
     assert!(locked.package().is_none());
+}
+
+#[tokio::test]
+async fn vetted_crates_are_only_counted() {
+    let server = MockServer::start().await;
+    let content = archive(&[("a-1.0.0/lib.rs", Regular, b"x\n")]);
+    let a = package("a", "1.0.0", &content);
+    let vetted = package("b", "1.0.0", b"");
+    serve(&server, &a, content).await;
+    let new = lock(&[(&a, CRATES_IO), (&vetted, CRATES_IO)]);
+    let unvetted = BTreeSet::from([a.clone()]);
+    let found = review_unvetted(&server, &lock(&[]), &new, Some(&unvetted)).await;
+    assert_eq!(found.packages.len(), 1);
+    assert_eq!((found.dependencies, found.vetted), (1, 1));
+    assert!(found.unread.is_empty());
 }
 
 #[test]

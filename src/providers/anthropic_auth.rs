@@ -328,7 +328,7 @@ fn retry_delay(attempt: u32, retry_after: Option<Duration>) -> Duration {
 /// Fetch an OIDC token from the Actions runner. Transient failures (connection
 /// errors, timeouts while reading the body, 429/5xx) are retried; a response
 /// that arrives but is rejected or malformed is not.
-async fn fetch_github_token(
+pub async fn fetch_github_token(
     client: &reqwest::Client,
     url: reqwest::Url,
     request_token: &str,

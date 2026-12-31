@@ -245,6 +245,9 @@ what it publishes, and the confirmation only counts for that one attempt.
 
 ## Send notes and a review
 
+For a review by Claude, use the action
+[`release-review`](./review.md#in-a-workflow). It sends everything below by itself.
+
 Jobs can send release notes and a review. They are only shown to you. **Nothing that a job
 sends can confirm a release.**
 
