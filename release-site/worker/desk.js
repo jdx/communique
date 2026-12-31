@@ -772,11 +772,12 @@ export class ReleaseDesk extends DurableObject {
   async carryOut(action, { key, repository, name, about, waits, decision }) {
     const all = new Map([...waits.map((wait) => ({ ...wait, repository })), ...this.waitsOf(repository, about)]
       .map((wait) => [`${wait.run}/${wait.environment}`, wait]));
-    const jobs = await Promise.all([...all.values()].map(async ({ run, environment }) => {
+    const jobs = await Promise.all([...all.values()].map(async ({ run, attempt, environment }) => {
       try {
         const state = await this.look({ repository, run, environment }) ??
           // A webhook can have been faster.
-          this.rows("SELECT state FROM answers WHERE decision = ? AND run = ? AND environment = ?", decision, run, environment)[0]?.state;
+          this.rows("SELECT state FROM answers WHERE decision = ? AND run = ? AND attempt = ? AND environment = ?",
+            decision, run, attempt, environment)[0]?.state;
         // Without an answer, the job has ended, or it is about another commit by now.
         return { run, environment, state: state ?? "gone" };
       } catch (error) {
