@@ -56,6 +56,9 @@ fn only_markdown_files_in_the_directory_count() {
         ("changes/123.md", Some(Some(123))),
         ("changes/new-installer.md", Some(None)),
         ("changes/12a.md", Some(None)),
+        ("changes/+12.md", Some(None)),
+        ("changes/012.md", Some(None)),
+        ("changes/0.md", Some(None)),
         ("changes/README.md", None),
         ("changes/a.txt", None),
         ("changes/sub/a.md", None),
@@ -851,23 +854,18 @@ fn a_file_can_be_created_in_a_merge() {
 }
 
 #[test]
-fn a_number_can_have_zeros_in_front() {
+fn a_number_has_only_one_name() {
     let repo = repo();
-    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.1.0\n";
-    commit(&repo, "feat: a (#1)");
-    repo.write_file("changes/001.md", text);
-    commit_files(&repo, "docs: b (#2)");
-    let done = edit(repo.path(), "1").unwrap();
-    assert_eq!((done.path.as_str(), done.existed), ("changes/001.md", true));
-    repo.write_file("changes/1.md", text);
+    let base = commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/001.md", "- Added: Wrong.\n");
+    repo.write_file("changes/1.md", "- Added: Right.\n");
     let both = next(&repo);
-    assert_eq!(both.entries.len(), 1);
-    assert!(
-        both.problems[0].contains("corrects #1 too"),
-        "{:?}",
-        both.problems
-    );
-    std::fs::remove_file(repo.path().join("changes/1.md")).unwrap();
-    repo.tag("v1.1.0");
-    assert_eq!(next(&repo).removals_due.len(), 1);
+    assert_eq!(body(&both), "### Added\n\n- Right. (#1)\n");
+    assert_eq!(both.problems.len(), 1, "{:?}", both.problems);
+    assert!(both.problems[0].contains("`changes/001.md` can't be read: To correct"));
+    commit_files(&repo, "work");
+    let report = run(&repo, &base, "docs: x", "Text.");
+    assert_eq!(errors(&report).len(), 1, "{report:?}");
+    assert!(errors(&report)[0].contains("without zeros in front"));
+    assert_eq!(edit(repo.path(), "1").unwrap().path, "changes/1.md");
 }

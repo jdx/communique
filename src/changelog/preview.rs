@@ -509,13 +509,7 @@ impl Preview {
             let path = &file.path;
             if let Some(number) = file.number {
                 if let Some(i) = by_number.get(&number) {
-                    let path = path.clone();
-                    if let Some(other) = found.corrections.insert(*i, file) {
-                        self.problems.push(format!(
-                            "`{}` isn't used, because `{path}` corrects #{number} too.",
-                            other.path
-                        ));
-                    }
+                    found.corrections.insert(*i, file);
                 } else if file.is_deleted {
                     // It was left from an earlier release.
                 } else if let Some(reason) = files::already_released(root, number)? {

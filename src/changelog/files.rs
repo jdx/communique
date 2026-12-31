@@ -28,6 +28,9 @@ impl File {
     fn new(path: &str, text: &str) -> Self {
         let number = number(path);
         let section = match entry::parse_file(text) {
+            _ if number.is_none() && is_only_digits(path) => {
+                Err("To correct a pull request, name the file after its number without zeros in front, such as `changes/123.md`.".into())
+            }
             Ok(section) if number.is_none() && (section.none || !section.part_of.is_empty()) => {
                 Err("`None` and `Part of` are only possible in a file that is named after a pull request, such as `changes/123.md`.".into())
             }
@@ -43,10 +46,19 @@ impl File {
     }
 }
 
+fn name(path: &str) -> Option<&str> {
+    path.strip_prefix(DIR)?.strip_suffix(".md")
+}
+
+fn is_only_digits(path: &str) -> bool {
+    name(path).is_some_and(|name| name.bytes().all(|b| b.is_ascii_digit()))
+}
+
+/// Each pull request has only one possible name, so two files can't contradict each other.
 fn number(path: &str) -> Option<u64> {
-    let name = path.strip_prefix(DIR)?.strip_suffix(".md")?;
-    let digits = !name.is_empty() && name.bytes().all(|b| b.is_ascii_digit());
-    digits.then(|| name.parse().ok()).flatten()
+    let name = name(path)?;
+    let number: u64 = name.parse().ok()?;
+    (number > 0 && number.to_string() == name).then_some(number)
 }
 
 /// Whether a path is a file with entries. A README can explain the directory.
@@ -316,11 +328,7 @@ pub fn edit(root: &Path, number: &str) -> Result<Edit> {
     if let Some(reason) = already_released(root, number)? {
         return Err(Error::Config(reason));
     }
-    // Its name can have zeros in front.
-    let present = on_disk(root)?
-        .into_iter()
-        .find(|file| file.number == Some(number));
-    let path = present.map_or_else(|| format!("{DIR}{number}.md"), |file| file.path);
+    let path = format!("{DIR}{number}.md");
     let file = root.join(&path);
     if file.symlink_metadata().is_ok() {
         return Ok(Edit {
