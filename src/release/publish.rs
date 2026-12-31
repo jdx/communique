@@ -47,6 +47,8 @@ pub(super) async fn publish_with(
     let files = list(&opts.files)?.unwrap_or_default();
     let text = ReleaseText::read(opts.title.as_deref(), opts.notes_file.as_deref())?;
 
+    let moving = moving_tags(access, &target)?;
+
     let state = draft::state(api, &target).await?;
     match &state {
         // A later push to the branch, for example to resolve a conflict,
@@ -122,6 +124,10 @@ pub(super) async fn publish_with(
         }
         outcome.status = Status::AlreadyPublished;
         outcome.message = format!("{} is already published", target.tag);
+        // An earlier run may have stopped right before this.
+        if !opts.dry_run {
+            outcome.message += &move_tags(access, &target, &moving).await?;
+        }
         return Ok(outcome);
     }
     if opts.dry_run {
@@ -209,7 +215,68 @@ pub(super) async fn publish_with(
         },
         outcome.release_url.as_deref().unwrap_or_default()
     );
+    outcome.message += &move_tags(access, &target, &moving).await?;
     Ok(outcome)
+}
+
+/// The `moving_tags` of this release, each with its template.
+fn moving_tags<'a>(access: &'a Access, target: &Target) -> Result<Vec<(&'a str, String)>> {
+    let templates = &access.config.moving_tags;
+    if templates.is_empty() || target.is_prerelease() {
+        return Ok(Vec::new());
+    }
+    if semver::Version::parse(&target.version).is_err() {
+        return Err(Error::Config(format!(
+            "release.moving_tags needs a version such as 1.2.3, not {}",
+            target.version
+        )));
+    }
+    templates
+        .iter()
+        .map(|t| Ok((t.as_str(), access.config.moving_tag(t, &target.version)?)))
+        .collect()
+}
+
+/// Let the moving tags follow this release, unless a newer one has them. Returns what
+/// to add to the message.
+async fn move_tags(access: &Access, target: &Target, moving: &[(&str, String)]) -> Result<String> {
+    if moving.is_empty() {
+        return Ok(String::new());
+    }
+    let (api, config) = (&access.api, &access.config);
+    let failed = |err: Error| {
+        Error::Publish(format!(
+            "{err}\n{} is public, but the tags in release.moving_tags may not follow it yet. Once \
+             the cause is fixed, repeat the command",
+            target.tag
+        ))
+    };
+    let this = semver::Version::parse(&target.version).ok();
+    let tags = api.tag_names().await.map_err(failed)?;
+    let newer: Vec<_> = tags
+        .iter()
+        .filter_map(|tag| config.version_of_tag(tag))
+        .filter(|version| {
+            let version = semver::Version::parse(version).ok();
+            version.is_some_and(|v| v.pre.is_empty() && Some(v) > this)
+        })
+        .collect();
+    let mut message = String::new();
+    for (template, name) in moving {
+        let mut has_newer = false;
+        for version in &newer {
+            has_newer |= config.moving_tag(template, version)? == *name;
+        }
+        if has_newer {
+            message += &format!("\nThe tag {name} stays at a newer release");
+            continue;
+        }
+        if api.tag_head(name).await.map_err(failed)?.as_deref() != Some(&target.commit) {
+            api.move_tag(name, &target.commit).await.map_err(failed)?;
+        }
+        message += &format!("\nThe tag {name} is at {}", target.tag);
+    }
+    Ok(message)
 }
 
 /// Once the tag exists, a ref that stays behind doesn't matter to anything.

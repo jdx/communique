@@ -75,10 +75,40 @@ release. The changelog has the entries of all commits.
   branch.
 - The version in `Cargo.toml` has to be the one of the last release, and its tag has to exist.
   Make the first release by hand.
-- It doesn't work in a workspace with several packages, or after a prerelease. Use a version
-  command there. For a single release, `--version-command` replaces the setting.
+- It doesn't work after a prerelease. Use a version command there. For a single release,
+  `--version-command` replaces the setting.
 - `tag` has to end with `{version}`. If another number comes before it, put a `v` between them, as in `py3.12-v{version}`.
 - It needs cargo.
+
+In a workspace, all crates get the version under `[workspace.package]`, so each of them needs
+`version.workspace = true`. Crates with `publish = false` can have a version of their own, and then
+their changes don't count. If one crate needs another with a `path` and a `version`, the version
+follows: `"=1.2.3"` becomes `"=1.3.0"`, while `"1"` stays until 2.0.0.
+
+### A version without a crate
+
+For a GitHub Action or anything else that isn't a crate, take the version from the last tag:
+
+```toml
+[release]
+version = "tag"
+version_files = ["package.json"]
+moving_tags = ["v{major}"]
+```
+
+Without a list of files that belong to the release, the types of the commits decide: `feat`, `fix`,
+`perf`, `revert`, `security` and everything breaking call for a release, and others such as `chore`
+and `ci` don't. The sizes are the ones in the table above.
+
+### More files with the version
+
+Both rules can do more than `Cargo.toml` and the changelog:
+
+- `version_files` names JSON files with `version` at their top, such as `package.json` and
+  `package-lock.json`, or files with nothing but the version. They must have the last version.
+- `after_version` is a shell command that runs once all of these files have the new version, for
+  example `"mise run render"` for the documentation of a command line. It finds the version in
+  `COMMUNIQUE_VERSION`. Like a version command, it only changes files and makes no commit.
 
 ### The version command
 
@@ -316,6 +346,13 @@ version can't be published twice.
 
 A version such as `1.3.0-beta.1` becomes a pre-release. For others, GitHub compares
 the versions, so a fix for an old version doesn't become the latest release.
+
+### Tags that move
+
+`moving_tags = ["v{major}"]` lets `v5` follow the releases 5.x. `release publish` moves these tags
+once the release is public. They only go forward: publishing 5.1.3 after 5.2.0, or repeating an old
+run, leaves `v5` where it is. Prereleases don't move them. A template without `{major}`, such as
+`"latest"`, follows the highest version of all.
 
 ## Finish it
 

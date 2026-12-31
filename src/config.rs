@@ -94,6 +94,9 @@ const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 #[release]
 #version = "cargo"  # communique sets the version of a crate, or a command does:
 #version_command = "./scripts/prepare-release"
+#version_files = ["package.json"]  # for "tag" and "cargo"
+#after_version = "mise run render"
+#moving_tags = ["v{major}"]
 #tag = "v{version}"
 #title = "chore: release {version}"
 #labels = []

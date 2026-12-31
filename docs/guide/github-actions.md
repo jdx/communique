@@ -542,6 +542,10 @@ default members of a workspace. If only some crates have a new version, name tho
 `packages: one two`. Keep the job for this alone, because the build scripts of all
 dependencies run in it.
 
+The checksums only fit crates that the same version of cargo packs. `release-crates` therefore
+adds a comment with its version, and `release-publish` installs that one with rustup if the
+runner has another by then. A nightly isn't named, so pin it in both jobs.
+
 `plan` is the job with [`release-commit`](#release-commit), and `test` stands for a job of
 your own that tests the commit. `stage` is the job from above. Pass checksums as job
 outputs, as here. A file that was replaced later is noticed that way.

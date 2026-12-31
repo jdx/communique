@@ -23,7 +23,8 @@ list() {
     exit 1
     ;;
   *)
-    printf '%s\n' "$2" >"$dir/$1"
+    # release-crates also names the version of cargo there.
+    { grep -v '^#' || true; } <<<"$2" >"$dir/$1"
     args+=("--$1" "$dir/$1")
     ;;
   esac

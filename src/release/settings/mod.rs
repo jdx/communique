@@ -447,6 +447,9 @@ fn read_release(section: &Section) -> Result<ReleaseRule> {
             ));
         }
     }
+    for tag in section.strs("moving_tags")?.iter().flatten() {
+        check_text(section, tag, &["major"])?;
+    }
     if let Some(title) = section.str("title")? {
         let known: Vec<_> = VERSION.iter().copied().filter(|v| *v != "commit").collect();
         check_text(section, &title, &known)?;

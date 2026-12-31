@@ -16,7 +16,7 @@ inputs:
 
 outputs:
   sums:
-    description: Checksums of the crates in the format of `sha256sum`, for the input `crates` of release-publish
+    description: Checksums of the crates in the format of `sha256sum`, for the input `crates` of release-publish. A comment names the version of cargo
     value: ${{ steps.pack.outputs.sums }}
 
 runs:

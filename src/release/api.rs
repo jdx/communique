@@ -455,6 +455,34 @@ impl GitHubClient {
         }
     }
 
+    /// The names of all tags.
+    pub async fn tag_names(&self) -> Result<Vec<String>> {
+        let tags = self.get_all("/tags", None).await?;
+        let names = tags.iter().filter_map(|tag| tag["name"].as_str());
+        Ok(names.map(String::from).collect())
+    }
+
+    /// Make a tag, or move the one there is.
+    pub async fn move_tag(&self, tag: &str, commit: &str) -> Result<()> {
+        let (method, path, payload) = if self.git_ref(&format!("tags/{tag}")).await?.is_some() {
+            let path = format!("/git/refs/tags/{}", encode_path(tag, true));
+            (Method::PATCH, path, json!({"sha": commit, "force": true}))
+        } else {
+            let payload = json!({"ref": format!("refs/tags/{tag}"), "sha": commit});
+            (Method::POST, "/git/refs".into(), payload)
+        };
+        let (status, body) = self.request(method, &path, Some(&payload)).await?;
+        // The first attempt may have worked although its answer got lost.
+        if status.is_success() || self.tag_head(tag).await?.as_deref() == Some(commit) {
+            return Ok(());
+        }
+        Err(failure(
+            &format!("could not move the tag {tag}"),
+            status,
+            &body,
+        ))
+    }
+
     /// The commit whose crates are going out as this version, if there is one.
     pub async fn publishing(&self, version: &str) -> Result<Option<String>> {
         let name = PUBLISHING.trim_start_matches("refs/");

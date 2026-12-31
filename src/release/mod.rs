@@ -72,6 +72,9 @@ pub struct ReleaseConfig {
     pub base: Option<String>,
     /// Release tag, with `{version}` as the placeholder.
     pub tag: Option<String>,
+    /// Tags such as `v{major}` that follow the newest release.
+    #[serde(default)]
+    pub moving_tags: Vec<String>,
     /// Commit and pull request title, with `{version}` as the placeholder.
     pub title: Option<String>,
     /// Labels for the release pull request.
@@ -127,6 +130,23 @@ impl ReleaseConfig {
                 self.tag_template()
             )));
         }
+        for template in &self.moving_tags {
+            let name = self.moving_tag(template, "1.2.3")?;
+            if name.is_empty()
+                || name.contains(['{', '}', ' ', '~', '^', ':', '?', '*', '[', '\\'])
+                || self.version_of_tag(&name).is_some()
+            {
+                return Err(Error::Config(format!(
+                    "release.moving_tags: '{template}' has to be a tag such as `{}`, and not one \
+                     of a release",
+                    if self.format.is_some() {
+                        "v{{ major }}"
+                    } else {
+                        "v{major}"
+                    }
+                )));
+            }
+        }
         if self.format.is_none() && self.condition.is_some() {
             return Err(Error::Config(
                 "release.if needs `format = 0` under [release]".into(),
@@ -161,6 +181,16 @@ impl ReleaseConfig {
 
     fn tag_for(&self, version: &str) -> String {
         self.tag_template().replace("{version}", version)
+    }
+
+    /// The name of one of the `moving_tags` for a version.
+    fn moving_tag(&self, template: &str, version: &str) -> Result<String> {
+        let values = settings::text::Values::version(version, "", "");
+        if self.format.is_some() {
+            return settings::text::render(template, &values)
+                .map_err(|(message, _)| Error::Config(format!("release.moving_tags: {message}")));
+        }
+        Ok(template.replace("{major}", values.get("major")))
     }
 
     fn title_for(&self, version: &str) -> Result<String> {
