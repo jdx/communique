@@ -93,7 +93,7 @@ pub struct Init {
 
 /// Work with changelog entries in pull request descriptions
 ///
-/// Neither command calls a model or needs a token.
+/// None of the commands calls a model or needs a token.
 #[derive(Debug, Args)]
 pub struct Changelog {
     #[usage(subcommand)]
@@ -103,6 +103,7 @@ pub struct Changelog {
 #[derive(Debug, Subcommands)]
 pub enum ChangelogCommand {
     Check(Box<ChangelogCheck>),
+    Preview(ChangelogPreview),
     /// Explain how to write a pull request description with changelog entries
     #[usage(effect = "read")]
     Guide,
@@ -132,6 +133,31 @@ pub struct ChangelogCheck {
     pub json: bool,
 }
 
+/// Show what the changelog of the next release says
+///
+/// Collects the entries from the commit messages since the last release. A change
+/// without an entry is listed with its title. Changes no file, and needs a clone with
+/// the full history.
+#[derive(Debug, Args)]
+#[usage(effect = "read")]
+pub struct ChangelogPreview {
+    /// Release to show instead of the next one, as a tag or another git reference (default: HEAD)
+    #[usage(arg)]
+    pub to: Option<String>,
+
+    /// Release before it, as a tag or another git reference (default: the last one that it contains)
+    #[usage(long)]
+    pub from: Option<String>,
+
+    /// List the changes that are left out, and why
+    #[usage(long)]
+    pub explain: bool,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+}
+
 /// Make a release on its own branch and merge it back afterwards
 ///
 /// None of the commands calls a model. `start` and `finish` need GITHUB_TOKEN and only support GitHub.
@@ -148,6 +174,7 @@ pub enum ReleaseCommand {
     Finish(Box<ReleaseFinish>),
     Plan(Box<ReleasePlan>),
     Compare(Box<ReleaseCompare>),
+    Sign(Box<ReleaseSign>),
 }
 
 /// Start a release: push its branch and open the pull request
@@ -166,6 +193,10 @@ pub struct ReleaseStart {
     /// Replace an unpublished release even if none of its checks failed
     #[usage(long, effect = "destructive")]
     pub replace: bool,
+
+    /// Do nothing unless a release is due, by release.every and release.types in communique.toml
+    #[usage(long)]
+    pub if_due: bool,
 
     /// Run the version command and show the result without pushing anything
     #[usage(long, short = 'n')]
@@ -253,6 +284,14 @@ pub struct ReleaseFinish {
     #[usage(long)]
     pub tested_commit: Option<String>,
 
+    /// Wait until the checks that the base branch requires have finished on the pull request
+    #[usage(long)]
+    pub wait: bool,
+
+    /// Give up waiting after this many minutes
+    #[usage(long, default = "30")]
+    pub wait_minutes: u64,
+
     /// Check the release and look for conflicts without merging
     #[usage(long, short = 'n')]
     pub dry_run: bool,
@@ -300,6 +339,51 @@ pub struct ReleaseCompare {
     /// GitHub owner/repo (auto-detected from git remote)
     #[usage(long)]
     pub repo: Option<String>,
+}
+
+/// Sign the macOS programs in finished archives and have Apple check them
+///
+/// Only works on a Mac. Replaces each archive with one where the named programs are
+/// signed and nothing else is different. If anything fails, all archives stay as
+/// they were.
+///
+/// The keys come from the environment: APPLE_CERTIFICATE (a .p12 file as base64),
+/// APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY (a .p8 file, as text or base64),
+/// APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ReleaseSign {
+    /// Archives to sign, .tar.gz or .tgz
+    #[usage(arg)]
+    pub archives: Vec<PathBuf>,
+
+    /// Program to sign, by name or by its path in the archive (repeatable). Every archive must have it
+    #[usage(long)]
+    pub bin: Vec<String>,
+
+    /// Name of the certificate, or its SHA-1 fingerprint
+    #[usage(long)]
+    pub identity: String,
+
+    /// Name inside the signature, such as `com.example.{{ bin_name }}`
+    #[usage(long)]
+    pub identifier: String,
+
+    /// Plist file with entitlements for the programs
+    #[usage(long)]
+    pub entitlements: Option<PathBuf>,
+
+    /// Only sign, without Apple's check. macOS blocks such programs after a download with a browser
+    #[usage(long)]
+    pub no_notarize: bool,
+
+    /// How long to wait for Apple's check, such as 45m
+    #[usage(long, default = "30m")]
+    pub timeout: String,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
 }
 
 #[derive(Subcommands)]

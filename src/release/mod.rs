@@ -1,13 +1,15 @@
 //! Releases on a branch of their own.
 //!
 //! `release start` cuts `release/<version>` from a fixed commit of the base
-//! branch, `release publish` makes it public, and `release finish` merges it
-//! back. None of them calls a model.
+//! branch, `release sign` signs the macOS programs in the finished archives,
+//! `release publish` makes it public, and `release finish` merges it back. No
+//! command calls a model.
 
 mod api;
 mod compare;
 mod crates;
 mod draft;
+mod due;
 mod files;
 mod finish;
 mod local;
@@ -15,6 +17,7 @@ pub mod plan;
 mod publish;
 mod repo;
 pub mod settings;
+mod sign;
 mod start;
 
 use std::path::{Path, PathBuf};
@@ -32,6 +35,7 @@ use repo::ReleaseRepo;
 pub use files::list_option;
 pub use finish::{FinishOptions, finish};
 pub use publish::{PublishOptions, publish};
+pub use sign::{SignOptions, sign};
 pub use start::{StartOptions, start};
 
 /// Release branches are named `release/<version>`.
@@ -45,10 +49,6 @@ const SOURCE_TRAILER: &str = "Release-source";
 pub struct ReleaseConfig {
     /// Version of the format of everything below. See `settings`.
     pub format: Option<i64>,
-    /// Shortest time between two scheduled releases.
-    pub every: Option<String>,
-    /// Commit types that make a scheduled release worthwhile.
-    pub types: Option<Vec<String>>,
     /// Condition instead of `every` and `types`.
     #[serde(rename = "if")]
     pub condition: Option<String>,
@@ -65,6 +65,10 @@ pub struct ReleaseConfig {
     pub labels: Vec<String>,
     /// Checks a base commit must have passed, instead of the branch's required checks.
     pub checks: Option<Vec<String>>,
+    /// Shortest time between two scheduled releases, such as `7d`.
+    pub every: Option<String>,
+    /// A scheduled release needs at least one commit of these types.
+    pub types: Option<Vec<String>>,
 }
 
 impl ReleaseConfig {
@@ -72,18 +76,6 @@ impl ReleaseConfig {
         if self.format.is_none() && self.condition.is_some() {
             return Err(Error::Config(
                 "release.if needs `format = 0` under [release]".into(),
-            ));
-        }
-        if let Some(every) = &self.every
-            && !settings::is_time(every, "hdw")
-        {
-            return Err(Error::Config(format!(
-                "release.every must be a number of hours, days or weeks, such as \"7d\", got '{every}'"
-            )));
-        }
-        if self.types.as_ref().is_some_and(Vec::is_empty) {
-            return Err(Error::Config(
-                "release.types must name at least one type of commit".into(),
             ));
         }
         for (key, value) in [("tag", &self.tag), ("title", &self.title)] {
@@ -101,6 +93,14 @@ impl ReleaseConfig {
             && title.contains('\n')
         {
             return Err(Error::Config("release.title must be a single line".into()));
+        }
+        if let Some(every) = &self.every {
+            due::parse_every(every)?;
+        }
+        if self.types.as_ref().is_some_and(Vec::is_empty) {
+            return Err(Error::Config(
+                "release.types must name at least one type of commit".into(),
+            ));
         }
         Ok(())
     }
@@ -173,6 +173,8 @@ pub enum Status {
     Exists,
     /// There is nothing to release or to merge back.
     Nothing,
+    /// A scheduled release isn't due yet.
+    NotDue,
     /// The release was merged back.
     Merged,
     /// The release had been merged back before.
@@ -425,6 +427,16 @@ impl Context {
             repo: ReleaseRepo::new(root, token),
             base,
         })
+    }
+
+    /// The checks named in the configuration.
+    fn configured_checks(&self) -> Option<Vec<api::Check>> {
+        let names = self.config.checks.as_ref()?;
+        let checks = names.iter().map(|name| api::Check {
+            name: name.clone(),
+            app: None,
+        });
+        Some(checks.collect())
     }
 
     /// Published releases that aren't part of the base branch yet.

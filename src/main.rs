@@ -75,7 +75,7 @@ async fn main() -> ExitCode {
             workflow::publish_draft(&draft, dry_run, cli.config.as_deref()).await
         }
         Command::Init(init_args) => init(init_args.force),
-        Command::Changelog(args) => changelog(args.command),
+        Command::Changelog(args) => changelog(args.command, cli.config.as_deref()),
         Command::Release(args) => release(args.command, cli.config.as_deref()).await,
         Command::Generate(g) => {
             generate::run(generate::GenerateOptions {
@@ -137,6 +137,7 @@ async fn release(
             let options = release::StartOptions {
                 version_command: args.version_command,
                 replace: args.replace,
+                if_due: args.if_due,
                 dry_run: args.dry_run,
             };
             (release::start(&ctx, &options).await?, args.json)
@@ -162,15 +163,35 @@ async fn release(
             let options = release::FinishOptions {
                 version: args.version,
                 tested_commit: args.tested_commit,
+                wait: args
+                    .wait
+                    .then(|| std::time::Duration::from_secs(args.wait_minutes.saturating_mul(60))),
                 dry_run: args.dry_run,
             };
             (release::finish(&ctx, &options).await?, args.json)
+        }
+        cli::ReleaseCommand::Sign(args) => {
+            let options = release::SignOptions {
+                archives: args.archives,
+                bins: args.bin,
+                identity: args.identity,
+                identifier: args.identifier,
+                entitlements: args.entitlements,
+                notarize: !args.no_notarize,
+                timeout: args.timeout,
+            };
+            return Ok(release::sign(&options).await?.print(args.json)?);
         }
     };
     Ok(outcome.print(json)?)
 }
 
-fn changelog(command: cli::ChangelogCommand) -> jdx_err::Result<()> {
+fn changelog(
+    command: cli::ChangelogCommand,
+    config: Option<&std::path::Path>,
+) -> jdx_err::Result<()> {
+    use jdx_err::IntoDiagnostic;
+
     match command {
         cli::ChangelogCommand::Check(args) => {
             let event = std::env::var_os("GITHUB_EVENT_PATH")
@@ -185,6 +206,24 @@ fn changelog(command: cli::ChangelogCommand) -> jdx_err::Result<()> {
             if report.status == changelog::Status::Failed {
                 return Err(jdx_err::err!("the changelog check failed"));
             }
+        }
+        cli::ChangelogCommand::Preview(args) => {
+            let root = git::repo_root()?;
+            let config = match config {
+                Some(path) => Config::load_from(path).into_diagnostic()?,
+                None => Config::load(&root).into_diagnostic()?,
+            };
+            let defaults = config.and_then(|c| c.defaults).unwrap_or_default();
+            let settings = forge::RepoSettings {
+                repo: defaults.repo,
+                forge: defaults.forge,
+                forge_url: defaults.forge_url,
+                remote_url: git::remote_url(&root),
+            };
+            // Without a repository on a forge, the changelog just has no links.
+            let repo = forge::resolve_repo(settings, |name| std::env::var(name).ok()).ok();
+            let preview = changelog::preview(&root, args.to.as_deref(), args.from.as_deref())?;
+            preview.print(repo.as_ref(), args.explain, args.json)?;
         }
         cli::ChangelogCommand::Guide => print!("{}", changelog::guide()),
     }

@@ -101,7 +101,7 @@ cmd changelog help="Work with changelog entries in pull request descriptions" su
     long_help #"""
 Work with changelog entries in pull request descriptions
 
-Neither command calls a model or needs a token.
+None of the commands calls a model or needs a token.
 """#
     flag "-h --help" help="Print help" action=help builtin=#true
     cmd check help="Check the `## Changelog` section of a pull request description" effect=read {
@@ -117,6 +117,20 @@ Needs a clone with the full history. In GitHub Actions it reads the pull request
         flag --json help="Print the result as JSON"
         flag "-h --help" help="Print help" action=help builtin=#true
         arg "[DESCRIPTION]" help="File with the description, or - for standard input (default: the pull request of the GitHub Actions run)"
+    }
+    cmd preview help="Show what the changelog of the next release says" effect=read {
+        long_help #"""
+Show what the changelog of the next release says
+
+Collects the entries from the commit messages since the last release. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.
+"""#
+        flag --from help="Release before it, as a tag or another git reference (default: the last one that it contains)" {
+            arg <FROM>
+        }
+        flag --explain help="List the changes that are left out, and why"
+        flag --json help="Print the result as JSON"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg "[TO]" help="Release to show instead of the next one, as a tag or another git reference (default: HEAD)"
     }
     cmd guide help="Explain how to write a pull request description with changelog entries" effect=read {
         flag "-h --help" help="Print help" action=help builtin=#true
@@ -139,6 +153,7 @@ Takes the newest commit of the base branch that passed its checks, runs the repo
             arg <VERSION_COMMAND>
         }
         flag --replace help="Replace an unpublished release even if none of its checks failed" effect=destructive
+        flag --if-due help="Do nothing unless a release is due, by release.every and release.types in communique.toml"
         flag "-n --dry-run" help="Run the version command and show the result without pushing anything"
         flag --json help="Print the result as JSON"
         flag --repo help="GitHub owner/repo (auto-detected from git remote)" {
@@ -189,6 +204,10 @@ Checks that the release tag points to the release commit. On a conflict it merge
         flag --tested-commit help="Full hash of the commit whose checks passed; refuse if the release branch is at another one" {
             arg <TESTED_COMMIT>
         }
+        flag --wait help="Wait until the checks that the base branch requires have finished on the pull request"
+        flag --wait-minutes help="Give up waiting after this many minutes" default="30" {
+            arg <WAIT_MINUTES>
+        }
         flag "-n --dry-run" help="Check the release and look for conflicts without merging"
         flag --json help="Print the result as JSON"
         flag --repo help="GitHub owner/repo (auto-detected from git remote)" {
@@ -219,6 +238,34 @@ Only reads. GITHUB_TOKEN is optional for public repositories.
         }
         flag "-h --help" help="Print help" action=help builtin=#true
         arg <VERSION> help="Version or tag of the earlier release"
+    }
+    cmd sign help="Sign the macOS programs in finished archives and have Apple check them" effect=write {
+        long_help #"""
+Sign the macOS programs in finished archives and have Apple check them
+
+Only works on a Mac. Replaces each archive with one where the named programs are signed and nothing else is different. If anything fails, all archives stay as they were.
+
+The keys come from the environment: APPLE_CERTIFICATE (a .p12 file as base64), APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY (a .p8 file, as text or base64), APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER.
+"""#
+        flag --bin help="Program to sign, by name or by its path in the archive (repeatable). Every archive must have it" var=#true {
+            arg <BIN>
+        }
+        flag --identity help="Name of the certificate, or its SHA-1 fingerprint" required=#true {
+            arg <IDENTITY>
+        }
+        flag --identifier help="Name inside the signature, such as `com.example.{{ bin_name }}`" required=#true {
+            arg <IDENTIFIER>
+        }
+        flag --entitlements help="Plist file with entitlements for the programs" {
+            arg <ENTITLEMENTS>
+        }
+        flag --no-notarize help="Only sign, without Apple's check. macOS blocks such programs after a download with a browser"
+        flag --timeout help="How long to wait for Apple's check, such as 45m" default="30m" {
+            arg <TIMEOUT>
+        }
+        flag --json help="Print the result as JSON"
+        flag "-h --help" help="Print help" action=help builtin=#true
+        arg "[ARCHIVES]..." help="Archives to sign, .tar.gz or .tgz"
     }
 }
 cmd init help="Generate a communique.toml config file in the repo root" effect=write {

@@ -1,5 +1,7 @@
 //! What git knows about releases.
 
+use std::cmp::Reverse;
+use std::collections::HashSet;
 use std::io::Write;
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
@@ -86,6 +88,168 @@ pub fn changed_files(root: &Path, base: &str, head: &str) -> Result<Vec<String>>
         .collect())
 }
 
+#[derive(Debug)]
+pub struct Commit {
+    pub sha: String,
+    pub is_merge: bool,
+    pub message: String,
+}
+
+fn log(root: &Path, args: &[&str]) -> Result<Vec<Commit>> {
+    let mut all = vec!["log", "-z", "--format=%H%n%P%n%B"];
+    all.extend(args);
+    Ok(git(root, &all, None)?
+        .split('\0')
+        .filter_map(|commit| {
+            let mut lines = commit.splitn(3, '\n');
+            Some(Commit {
+                sha: lines.next().filter(|sha| !sha.is_empty())?.into(),
+                is_merge: lines.next()?.contains(' '),
+                message: lines.next()?.into(),
+            })
+        })
+        .collect())
+}
+
+/// The commits of `head` that `base` doesn't have. A commit comes before its parents.
+pub fn commits(root: &Path, base: Option<&str>, head: &str) -> Result<Vec<Commit>> {
+    let without = base.map(|base| format!("^{base}"));
+    let mut args = vec!["--topo-order", head];
+    args.extend(without.as_deref());
+    args.push("--");
+    log(root, &args)
+}
+
+/// The commits up to `head` with a line that matches `pattern`.
+pub fn commits_with_line(root: &Path, head: &str, pattern: &str) -> Result<Vec<Commit>> {
+    let pattern = format!("--grep={pattern}");
+    log(root, &["-E", "-i", &pattern, head, "--"])
+}
+
+/// The commits that a merge brought into one of its parents, which is the first one
+/// unless `parent` names another.
+pub fn merged_commits(root: &Path, merge: &str, parent: Option<&str>) -> Result<HashSet<String>> {
+    let parents = git(root, &["rev-parse", &format!("{merge}^@")], None)?;
+    let named = parent.and_then(|parent| parents.lines().find(|p| p.starts_with(parent)));
+    let without = format!("^{}", named.or(parents.lines().next()).unwrap_or(merge));
+    let commits = git(root, &["rev-list", merge, &without, "--"], None)?;
+    Ok(commits.lines().map(String::from).collect())
+}
+
+/// The files that a commit changed. A merge has none.
+pub fn commit_files(root: &Path, commit: &str) -> Result<Vec<String>> {
+    let args = [
+        "diff-tree",
+        "--root",
+        "--no-commit-id",
+        "--no-renames",
+        "--name-only",
+        "-r",
+        "-z",
+        commit,
+        "--",
+    ];
+    Ok(git(root, &args, None)?
+        .split('\0')
+        .filter(|file| !file.is_empty())
+        .map(String::from)
+        .collect())
+}
+
+pub fn commit_date(root: &Path, commit: &str) -> Result<String> {
+    let args = ["show", "--no-patch", "--format=%cs", commit, "--"];
+    Ok(git(root, &args, None)?.trim().into())
+}
+
+pub fn is_tag(root: &Path, name: &str) -> bool {
+    // `rev-parse` would also accept `v1.0.0~1`.
+    let tag = format!("refs/tags/{name}");
+    git(root, &["show-ref", "--verify", "--quiet", "--", &tag], None).is_ok()
+}
+
+/// The version at the end of a release's tag, without a `v`.
+pub fn version(tag: &str) -> Option<&str> {
+    split_tag(tag).map(|(_, version)| version)
+}
+
+/// The name in front of the version, and the version.
+fn split_tag(tag: &str) -> Option<(&str, &str)> {
+    if !is_version_tag(tag) {
+        return None;
+    }
+    let end = BUILD.find(tag).map_or(tag.len(), |m| m.start() + 1);
+    let start = tag[..end]
+        .rfind(|c: char| !c.is_ascii_digit() && c != '.')
+        .map_or(0, |i| i + tag[i..].chars().next().map_or(1, char::len_utf8));
+    let name = &tag[..start];
+    Some((name.strip_suffix('v').unwrap_or(name), &tag[start..]))
+}
+
+/// The parts of a version, to compare it with another one.
+pub fn numbers(version: &str) -> Vec<u64> {
+    let version = version.trim_start_matches('v');
+    // A finished release comes after its prereleases.
+    let version = version.split(['-', '+']).next().unwrap_or_default();
+    let mut numbers: Vec<u64> = version
+        .split(|c: char| !c.is_ascii_digit())
+        .map_while(|part| part.parse().ok())
+        .collect();
+    // 3.0 and 3.0.0 are the same version.
+    while numbers.last() == Some(&0) {
+        numbers.pop();
+    }
+    numbers
+}
+
+/// The last release that `head` contains. It belongs to the same program as `tag`.
+/// Without a tag, it's the one whose tags have no name in front, if there is one.
+pub fn release_before(root: &Path, head: &str, tag: Option<&str>) -> Result<Option<String>> {
+    let args = ["tag", "--merged", head, "--no-contains", head];
+    let mut args = args.to_vec();
+    if tag.is_none() {
+        // A release of `head` itself leaves nothing for the next one.
+        args.truncate(3);
+    }
+    let tags = git(root, &args, None)?;
+    let mut releases = releases(&tags);
+    // `git tag --sort` compares the whole tag, so `v1.0.0` would come after `1.1.0`.
+    releases.sort_by_cached_key(|(_, tag)| Reverse(version(tag).map(numbers)));
+    let find = |name: &str| releases.iter().find(|(n, _)| *n == name);
+    if let Some((name, _)) = tag.and_then(split_tag) {
+        return Ok(find(name).map(|(_, tag)| tag.to_string()));
+    }
+    if let Some((_, tag)) = find("") {
+        return Ok(Some(tag.to_string()));
+    }
+    let Some((name, tag)) = releases.first() else {
+        return Ok(None);
+    };
+    if releases.iter().any(|(other, _)| other != name) {
+        return Err(Error::Git(
+            "the releases of this repository have different names, so it isn't clear which one \
+             was the last. Name its tag with `--from`"
+                .into(),
+        ));
+    }
+    Ok(Some(tag.to_string()))
+}
+
+/// The release whose tag is on this commit, if that is clear.
+pub fn release_at(root: &Path, commit: &str) -> Result<Option<String>> {
+    let tags = git(root, &["tag", "--points-at", commit], None)?;
+    let releases = releases(&tags);
+    let unnamed = releases.iter().find(|(name, _)| name.is_empty());
+    let only = releases.first().filter(|_| releases.len() == 1);
+    Ok(unnamed.or(only).map(|(_, tag)| tag.to_string()))
+}
+
+/// The tags that are releases, each with the name in front of its version.
+fn releases(tags: &str) -> Vec<(&str, &str)> {
+    tags.lines()
+        .filter_map(|tag| Some((split_tag(tag)?.0, tag)))
+        .collect()
+}
+
 fn version_tags(tags: &str) -> String {
     tags.lines()
         .filter(|tag| is_version_tag(tag))
@@ -93,10 +257,10 @@ fn version_tags(tags: &str) -> String {
         .collect()
 }
 
-fn full_history(root: &Path) -> Result<()> {
+pub fn full_history(root: &Path) -> Result<()> {
     if crate::git::is_shallow(root)? {
         return Err(Error::Git(
-            "this check needs the full history and this is a shallow clone. \
+            "this needs the full history and this is a shallow clone. \
              In GitHub Actions, set `fetch-depth: 0` on actions/checkout"
                 .into(),
         ));
@@ -136,7 +300,7 @@ fn git(root: &Path, args: &[&str], input: Option<&str>) -> Result<String> {
 
 #[cfg(test)]
 mod tests {
-    use super::is_version_tag;
+    use super::{is_version_tag, split_tag};
 
     #[test]
     fn only_finished_versions_are_releases() {
@@ -166,5 +330,20 @@ mod tests {
         ] {
             assert!(!is_version_tag(tag), "{tag}");
         }
+    }
+
+    #[test]
+    fn a_tag_has_a_name_and_a_version() {
+        for (tag, name, version) in [
+            ("v1.2.3", "", "1.2.3"),
+            ("1.2", "", "1.2"),
+            ("cli/v1.2.3", "cli/", "1.2.3"),
+            ("vfox-2026.12.1", "vfox-", "2026.12.1"),
+            ("python3.12-v1.2.3", "python3.12-", "1.2.3"),
+            ("v1.0.0+build.5", "", "1.0.0+build.5"),
+        ] {
+            assert_eq!(split_tag(tag), Some((name, version)), "{tag}");
+        }
+        assert_eq!(split_tag("v2.0.0-beta.1"), None);
     }
 }

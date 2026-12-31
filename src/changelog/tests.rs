@@ -158,6 +158,8 @@ fn a_revert_needs_an_entry_only_after_a_release() {
         format!("This reverts commit {unreleased}."),
     ] {
         assert_report(&run(&repo, title, &body), Status::Ok, "never released");
+        let reapply = "Reapply \"feat: something\"";
+        assert_report(&run(&repo, reapply, &body), Status::Ok, "never released");
     }
     for body in [
         "Reverts jdx/example#1".to_string(),
@@ -312,4 +314,21 @@ fn a_shallow_clone_is_an_error() {
 #[test]
 fn the_guide_has_no_metadata() {
     assert!(guide().starts_with("# Pull request descriptions"));
+}
+
+#[test]
+fn entries_after_an_unindented_code_block_are_not_lost() {
+    let code = |indent: &str| {
+        format!(
+            "## Changelog\n\n- Changed: x\n  Upgrade: y\n\n{indent}```sh\n{indent}z\n{indent}```\n\n\
+             - Added: w\n"
+        )
+    };
+    let repo = repo();
+    assert_report(
+        &run(&repo, "feat: x", &code("")),
+        Status::Failed,
+        "This entry isn't read",
+    );
+    assert_eq!(run(&repo, "feat: x", &code("  ")).entries.len(), 2);
 }
