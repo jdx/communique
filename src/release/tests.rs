@@ -509,6 +509,22 @@ async fn an_unmerged_release_is_found_when_its_tag_is_on_a_later_commit() {
 }
 
 #[tokio::test]
+async fn naming_a_release_that_main_was_fast_forwarded_to_is_no_error() {
+    let f = Fixture::new().await;
+    let release = f.published().await;
+    let work = f.work();
+    git(&work, &["fetch", "-q", "origin"]);
+    git(&work, &["merge", "-q", "--ff-only", &release]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let opts = FinishOptions {
+        version: Some("1.1.0".into()),
+        ..Default::default()
+    };
+    let outcome = finish(&f.context().await, &opts).await.unwrap();
+    assert_eq!(outcome.status, Status::AlreadyMerged);
+}
+
+#[tokio::test]
 async fn start_refuses_a_version_whose_tag_exists() {
     let f = Fixture::new().await;
     let source = f.merge("a.txt", "a");

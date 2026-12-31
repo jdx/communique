@@ -245,18 +245,26 @@ impl ReleaseRepo {
     /// The base commit a release commit was made from. `None` unless the commit
     /// has a single parent and names exactly that one in its trailer.
     pub fn release_source(&self, commit: &str) -> Result<Option<String>> {
-        let out = self.read(&[
-            "show",
-            "--no-patch",
-            &format!("--format=%P%x1f%(trailers:key={SOURCE_TRAILER},valueonly)"),
-            commit,
-        ])?;
-        let (parents, recorded) = out.split_once('\x1f').unwrap_or_default();
-        let (parents, recorded) = (parents.trim(), recorded.trim());
-        Ok(
-            (!parents.is_empty() && !parents.contains(' ') && parents == recorded)
-                .then(|| parents.to_string()),
-        )
+        let releases = self.release_commits(&["--max-count=1", commit])?;
+        Ok(releases.into_iter().next().map(|(_, source)| source))
+    }
+
+    /// The release commits that `git log` finds, with the commits they were made
+    /// from.
+    fn release_commits(&self, args: &[&str]) -> Result<Vec<(String, String)>> {
+        let format = format!("--format=%H%x1f%P%x1f%(trailers:key={SOURCE_TRAILER},valueonly)%x1e");
+        let mut all = vec!["log", "--no-show-signature", &format];
+        all.extend(args);
+        let out = self.read(&all)?;
+        Ok(out
+            .split('\x1e')
+            .filter_map(|entry| {
+                let mut fields = entry.split('\x1f').map(str::trim);
+                let (commit, parents, recorded) = (fields.next()?, fields.next()?, fields.next()?);
+                (!parents.is_empty() && !parents.contains(' ') && parents == recorded)
+                    .then(|| (commit.to_string(), parents.to_string()))
+            })
+            .collect())
     }
 
     /// The base commit that a published commit was released from. The release
@@ -265,6 +273,12 @@ impl ReleaseRepo {
     /// of the commits next to `base` was made by `release start`.
     pub fn published_source(&self, commit: &str, base: &str) -> Result<Option<String>> {
         let base = self.base_ref(base);
+        // The usual case, also when the base was fast-forwarded to the release.
+        if let Some(source) = self.release_source(commit)?
+            && self.is_ancestor(&source, &base)?
+        {
+            return Ok(Some(source));
+        }
         // Once merged back, all of them are part of the base. Then only the
         // base branch's own commits tell where the release branch began.
         let own: HashSet<String> = if self.is_ancestor(commit, &base)? {
@@ -273,20 +287,22 @@ impl ReleaseRepo {
         } else {
             HashSet::new()
         };
-        let mut args = vec!["rev-list", "--first-parent", commit];
+        if own.contains(commit) {
+            return Ok(None);
+        }
+        // One call for all of them: a maintenance branch can have a long history.
+        let grep = format!("--grep=^{SOURCE_TRAILER}: ");
         let not_base = format!("^{base}");
+        let mut args = vec!["--first-parent", grep.as_str(), commit];
         if own.is_empty() {
             args.push(&not_base);
         }
-        for commit in self.read(&args)?.lines() {
-            if own.contains(commit) {
+        for (release, source) in self.release_commits(&args)? {
+            if own.contains(&release) {
                 break;
             }
             // A later commit may name its own parent, which isn't in the base.
-            if let Some(source) = self.release_source(commit)?
-                && (own.is_empty() || own.contains(&source))
-                && self.is_ancestor(&source, &base)?
-            {
+            if (own.is_empty() || own.contains(&source)) && self.is_ancestor(&source, &base)? {
                 return Ok(Some(source));
             }
         }
