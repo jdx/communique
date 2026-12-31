@@ -148,7 +148,7 @@
 
   const choose = document.getElementById("choose");
   if (choose) {
-    const MOST = 50;
+    const MOST = 50, FULL = /^[\w-]+\/[\w.-]+$/;
     const box = choose.querySelector("input"), list = document.getElementById("matches");
     const names = all("#names option").map((option) => option.value);
     const text = said.textContent;
@@ -181,7 +181,7 @@
       // A complete name can be one that was added since. The site has just looked for the one
       // that it filled in itself.
       const typed = box.value.trim();
-      const look = /^[\w-]+\/[\w.-]+$/.test(typed) && typed !== box.defaultValue && !names.some((name) => name.toLowerCase() === part);
+      const look = FULL.test(typed) && typed !== box.defaultValue && !names.some((name) => name.toLowerCase() === part);
       if (look) options.unshift([typed, "Look for ", make("mark", "", typed), " on GitHub"]);
       list.replaceChildren(...options.map(([name, ...content], i) => {
         const option = make("li", "path", ...content);
@@ -213,7 +213,10 @@
     });
     choose.addEventListener("submit", (event) => {
       event.preventDefault();
+      const typed = box.value.trim();
       if (active >= 0) go(list.children[active].dataset.name);
+      // The list was closed, or the site has looked for this name before.
+      else if (FULL.test(typed)) go(typed);
       else say("No repository has this in its name. Nothing was changed.", true);
     });
     // Going back can bring a name along.
