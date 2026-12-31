@@ -190,6 +190,8 @@ pub fn touched(
         "log",
         "--stdin",
         "--topo-order",
+        // A branch that added and deleted a file counts too, even if nothing is left of it.
+        "--full-history",
         "--no-renames",
         // For a merge, this only has what none of its parents has.
         "-c",

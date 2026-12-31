@@ -599,3 +599,33 @@ fn an_announcement_belongs_to_who_added_the_file_first() {
         run(&repo, &["reset", "-q", "--hard", "HEAD~1"]);
     }
 }
+
+/// Git's usual history leaves out a branch whose files look as if nothing happened.
+#[test]
+fn a_release_branch_can_add_and_use_a_file() {
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.1.0\n";
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    run(&repo, &["checkout", "-q", "-b", "release"]);
+    repo.write_file("changes/topic.md", text);
+    commit(&repo, "feat: b (#2)");
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    repo.commit("chore: release v1.1.0");
+    run(&repo, &["checkout", "-q", "-"]);
+    repo.write_file("other.txt", "c");
+    repo.commit("ci: c (#3)");
+    let message = "chore: merge v1.1.0";
+    run(&repo, &["merge", "-q", "--no-ff", "-m", message, "release"]);
+    repo.tag("v1.1.0");
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    let release = release.markdown(None);
+    assert!(
+        release.contains("Removal planned for 1.1.0. (#2)"),
+        "{release}"
+    );
+    assert_eq!(body(&release), body(&written.section));
+    commit(&repo, "ci: later");
+    let next = preview(repo.path(), None, None).unwrap();
+    let due: Vec<u64> = next.removals_due.iter().map(|r| r.change).collect();
+    assert_eq!(due, [2]);
+}
