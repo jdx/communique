@@ -139,6 +139,16 @@ impl Cargo {
     /// The crates that crates.io doesn't have yet. A version that it has with
     /// other content is an error, because a version can't be published twice.
     pub async fn missing(&self, crates: &[Crate]) -> Result<Vec<Crate>> {
+        let (missing, different) = self.compare(crates).await?;
+        if !different.is_empty() {
+            return Err(conflict(&different));
+        }
+        Ok(missing)
+    }
+
+    /// The crates that crates.io doesn't have, and a line for each one that it
+    /// has with other content.
+    async fn compare(&self, crates: &[Crate]) -> Result<(Vec<Crate>, Vec<String>)> {
         let mut missing = Vec::new();
         let mut different = Vec::new();
         for krate in crates {
@@ -151,15 +161,7 @@ impl Cargo {
                 )),
             }
         }
-        if !different.is_empty() {
-            return Err(Error::Config(format!(
-                "crates.io already has other crates under these versions:\n  {}\n\
-                 A version can't be published twice. List only crates whose version is new in \
-                 this release, or make a release with a new version",
-                different.join("\n  ")
-            )));
-        }
-        Ok(missing)
+        Ok((missing, different))
     }
 
     /// Checksum of a crate on crates.io, or `None` if it isn't there.
@@ -246,13 +248,28 @@ impl Cargo {
 
         // What counts is what crates.io has now. An upload can go through
         // although cargo fails, and the other way round.
-        let mut missing = self.missing(crates).await?;
-        for _ in 1..LOOKUPS {
+        let mut missing = crates.to_vec();
+        for attempt in 0..LOOKUPS {
+            if attempt > 0 {
+                tokio::time::sleep(self.lookup_delay).await;
+            }
+            let different;
+            (missing, different) = self.compare(&missing).await.map_err(|err| {
+                Error::Config(format!(
+                    "{}. It is unknown which of the crates are public, because the lookup \
+                     failed: {err}",
+                    match &result {
+                        Err(err) => err.to_string(),
+                        Ok(()) => "cargo publish succeeded".into(),
+                    }
+                ))
+            })?;
+            if !different.is_empty() {
+                return Err(conflict(&different));
+            }
             if missing.is_empty() || result.is_err() {
                 break;
             }
-            tokio::time::sleep(self.lookup_delay).await;
-            missing = self.missing(&missing).await?;
         }
         if missing.is_empty() {
             if let Err(err) = result {
@@ -266,7 +283,7 @@ impl Cargo {
             .cloned()
             .collect();
         Err(Error::Config(format!(
-            "{}. Missing on crates.io: {}.{} Repeat the command to go on from here",
+            "{}. Missing on crates.io: {}.{}",
             match result {
                 Err(err) => err.to_string(),
                 Ok(()) => "cargo publish finished, but not all crates arrived".into(),
@@ -285,6 +302,15 @@ fn select(command: &mut Command, crates: &[Crate]) {
     for krate in crates {
         command.arg("--package").arg(&krate.name);
     }
+}
+
+fn conflict(different: &[String]) -> Error {
+    Error::Config(format!(
+        "crates.io already has other crates under these versions:\n  {}\n\
+         A version can't be published twice. List only crates whose version is new in \
+         this release, or make a release with a new version",
+        different.join("\n  ")
+    ))
 }
 
 fn cannot_run(err: std::io::Error) -> Error {

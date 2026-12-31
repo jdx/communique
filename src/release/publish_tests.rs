@@ -52,6 +52,10 @@ pub(super) struct State {
     cut_the_answer: bool,
     /// Refuses to publish the release and to show it afterwards.
     refuse_everything: bool,
+    /// Can't be asked anymore once a crate is out.
+    crates_io_breaks: bool,
+    /// The tag can't be read once the release is public.
+    hide_the_tag: bool,
     /// Makes the draft, but answers with an error.
     pub(super) lose_the_new_draft: bool,
     /// Something else makes a draft with the same tag right after ours.
@@ -78,7 +82,8 @@ impl Respond for Responder {
         let method = request.method.as_str();
         let missing = || answer(404, json!({"message": "Not Found"}));
         if let Some(krate) = path.strip_prefix("/api/v1/crates/") {
-            if state.crates_io_is_down {
+            let one_is_out = self.registry.join("one-1.1.0").exists();
+            if state.crates_io_is_down || state.crates_io_breaks && one_is_out {
                 return answer(403, json!({}));
             }
             return match std::fs::read_to_string(self.registry.join(krate.replace('/', "-"))) {
@@ -105,6 +110,9 @@ impl Respond for Responder {
             .or_else(|| path.strip_prefix("/commits/refs%2Ftags%2F"))
             .or_else(|| path.strip_prefix("/commits/refs/tags/"))
         {
+            if state.hide_the_tag && !state.writes.is_empty() {
+                return answer(403, json!({}));
+            }
             return match state.tags.get(name) {
                 Some(sha) => answer(200, json!({"sha": sha, "object": {"sha": sha}})),
                 None => missing(),
@@ -519,7 +527,7 @@ async fn a_run_that_stopped_between_two_crates_goes_on_with_the_second() {
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("Missing on crates.io: two 0.3.0"), "{err}");
     assert!(err.contains("Already public: one 1.1.0"), "{err}");
-    assert!(err.contains("The GitHub release isn't public yet"), "{err}");
+    assert!(err.contains("The GitHub release is still a draft"), "{err}");
     assert!(f.state().writes.is_empty(), "the release stays a draft");
 
     std::fs::remove_file(f.dir.path().join("limit")).unwrap();
@@ -537,7 +545,7 @@ async fn a_run_that_stopped_after_the_crates_only_publishes_the_draft() {
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("rule violations"), "{err}");
     assert!(err.contains("is still a draft"), "{err}");
-    assert!(err.contains("Its crates are public"), "{err}");
+    assert!(err.contains("The crates are public"), "{err}");
 
     f.state().refuse_publishing = false;
     let outcome = f.publish().await.unwrap();
@@ -551,6 +559,7 @@ async fn a_draft_that_changed_while_the_crates_went_out_stays_a_draft() {
     f.state().replace_a_file_meanwhile = true;
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("has the checksum sha256:0"), "{err}");
+    assert!(err.contains("The crates are public. The GitHub release is still a draft"));
     assert!(f.state().writes.is_empty());
 }
 
@@ -586,10 +595,7 @@ async fn a_draft_that_somebody_published_meanwhile_is_fine() {
     f.state().publish_meanwhile = true;
     f.state().tag_meanwhile = true;
     let err = f.publish().await.unwrap_err().to_string();
-    assert!(
-        err.contains("is public, but its tag points to ccc"),
-        "{err}"
-    );
+    assert!(err.contains("points to cccccccccc"), "{err}");
 }
 
 #[tokio::test]
@@ -601,7 +607,10 @@ async fn an_answer_that_breaks_off_is_checked() {
     let f = Fixture::ready().await;
     f.state().refuse_everything = true;
     let err = f.publish().await.unwrap_err().to_string();
-    assert!(err.contains("It is unknown whether the release"), "{err}");
+    assert!(
+        err.contains("It is unknown whether the GitHub release"),
+        "{err}"
+    );
     assert!(!err.contains("still a draft"), "{err}");
 }
 
@@ -613,7 +622,35 @@ async fn missing_crates_of_a_public_release_are_not_blamed_on_the_release() {
     f.write("limit", "0");
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("Missing on crates.io: two 0.3.0"), "{err}");
-    assert!(!err.contains("isn't public"), "{err}");
+    assert!(err.contains("The GitHub release is public"), "{err}");
+
+    // Also if somebody published it while the crates went out.
+    let f = Fixture::ready().await;
+    f.write("limit", "1");
+    f.state().publish_meanwhile = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("Missing on crates.io: two 0.3.0"), "{err}");
+    assert!(err.contains("The GitHub release is public"), "{err}");
+}
+
+#[tokio::test]
+async fn a_failed_lookup_does_not_hide_what_happened() {
+    let f = Fixture::ready().await;
+    f.state().crates_io_breaks = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("cargo publish succeeded"), "{err}");
+    assert!(err.contains("unknown which of the crates"), "{err}");
+    assert!(err.contains("crates.io answered 403"), "{err}");
+    assert!(!err.contains("The crates are public"), "{err}");
+
+    let f = Fixture::ready().await;
+    f.state().hide_the_tag = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("could not read tags/v1.1.0"), "{err}");
+    assert!(
+        err.contains("The crates are public. The GitHub release is public"),
+        "{err}"
+    );
 }
 
 #[tokio::test]

@@ -532,12 +532,7 @@ impl GitHubClient {
         // It may have gone through although the answer got lost.
         match self.release(draft.id).await {
             Ok(release) if !release.draft => Ok(release),
-            Ok(_) => Err(Error::GitHub(format!(
-                "{err}\nThe release {tag} is still a draft"
-            ))),
-            Err(_) => Err(Error::GitHub(format!(
-                "{err}\nIt is unknown whether the release {tag} is public now"
-            ))),
+            _ => Err(err),
         }
     }
 
