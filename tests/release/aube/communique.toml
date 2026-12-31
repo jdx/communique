@@ -1,0 +1,101 @@
+[release]
+format = 0
+version_command = "scripts/prepare-release"
+title = "chore: release v{{ version }}"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+# Trained with a recorded profile, by the project's own script.
+[build.aube]
+type = "command"
+command = "scripts/release-build {{ target }} {{ out }}"
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+check = "{{ bin }} --version"
+on = { linux = { runner = "big-linux-amd64" }, aarch64-pc-windows-msvc = { runner = "windows-11-arm" } }
+
+# The library for C, and for Node.
+[build.ffi]
+type = "command"
+command = "scripts/build-ffi {{ target }} {{ out }}"
+targets = [
+  "aarch64-apple-darwin",
+  "x86_64-apple-darwin",
+  "x86_64-unknown-linux-gnu",
+  "x86_64-unknown-linux-musl",
+  "aarch64-unknown-linux-gnu",
+  "aarch64-unknown-linux-musl",
+  "x86_64-pc-windows-msvc",
+  "aarch64-pc-windows-msvc",
+]
+files = ["libaube-{{ target }}.so"]
+on = {
+  macos = { files = ["libaube-{{ target }}.dylib"] },
+  windows = { files = ["libaube-{{ target }}.dll"] },
+}
+
+[build.header]
+type = "command"
+command = ["cp", "crates/aube-ffi/include/aube.h", "{{ out }}/aube.h"]
+targets = ["any"]
+runner = "ubuntu-latest"
+files = ["aube.h"]
+
+[archive.aube]
+name = "aube-{{ tag }}-{{ target }}"
+links = { aubr = "aube", aubx = "aube" }
+
+[generate.aube]
+target = "x86_64-unknown-linux-gnu"
+files = {
+  "aube.usage.kdl" = { run = "{{ bin }} usage", resource = "cli-spec/usage" },
+  "aube.bash" = { run = "{{ bin }} completion bash", resource = "completion/bash/aube" },
+  "aube.zsh" = { run = "{{ bin }} completion zsh", resource = "completion/zsh/aube" },
+  "aube.fish" = { run = "{{ bin }} completion fish", resource = "completion/fish/aube" },
+  "aube.powershell" = { run = "{{ bin }} completion powershell", resource = "completion/powershell/aube" },
+  "aubr.bash" = { run = "{{ bin }} completion bash --bin aubr", resource = "completion/bash/aubr" },
+  "aubr.zsh" = { run = "{{ bin }} completion zsh --bin aubr", resource = "completion/zsh/aubr" },
+  "aubr.fish" = { run = "{{ bin }} completion fish --bin aubr", resource = "completion/fish/aubr" },
+  "aubr.powershell" = { run = "{{ bin }} completion powershell --bin aubr", resource = "completion/powershell/aubr" },
+  "aubx.bash" = { run = "{{ bin }} completion bash --bin aubx", resource = "completion/bash/aubx" },
+  "aubx.zsh" = { run = "{{ bin }} completion zsh --bin aubx", resource = "completion/zsh/aubx" },
+  "aubx.fish" = { run = "{{ bin }} completion fish --bin aubx", resource = "completion/fish/aubx" },
+  "aubx.powershell" = { run = "{{ bin }} completion powershell --bin aubx", resource = "completion/powershell/aubx" },
+}
+
+[sign.apple]
+identity = "Developer ID Application: Jeffrey Dickey (4993Y37DX6)"
+identifier = "dev.jdx.{{ bin_name }}"
+
+[publish]
+github.files = ["archives", "generated", "ffi", "header"]
+crates-io.packages = [
+  "aube-codes",
+  "aube-util",
+  "aube-settings",
+  "aube-manifest",
+  "aube-runtime",
+  "aube-store",
+  "aube-registry",
+  "aube-lockfile",
+  "aube-workspace",
+  "aube-resolver",
+  "aube-linker",
+  "aube-scripts",
+  "aube",
+]
+
+[publish.npm]
+type = "command"
+when = "before"
+command = "scripts/publish-npm {{ version }}"
+check = "scripts/publish-npm --check {{ version }}"
+files = ["aube", "ffi"]

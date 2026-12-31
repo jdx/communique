@@ -1,0 +1,45 @@
+packslip 1.13.0 from 0123456789, tag v1.13.0
+format 0 isn't stable yet and can change in any version
+scheduled releases: at most every 7d, with a commit of type feat or fix
+
+Build (7 jobs)
+  packslip  aarch64-apple-darwin        macos-latest      cargo    check runs
+  packslip  x86_64-unknown-linux-musl   ubuntu-latest     cargo    check runs
+  packslip  aarch64-unknown-linux-musl  ubuntu-24.04-arm  cargo    check runs
+  packslip  x86_64-pc-windows-msvc      windows-latest    cargo    check runs
+  packslip  aarch64-pc-windows-msvc     windows-11-arm    cargo    check runs
+  extras    any                         ubuntu-latest     command
+
+Crates (1, in one job)
+  packslip
+
+Files (19, 19 on GitHub)
+  packslip-v1.13.0-darwin-arm64.tar.xz  packslip-v1.13.0-darwin-arm64/packslip; signed by sign.apple
+  packslip-v1.13.0-linux-x64.tar.xz     packslip-v1.13.0-linux-x64/packslip
+  packslip-v1.13.0-linux-arm64.tar.xz   packslip-v1.13.0-linux-arm64/packslip
+  packslip-v1.13.0-windows-x64.zip      packslip-v1.13.0-windows-x64/packslip.exe
+  packslip-v1.13.0-windows-arm64.zip    packslip-v1.13.0-windows-arm64/packslip.exe
+  packslip-v1.13.0-darwin-arm64         packslip; signed by sign.apple
+  packslip-v1.13.0-linux-x64            packslip
+  packslip-v1.13.0-linux-arm64          packslip
+  packslip-v1.13.0-windows-x64.exe      packslip.exe
+  packslip-v1.13.0-windows-arm64.exe    packslip.exe
+  packslip.usage.kdl                    <out>/packslip usage
+  packslip.bash                         <out>/packslip completion bash
+  packslip.zsh                          <out>/packslip completion zsh
+  packslip.fish                         <out>/packslip completion fish
+  packslip.powershell                   <out>/packslip completion powershell
+  packslip.1                            from build.extras
+  install.sh                            from build.extras
+  install.ps1                           from build.extras
+  packslip.sigstore.json                for installers; `publish.packslip.enabled = false` turns it off
+
+Order
+  1  sign.apple             2 files signed as "Developer ID Application: Jeffrey Dickey (4993Y37DX6)" and checked by Apple
+  2  notes                  notes by the model
+  3  seal                   a second commit with the checksums in action/release.json
+  4  stage                  GitHub draft with 19 files, including the packslip
+  5  publish.crates-io      1 crate to crates.io, without the versions it already has; can't be taken back from here on
+  6  publish.github         the GitHub release and its tag v1.13.0
+  7  publish.github-action  move the tag v1 to this release, unless it is at a newer one
+  8  finish                 merge the release branch back

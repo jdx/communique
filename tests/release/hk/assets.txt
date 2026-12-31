@@ -1,0 +1,18 @@
+# hk v2.19.0
+hk-aarch64-apple-darwin.tar.gz
+hk-aarch64-pc-windows-msvc.zip
+hk-aarch64-unknown-linux-gnu.tar.gz
+hk-aarch64-unknown-linux-musl.tar.gz
+hk-x86_64-pc-windows-msvc.zip
+hk-x86_64-unknown-linux-gnu.tar.gz
+hk-x86_64-unknown-linux-musl.tar.gz
+hk.bash
+hk.fish
+hk.powershell
+hk.usage.kdl
+hk.zsh
+hk@2.19.0
+hk@2.19.0.sha256
+hk@2.19.0.zip
+hk@2.19.0.zip.sha256
+packslip.sigstore.json
