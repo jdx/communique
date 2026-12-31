@@ -11,6 +11,18 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.15.0](https://github.com/jdx/communique/compare/v1.14.3...v1.15.0) - 2026-12-31
+
+### Added
+
+- *(generate)* use a Claude subscription and switch at usage limits ([#558](https://github.com/jdx/communique/pull/558))
+- *(generate)* use the Claude Console login when no API key is configured ([#556](https://github.com/jdx/communique/pull/556))
+
+### Other
+
+- *(release)* publish the crate without compiling it ([#562](https://github.com/jdx/communique/pull/562))
+- *(release)* write the notes with a released communique ([#561](https://github.com/jdx/communique/pull/561))
+
 ## [1.14.3](https://github.com/jdx/communique/compare/v1.14.2...v1.14.3) - 2026-12-30
 
 ### Other
