@@ -297,6 +297,7 @@ async fn check_packslips(
     packslip: &Packslip,
 ) -> Result<()> {
     let mut found = false;
+    let mut signed = Vec::new();
     if let State::Draft(release) | State::Public(release) = state {
         for asset in release.assets.iter().filter(|a| is_packslip(&a.name)) {
             found = true;
@@ -308,13 +309,16 @@ async fn check_packslips(
                     asset.name
                 )));
             }
-            packslip.check(&asset.name, &bundle, files, target)?;
+            signed.extend(packslip.check(&asset.name, &bundle, files, target)?);
         }
     }
     if !found && opts.signer.is_some() {
         return Err(Error::Config(
             "a signer is given, but the release has no packslip".into(),
         ));
+    }
+    if found {
+        draft::print_unsigned(files, &signed);
     }
     Ok(())
 }

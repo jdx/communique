@@ -86,12 +86,12 @@ impl std::fmt::Display for FileList {
 /// GitHub renames files with other characters, or with a period at either end,
 /// when they are uploaded.
 fn check_name(name: &str) -> Result<()> {
-    let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-+".contains(&b);
+    let allowed = |b: u8| b.is_ascii_alphanumeric() || b"._-+@".contains(&b);
     if name.is_empty() || name.starts_with('.') || name.ends_with('.') || !name.bytes().all(allowed)
     {
         return Err(Error::Parse(format!(
-            "'{name}' can't be the name of a release file. Use letters, digits, '.', '_', '-' \
-             and '+', without a folder or a '.' at either end"
+            "'{name}' can't be the name of a release file. Use letters, digits, '.', '_', '-', \
+             '+' and '@', without a folder or a '.' at either end"
         )));
     }
     Ok(())
@@ -138,6 +138,8 @@ mod tests {
         assert_eq!(list.len(), 2);
         assert_eq!(list.get("b.zip"), Some(sum.as_str()));
         assert_eq!(list.to_string(), format!("{sum}  a.tar.gz\n{sum}  b.zip"));
+        // GitHub keeps this name, as releases with Pkl packages show.
+        assert!(FileList::parse(&format!("{sum}  hk@2.19.0.zip")).is_ok());
 
         for bad in [
             format!("{sum}  dist/a"),
