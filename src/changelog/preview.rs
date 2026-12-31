@@ -519,7 +519,8 @@ fn is_withdrawn_in(
                 continue;
             }
             let mut is_left = false;
-            for state in iter::once(release.into()).chain(files::before_cleanup(root, release)?) {
+            let before = files::cleanups(root, release)?;
+            for state in iter::once(release.into()).chain(before.into_iter().map(|c| c.before)) {
                 is_left = is_left || history::contains(root, &state, revert)? && has_file(&state)?;
             }
             if !is_left {

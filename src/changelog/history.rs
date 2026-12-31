@@ -223,14 +223,13 @@ pub fn touched(
     Ok(commits)
 }
 
-/// The commits on the main line of `head` that deleted something in a directory, the
-/// newest first. A merge isn't one of them.
-pub fn deletions(root: &Path, base: Option<&str>, head: &str, dir: &str) -> Result<Vec<String>> {
+/// The commits on the main line of `head` that changed a file, the newest first. A merge
+/// counts if it brought the change.
+pub fn changes_of(root: &Path, base: Option<&str>, head: &str, file: &str) -> Result<Vec<String>> {
     let without = base.map(|base| format!("^{base}"));
-    let mut args = vec!["log", "--first-parent", "--no-merges", "--no-renames"];
-    args.extend(["--diff-filter=D", "--format=%H", head]);
+    let mut args = vec!["log", "--first-parent", "--format=%H", head];
     args.extend(without.as_deref());
-    args.extend(["--", dir]);
+    args.extend(["--", file]);
     Ok(git(root, &args, None)?.lines().map(String::from).collect())
 }
 

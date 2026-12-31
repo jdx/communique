@@ -826,7 +826,7 @@ async fn publish(
 fn split_changelog(content: &str, max_versions: usize) -> (&str, &str) {
     let mut version_count = 0;
 
-    for (start, line) in content.lines_with_offset() {
+    for (start, line) in lines_outside_code(content) {
         if !is_version_header(line) {
             continue;
         }
@@ -909,38 +909,54 @@ fn is_version_like(value: &str) -> bool {
     value.chars().next().is_some_and(|c| c.is_ascii_digit()) && value.contains('.')
 }
 
-trait LinesWithOffset {
-    fn lines_with_offset(&self) -> LinesWithOffsetIter<'_>;
-}
-
-impl LinesWithOffset for str {
-    fn lines_with_offset(&self) -> LinesWithOffsetIter<'_> {
-        LinesWithOffsetIter {
-            content: self,
-            offset: 0,
+/// The lines that can be headings, each with its place. What stands in a code block, such
+/// as the old changelog in an example, isn't one.
+fn lines_outside_code(contents: &str) -> Vec<(usize, &str)> {
+    let mut start = 0;
+    let lines: Vec<(usize, &str)> = contents
+        .split_inclusive('\n')
+        .map(|line| {
+            let line = (start, line);
+            start += line.1.len();
+            line
+        })
+        .collect();
+    let mut outside = Vec::with_capacity(lines.len());
+    let mut i = 0;
+    while let Some(line) = lines.get(i) {
+        // One that nobody closed must not hide the rest of the changelog.
+        if let Some(length) = code_block_length(&lines[i..]) {
+            i += length;
+        } else {
+            outside.push(*line);
+            i += 1;
         }
     }
+    outside
 }
 
-struct LinesWithOffsetIter<'a> {
-    content: &'a str,
-    offset: usize,
-}
-
-impl<'a> Iterator for LinesWithOffsetIter<'a> {
-    type Item = (usize, &'a str);
-
-    fn next(&mut self) -> Option<Self::Item> {
-        if self.offset >= self.content.len() {
+/// How many lines the code block has that starts with the first line, if one does.
+fn code_block_length(lines: &[(usize, &str)]) -> Option<usize> {
+    let indent = |line: &str| line.len() - line.trim_start().len();
+    let first = lines.first()?.1;
+    let text = first.trim();
+    let marker = text.chars().next().filter(|c| matches!(c, '`' | '~'))?;
+    let info = text.trim_start_matches(marker);
+    let length = text.len() - info.len();
+    if length < 3 || marker == '`' && info.contains('`') {
+        return None;
+    }
+    for (i, (_, line)) in lines.iter().enumerate().skip(1) {
+        let text = line.trim();
+        if text.len() >= length && text.chars().all(|c| c == marker) {
+            return Some(i + 1);
+        }
+        // The end of a list item ends its code block too.
+        if !text.is_empty() && indent(line) < indent(first).min(2) {
             return None;
         }
-
-        let start = self.offset;
-        let rest = &self.content[start..];
-        let line_len = rest.find('\n').map_or(rest.len(), |idx| idx + 1);
-        self.offset += line_len;
-        Some((start, &self.content[start..start + line_len]))
     }
+    None
 }
 
 fn changelog_version(tag: &str) -> &str {
@@ -951,8 +967,8 @@ fn changelog_version(tag: &str) -> &str {
 fn find_version_section_start(contents: &str, version: &str) -> Option<usize> {
     let version = changelog_version(version);
 
-    contents
-        .lines_with_offset()
+    lines_outside_code(contents)
+        .into_iter()
         .find(|(_, line)| {
             header_version(line)
                 .map(|header| header.strip_prefix('v').unwrap_or(header) == version)
@@ -963,15 +979,15 @@ fn find_version_section_start(contents: &str, version: &str) -> Option<usize> {
 
 /// Where the first version of a changelog starts, which is the newest one.
 pub fn find_version_header(contents: &str) -> Option<usize> {
-    let mut lines = contents.lines_with_offset();
-    lines
+    lines_outside_code(contents)
+        .into_iter()
         .find(|(_, line)| is_version_header(line))
         .map(|(start, _)| start)
 }
 
 fn find_next_version_section_start(contents: &str, after: usize) -> Option<usize> {
-    contents
-        .lines_with_offset()
+    lines_outside_code(contents)
+        .into_iter()
         .find(|(start, line)| *start > after && is_version_header(line))
         .map(|(start, _)| start)
 }
@@ -991,8 +1007,8 @@ fn join_changelog_head_tail(head: &str, tail: &str) -> String {
 
 fn format_version_header(existing: &str, version: &str, date: &str, release_url: &str) -> String {
     let version = changelog_version(version);
-    let template = existing
-        .lines_with_offset()
+    let template = lines_outside_code(existing)
+        .into_iter()
         .find(|(_, line)| is_version_header(line))
         .map(|(_, line)| line.trim());
 
@@ -1092,25 +1108,21 @@ fn read_changelog_entry(repo_root: &Path, tag: &str) -> Option<String> {
     read_changelog_entry_at(&repo_root.join("CHANGELOG.md"), tag)
 }
 pub fn read_changelog_entry_at(path: &Path, tag: &str) -> Option<String> {
-    let contents = xx::file::read_to_string(path).ok()?;
+    changelog_entry(&xx::file::read_to_string(path).ok()?, tag).map(String::from)
+}
 
-    let start = find_version_section_start(&contents, tag)?;
-    let end = find_next_version_section_start(&contents, start).unwrap_or(contents.len());
+/// The section of a version, with its heading.
+pub fn changelog_entry<'a>(contents: &'a str, tag: &str) -> Option<&'a str> {
+    let start = find_version_section_start(contents, tag)?;
+    let end = find_next_version_section_start(contents, start).unwrap_or(contents.len());
 
-    Some(contents[start..end].trim().to_string())
+    Some(contents[start..end].trim())
 }
 
 fn find_unreleased_section(contents: &str) -> jdx_err::Result<Option<ChangelogSection>> {
-    let mut lines = Vec::new();
-    let mut offset = 0;
-    for line in contents.split_inclusive('\n') {
-        let start = offset;
-        offset += line.len();
-        lines.push((start, offset, line));
-    }
-
+    let lines = lines_outside_code(contents);
     let mut unreleased_index = None;
-    for (index, (_, _, line)) in lines.iter().enumerate() {
+    for (index, (_, line)) in lines.iter().enumerate() {
         if is_unreleased_header(line) && unreleased_index.replace(index).is_some() {
             return Err(jdx_err::err!(
                 "CHANGELOG.md contains multiple Unreleased sections; cannot update safely."
@@ -1122,9 +1134,9 @@ fn find_unreleased_section(contents: &str) -> jdx_err::Result<Option<ChangelogSe
         return Ok(None);
     };
 
-    let body_start = lines[index].1;
+    let body_start = lines[index].0 + lines[index].1.len();
     let mut body_end = contents.len();
-    for (start, _, line) in lines.iter().skip(index + 1) {
+    for (start, line) in lines.iter().skip(index + 1) {
         if is_version_header(line) {
             body_end = *start;
             break;
@@ -2011,6 +2023,30 @@ mod tests {
                 .unwrap()
                 .contains("CLI feature")
         );
+    }
+
+    #[test]
+    fn headings_in_code_blocks_dont_count() {
+        for (block, is_code) in [
+            ("```md\n## 2.0.0\n```", true),
+            ("- New:\n\n  ~~~~\n  ```\n  ## 2.0.0\n  ~~~~", true),
+            // One that isn't closed doesn't hide what follows.
+            ("```md\n## 2.0.0", false),
+            (
+                "- New:\n\n  ```\n  example\n\n## 2.0.0\n\n```\ncode\n```",
+                false,
+            ),
+            ("```a``` b\n## 2.0.0\n```", false),
+        ] {
+            let text = format!("# Changelog\n\n{block}\n\n## 1.0.0\n\n- Old\n");
+            let first = if is_code { "## 1.0.0" } else { "## 2.0.0" };
+            assert_eq!(find_version_header(&text), text.find(first), "{block}");
+            assert_eq!(
+                changelog_entry(&text, "v1.0.0"),
+                Some("## 1.0.0\n\n- Old"),
+                "{block}"
+            );
+        }
     }
 
     #[test]

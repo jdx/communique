@@ -228,3 +228,152 @@ fn a_release_still_knows_the_files_that_it_used() {
         assert!(headings[2].starts_with("## 1.1.0 - "), "{headings:?}");
     }
 }
+
+#[test]
+fn only_committed_files_are_deleted() {
+    // Git's own list doesn't have what it ignores.
+    let ignored = repo();
+    commit(&ignored, "feat: a (#1)");
+    ignored.write_file("changes/local.md", "- Fixed: Local.\n");
+    ignored.write_file(".git/info/exclude", "changes/local.md\n");
+    assert!(error(&ignored, "1.1.0").contains("the changes of `changes/local.md` first"));
+
+    // A new name counts as two changes, and so does one that is only staged.
+    let renamed = repo();
+    commit(&renamed, "feat: a (#1)");
+    renamed.write_file(
+        "changes/old.md",
+        "- Fixed: Something with a long description.\n",
+    );
+    renamed.commit("docs: entry (#2)");
+    run(&renamed, &["mv", "changes/old.md", "changes/new.md"]);
+    assert!(
+        error(&renamed, "1.1.0")
+            .contains("the changes of `changes/new.md`, `changes/old.md` first")
+    );
+    run(&renamed, &["reset", "-q", "--hard"]);
+    run(&renamed, &["mv", "changes/old.md", "elsewhere.md"]);
+    assert!(error(&renamed, "1.1.0").contains("the changes of `changes/old.md` first"));
+
+    for repo in [ignored, renamed] {
+        assert_eq!(changelog(&repo), OLD);
+    }
+}
+
+#[test]
+fn an_example_in_an_entry_is_no_heading() {
+    let repo = repo();
+    commit(
+        &repo,
+        "feat: a (#1)\n\n## Changelog\n\n- Changed: The changelog has another format.\n  \
+         Upgrade: Write it like this:\n\n  ```md\n  ## 2.0.0\n\n  - New.\n  ```\n- Fixed: Another one.\n",
+    );
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    assert!(written.section.contains("## 2.0.0"), "{}", written.section);
+    assert!(
+        written.section.contains("Another one"),
+        "{}",
+        written.section
+    );
+    let again = write(repo.path(), "1.1.0", None, None).unwrap();
+    assert!(again.preview.is_none());
+    assert_eq!(again.section, written.section);
+
+    repo.commit("chore: release v1.1.0");
+    repo.tag("v1.1.0");
+    commit(&repo, "feat: b (#2)");
+    write(repo.path(), "1.2.0", None, None).unwrap();
+    let text = changelog(&repo);
+    let place = |heading: &str| text.find(heading).unwrap();
+    assert!(place("## 1.2.0 - ") < place("## 1.1.0 - "));
+}
+
+#[test]
+fn the_version_is_newer_than_the_last_release_whatever_from_says() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    let sha = run(&repo, &["rev-parse", "HEAD"]);
+    repo.tag("v2.0.0");
+    commit(&repo, "feat: b (#2)");
+    for from in ["v1.0.0", "refs/tags/v1.0.0", sha.trim(), "HEAD~1"] {
+        let error = write(repo.path(), "1.5.0", Some(from), None).unwrap_err();
+        assert!(
+            error.to_string().contains("doesn't come after v2.0.0"),
+            "{from}: {error}"
+        );
+    }
+    assert_eq!(changelog(&repo), OLD);
+    let written = write(repo.path(), "2.1.0", Some("v1.0.0"), None).unwrap();
+    assert_eq!(
+        body(&written.section),
+        "\n### Added\n\n- B (#2)\n- A (#1)\n"
+    );
+}
+
+#[test]
+fn the_first_release_of_another_program_can_have_any_version() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    write(repo.path(), "cli/v0.1.0", None, None).unwrap();
+}
+
+/// What happens on the release branch after the release was written.
+#[test]
+fn later_commits_dont_hide_the_files_of_a_release() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/README.md", "Entries.\n");
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    repo.write_file("changes/9.md", "- Added: Not merged yet.\n");
+    repo.commit("docs: entries (#2)");
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    repo.commit("chore: release v1.1.0");
+
+    // A correction of the section, together with other files of the directory.
+    repo.write_file(
+        CHANGELOG,
+        &changelog(&repo).replace("One.", "The first one."),
+    );
+    std::fs::remove_file(repo.path().join("changes/README.md")).unwrap();
+    std::fs::remove_file(repo.path().join("changes/9.md")).unwrap();
+    repo.commit("docs: fix the changelog");
+    // Something that the release never had.
+    repo.write_file("changes/wrong.md", "- Fixed: Wrong.\n");
+    repo.commit("docs: add an entry");
+    std::fs::remove_file(repo.path().join("changes/wrong.md")).unwrap();
+    repo.commit("docs: no such thing");
+    repo.tag("v1.1.0");
+
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    assert_eq!(body(&release.markdown(None)), body(&written.section));
+    assert!(release.problems.is_empty(), "{:?}", release.problems);
+}
+
+#[test]
+fn a_merge_can_bring_the_release() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    repo.commit("docs: entry (#2)");
+    let main = run(&repo, &["branch", "--show-current"]);
+    run(&repo, &["switch", "-q", "-c", "release"]);
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    repo.commit("chore: release v1.1.0");
+    run(&repo, &["switch", "-q", main.trim()]);
+    commit(&repo, "ci: b (#3)");
+    run(
+        &repo,
+        &[
+            "merge",
+            "-q",
+            "--no-ff",
+            "-m",
+            "chore: release (#4)",
+            "release",
+        ],
+    );
+    commit(&repo, "ci: c (#5)");
+    repo.tag("v1.1.0");
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    assert_eq!(body(&release.markdown(None)), body(&written.section));
+}

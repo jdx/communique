@@ -1,5 +1,6 @@
 //! Writes the section of a new release into `CHANGELOG.md`.
 
+use std::collections::BTreeSet;
 use std::path::Path;
 
 use super::files::{self, CHANGELOG};
@@ -46,45 +47,46 @@ pub fn write(
     }
 
     // Nobody could get back what isn't committed, and the release wouldn't know it either.
-    let status = git(
-        root,
-        &["status", "--porcelain", "-z", "-uall", "--", files::DIR],
-        None,
-    )?;
-    let changed = status.split('\0').filter_map(|line| line.get(3..));
-    let changed: Vec<String> = changed
-        .filter(|path| files::is_file(path))
-        .map(|path| format!("`{path}`"))
-        .collect();
+    // Git doesn't name the files that it ignores, so look for those too.
+    let files = files::on_disk(root)?;
+    let args = ["diff", "--name-only", "--no-renames", "-z", "HEAD", "--"];
+    let changed = git(root, &[&args[..], &[files::DIR]].concat(), None)?;
+    let mut changed: BTreeSet<&str> = changed.split('\0').filter(|p| files::is_file(p)).collect();
+    let committed = files::names(root, "HEAD")?;
+    let new = files.iter().map(|file| file.path.as_str());
+    changed.extend(new.filter(|path| !committed.iter().any(|name| name == path)));
     if !changed.is_empty() {
+        let changed: Vec<String> = changed.iter().map(|path| format!("`{path}`")).collect();
         return Err(Error::Config(format!(
             "commit or undo the changes of {} first, because this deletes the files that it uses",
             changed.join(", ")
         )));
     }
-    let files = files::on_disk(root)?;
     let unreadable = files.iter().filter_map(|f| f.section.as_ref().err());
     let unreadable: Vec<&str> = unreadable.map(String::as_str).collect();
     if !unreadable.is_empty() {
         return Err(Error::Config(unreadable.join("\n")));
     }
 
-    let before = match from {
-        Some(from) => Some(from.to_string()),
-        None if given != version => history::release_before(root, "HEAD", Some(given))?,
-        None => None,
+    let from = from.map(|from| from.strip_prefix("refs/tags/").unwrap_or(from));
+    let tag_like = |last: &str| {
+        let prefix = last.strip_suffix(history::version(last)?)?;
+        Some(format!("{prefix}{version}"))
     };
-    let mut preview = preview(root, None, before.as_deref())?;
-    let last = preview.from.as_deref();
-    let tag = match last.and_then(|last| last.strip_suffix(history::version(last)?)) {
-        _ if given != version => given.to_string(),
-        Some(prefix) => format!("{prefix}{version}"),
-        None => format!("v{version}"),
+    let named = if given == version {
+        from.and_then(tag_like)
+    } else {
+        Some(given.to_string())
     };
+    // `from` can be an older one.
+    let last = history::release_before(root, "HEAD", named.as_deref())?;
+    let tag = named
+        .or_else(|| tag_like(last.as_deref()?))
+        .unwrap_or_else(|| format!("v{version}"));
     if history::is_tag(root, &tag) {
         return Err(Error::Config(format!("{tag} is released already")));
     }
-    if let Some(last) = last
+    if let Some(last) = &last
         && let Some(old) = history::version(last)
         && history::numbers(version) <= history::numbers(old)
     {
@@ -92,6 +94,7 @@ pub fn write(
             "{version} doesn't come after {last}, the last release of this branch"
         )));
     }
+    let mut preview = preview(root, None, from.or(last.as_deref()))?;
     preview.version = Some(version.into());
     preview.date = Some(crate::generate::today());
     preview.to = tag;
