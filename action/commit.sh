@@ -25,9 +25,12 @@ publish=true
 if grep -qxF "refs/tags/$tag" <<<"$tags"; then
   publish=false
 else
-  # `release finish` couldn't merge anything else back.
-  message=$(gh api "$repo/commits/$commit" --jq .commit.message)
-  grep -q '^Release-source: ' <<<"$message" ||
+  # `release finish` couldn't merge anything else back. A copy of the release commit
+  # has the line too, but another parent.
+  gh api "$repo/commits/$commit" |
+    jq -e '[.commit.message | scan("(?m)^Release-source: (.*?)\\s*$")[0]] as $sources
+      | [.parents[].sha] as $parents
+      | ($parents | length) == 1 and $sources == $parents' >/dev/null ||
     fail "$commit wasn't made by \`communique release start\`. Merge the change into the base branch, and start the release again with replace"
 fi
 

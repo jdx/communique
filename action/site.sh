@@ -20,6 +20,8 @@ site=${INPUT_SITE%/}
 token=$(curl -fsS --retry 3 -H "Authorization: Bearer $ACTIONS_ID_TOKEN_REQUEST_TOKEN" \
   "$ACTIONS_ID_TOKEN_REQUEST_URL&audience=$site" | jq -er .value) || fail "GitHub gave no token for $site"
 echo "::add-mask::$token"
-curl --fail-with-body -sS --retry 3 -H "Authorization: Bearer $token" --data-binary @- "$site/api/v1/$2" ||
-  fail "$site refused this. Its answer is above"
-echo
+answer=$(curl -sS --retry 3 -w '\n%{http_code}' -H "Authorization: Bearer $token" \
+  --data-binary @- "$site/api/v1/$2") || fail "can't reach $site"
+echo "${answer%$'\n'*}"
+# A login page in front of the site can answer with 200 or a redirect.
+[[ ${answer##*$'\n'} == 201 ]] || fail "$site didn't take this. It answered ${answer##*$'\n'}, and what is above"

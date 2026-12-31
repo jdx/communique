@@ -404,7 +404,7 @@ if [[ $url == https://token.example/* ]]; then
 else
   echo "$url $*" >>"$ARGS_FILE"
   cat >"$BODY_FILE"
-  echo '{"answer":true}'
+  printf '{"answer":true}\n%s' "${STUB_STATUS:-201}"
   exit "${STUB_EXIT:-0}"
 fi
 STUB
@@ -435,11 +435,13 @@ expect "$dir/args" "Bearer signed-in"
 expect "$dir/log" "::add-mask::signed-in"
 jq -e --arg commit "$commit" '. == {kind: "notes", commit: $commit, state: "done",
   title: "v1.3.0: \"Better\"", text: "- one\n- two\n"}' "$dir/body" >/dev/null
-if site STUB_EXIT=22 "$scripts/site.sh" send releases <<<'{}'; then
-  echo "a refusal should fail the step"
-  exit 1
-fi
-expect "$dir/log" "refused this"
+for bad in STUB_EXIT=7 STUB_STATUS=403 STUB_STATUS=302 STUB_STATUS=200; do
+  if site "$bad" "$scripts/site.sh" send releases <<<'{}'; then
+    echo "$bad should fail the step"
+    exit 1
+  fi
+  expect "$dir/log" "::error::"
+done
 
 # commit.sh
 cat >"$dir/bin/gh" <<'STUB'
@@ -447,7 +449,10 @@ cat >"$dir/bin/gh" <<'STUB'
 case $* in
 */git/ref/heads/release/1.3.0*) echo "$STUB_COMMIT" ;;
 */git/matching-refs/tags/*) printf '%b' "${STUB_TAGS:-}" ;;
-*"/commits/$STUB_COMMIT"*) printf '%b' "${STUB_MESSAGE-chore: release\n\nRelease-source: abc\n}" ;;
+*"/commits/$STUB_COMMIT"*)
+  jq -n --arg message "${STUB_MESSAGE-$'chore: release\n\nRelease-source: abc\n'}" --arg parents "${STUB_PARENTS-abc}" \
+    '{commit: {message: $message}, parents: ($parents | split(" ") | map({sha: .}))}'
+  ;;
 *) exit 1 ;;
 esac
 STUB
@@ -463,7 +468,7 @@ commit_of STUB_TAGS='refs/tags/v1.3.0-beta.1\n'
 commit_of STUB_TAGS='refs/tags/tool-1.3.0\n' INPUT_TAG='tool-{version}' STUB_MESSAGE='Merge main'
 expect "$dir/output" "tag=tool-1.3.0"
 expect "$dir/output" "publish=false"
-for bad in INPUT_BRANCH=main INPUT_BRANCH=release/1 INPUT_BRANCH='release/1.3.0;x' INPUT_BRANCH=release/9.9.9 \
+for bad in STUB_PARENTS=def STUB_PARENTS='abc def' INPUT_BRANCH=main INPUT_BRANCH=release/1 INPUT_BRANCH='release/1.3.0;x' INPUT_BRANCH=release/9.9.9 \
   INPUT_TAG=v1 STUB_MESSAGE='Merge main' STUB_COMMIT=; do
   if commit_of "$bad"; then
     echo "$bad should be refused"

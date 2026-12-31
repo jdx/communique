@@ -22,7 +22,8 @@ done
 cargo --version
 # The repository can have crates from earlier in its own folder.
 target=$(mktemp -d "${RUNNER_TEMP:-/tmp}/communique-crates.XXXXXX")
-cargo package --locked --target-dir "$target" "${args[@]}"
+# release-publish packs them for crates.io too, whatever the default registry is.
+cargo package --locked --registry crates-io --target-dir "$target" "${args[@]}"
 cd "$target/package"
 sums=$(sha256sum -- *.crate)
 echo "$sums"
