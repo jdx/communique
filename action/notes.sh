@@ -23,6 +23,12 @@ if [[ -n ${INPUT_FOOTER:-} ]]; then
   footer=$(cat -- "$INPUT_FOOTER")
 fi
 
+# An existing tag has to fit. The draft is compared again below.
+tagged=$(git rev-parse --verify --quiet "refs/tags/$INPUT_TAG^{commit}" || true)
+if [[ -n $tagged && $tagged != "$INPUT_COMMIT" ]]; then
+  fail "$INPUT_TAG is on $tagged, not on $INPUT_COMMIT"
+fi
+
 dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/communique-notes.XXXXXX")
 draft=$dir/draft.json
 coverage=$dir/coverage.md

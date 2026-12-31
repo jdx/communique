@@ -126,7 +126,14 @@ fi
 expect "$dir/log" "actions: write"
 
 # notes.sh
-commit=0123456789abcdef0123456789abcdef01234567
+scripts=$PWD
+git init -q "$dir/repo"
+cd "$dir/repo"
+for tag in v1.2.0 v1.3.0; do
+  git -c user.name=t -c user.email=t@example.com -c commit.gpgsign=false commit -q --allow-empty -m "$tag"
+  git -c tag.gpgsign=false tag "$tag"
+done
+commit=$(git rev-parse HEAD)
 cat >"$dir/communique" <<'STUB'
 #!/usr/bin/env bash
 printf '[%s]' "$@" >"$ARGS_FILE"
@@ -145,20 +152,20 @@ notes() {
   : >"$dir/output"
   : >"$dir/summary"
   env COMMUNIQUE="$dir/communique" ARGS_FILE="$dir/args" GITHUB_OUTPUT="$dir/output" RUNNER_TEMP="$dir" \
-    GITHUB_STEP_SUMMARY="$dir/summary" INPUT_TAG=v1.3.0 INPUT_COMMIT=$commit STUB_COMMIT=$commit "$@" >"$dir/log" 2>&1
+    GITHUB_STEP_SUMMARY="$dir/summary" INPUT_TAG=v1.3.0 INPUT_COMMIT="$commit" STUB_COMMIT="$commit" "$@" >"$dir/log" 2>&1
 }
 printf '## 💚 Sponsor tool\n\nPlease do.\n\n### More\n\nThanks.\n' >"$dir/footer.md"
 body=$'## Added\n\n- `tool sponsor` ü\n\n## Sponsor tool\n\nOld text.'
 
-notes ./notes.sh check
+notes "$scripts/notes.sh" check
 for bad in INPUT_COMMIT=main INPUT_COMMIT=0123456 INPUT_TAG=; do
-  if notes "$bad" ./notes.sh check; then
+  if notes "$bad" "$scripts/notes.sh" check; then
     echo "$bad should be refused"
     exit 1
   fi
 done
 
-notes STUB_BODY="$body" INPUT_FOOTER="$dir/footer.md" INPUT_PACKAGE=tool ./notes.sh write
+notes STUB_BODY="$body" INPUT_FOOTER="$dir/footer.md" INPUT_PACKAGE=tool "$scripts/notes.sh" write
 expect "$dir/args" '[--package][tool][--][v1.3.0]'
 expect "$dir/output" "title=v1.3.0: Better"
 expect "$dir/summary" "all commits"
@@ -179,17 +186,24 @@ Please do.
 Thanks.
 EXPECTED
 
-notes STUB_BODY="$body" ./notes.sh write
+notes STUB_BODY="$body" "$scripts/notes.sh" write
 expect "$(sed -n 's/^path=//p' "$dir/output")/notes.md" "Old text."
 
 for bad in STUB_COMMIT=other STUB_TITLE= INPUT_FOOTER=missing.md; do
-  if notes STUB_BODY="$body" "$bad" ./notes.sh write; then
+  if notes STUB_BODY="$body" "$bad" "$scripts/notes.sh" write; then
     echo "$bad should fail"
     exit 1
   fi
   expect "$dir/log" "::error::"
 done
-if notes STUB_BODY=$'## Sponsor tool\n\nx' INPUT_FOOTER="$dir/footer.md" ./notes.sh write; then
+rm "$dir/args"
+if notes STUB_BODY="$body" INPUT_TAG=v1.2.0 "$scripts/notes.sh" write || [[ -e $dir/args ]]; then
+  echo "a tag on another commit should be refused before calling communique"
+  exit 1
+fi
+# A tag that doesn't exist yet is fine.
+notes STUB_BODY="$body" INPUT_TAG=v9.0.0 "$scripts/notes.sh" write
+if notes STUB_BODY=$'## Sponsor tool\n\nx' INPUT_FOOTER="$dir/footer.md" "$scripts/notes.sh" write; then
   echo "notes that are only the footer should fail"
   exit 1
 fi

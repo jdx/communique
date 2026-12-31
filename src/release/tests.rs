@@ -892,6 +892,31 @@ async fn finish_refuses_a_push_that_arrives_while_it_runs() {
     assert!(!err.contains("Run it again"), "{err}");
 }
 
+#[tokio::test]
+async fn a_failed_status_is_not_hidden_by_a_passed_run() {
+    let mut f = Fixture::new().await;
+    // A required check of a certain app never looks at statuses.
+    f.config.checks = Some(vec!["test".into()]);
+    Mock::given(path("/repos/o/r/rules/branches/main"))
+        .respond_with(ResponseTemplate::new(200).set_body_json(json!([])))
+        .with_priority(1)
+        .mount(&f.server)
+        .await;
+    let release = f.published().await;
+    accept_merge(&f, &release, 0).await;
+    check_runs(&f, &release, 9, json!([{"id": 1, "conclusion": "success"}])).await;
+    Mock::given(path(format!("/repos/o/r/commits/{release}/status")))
+        .respond_with(
+            ResponseTemplate::new(200)
+                .set_body_json(json!({"statuses": [{"context": "test", "state": "failure"}]})),
+        )
+        .with_priority(1)
+        .mount(&f.server)
+        .await;
+    let error = finish_waiting(&f, 60_000).await.unwrap_err().to_string();
+    assert!(error.contains("checks failed"), "{error}");
+}
+
 /// Answer the next `times` requests for the check `test` with these runs.
 async fn check_runs(f: &Fixture, sha: &str, times: u64, runs: Value) {
     Mock::given(path(format!("/repos/o/r/commits/{sha}/check-runs")))
