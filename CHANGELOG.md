@@ -11,6 +11,23 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Bumped the default model from `claude-opus-4-7` to `claude-opus-4-8`.
 
+## [1.17.0](https://github.com/jdx/communique/compare/v1.16.0...v1.17.0) - 2026-12-31
+
+### Added
+
+- `communique review` lets Claude look for obvious malware in everything that changed since the last release. It writes a report with its findings and with what it couldn't read. ([#594](https://github.com/jdx/communique/pull/594), [#595](https://github.com/jdx/communique/pull/595), [#597](https://github.com/jdx/communique/pull/597))
+- `communique changelog write` puts the entries of a new release into `CHANGELOG.md` and deletes the files in `changes/` that it used. ([#593](https://github.com/jdx/communique/pull/593))
+- A release site that you can run as a Cloudflare Worker in your own account. GitHub jobs that publish wait until you confirm the release with a passkey, for example on your phone. The guide "Release Site" explains how to set it up. ([#589](https://github.com/jdx/communique/pull/589), [#587](https://github.com/jdx/communique/pull/587), [#588](https://github.com/jdx/communique/pull/588), [#590](https://github.com/jdx/communique/pull/590), [#598](https://github.com/jdx/communique/pull/598))
+- `communique changelog edit` corrects the changelog entries of a merged pull request with a file in `changes/`. ([#579](https://github.com/jdx/communique/pull/579))
+- Changelog entries can stand in files such as `changes/new-installer.md` instead of the pull request description, for projects that merge without squashing. ([#579](https://github.com/jdx/communique/pull/579))
+- Prepare the draft and its packslip with release stage ([#568](https://github.com/jdx/communique/pull/568))
+- Publish crates and the draft with release publish ([#567](https://github.com/jdx/communique/pull/567))
+
+### Fixed
+
+- Say plainly what stopped publishing ([#586](https://github.com/jdx/communique/pull/586))
+- Never replace a release whose crates are going out ([#577](https://github.com/jdx/communique/pull/577))
+
 ## [1.16.0](https://github.com/jdx/communique/compare/v1.15.0...v1.16.0) - 2026-12-31
 
 ### Added
