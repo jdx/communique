@@ -89,9 +89,11 @@ async function pulls(github, repository, commits, release, gaps) {
           associatedPullRequests(first: 50) { pageInfo { hasNextPage } nodes { number title merged baseRepository { databaseId } } } } }`).join("\n")}
       } }`, { owner, name });
     part.forEach((sha, j) => {
-      const merged = (data[`c${j}`]?.associatedPullRequests?.nodes ?? [])
+      const known = data?.[`c${j}`]?.associatedPullRequests;
+      must(Array.isArray(known?.nodes), `GitHub doesn't tell the pull requests of commit ${sha}`);
+      const merged = known.nodes
         .filter((pull) => pull.merged && pull.baseRepository?.databaseId === repository.id);
-      if (data[`c${j}`]?.associatedPullRequests?.pageInfo?.hasNextPage) more++;
+      if (known.pageInfo?.hasNextPage) more++;
       for (const { number, title } of merged) found.set(number, title);
       // The pull request of the release's own commit isn't merged yet.
       if (!merged.length && sha !== release) without.push(sha);
@@ -122,9 +124,12 @@ async function locked(github, repository, tree, gaps) {
   return unique(all.flat());
 }
 
-/** The packages that a commit locks. */
+/** The packages that a commit locks. This fails if some of them can't be read. */
 export async function lockedAt(github, repository, commit) {
-  return locked(github, repository, await files(github, repository, commit), []);
+  const gaps = [];
+  const all = await locked(github, repository, await files(github, repository, commit), gaps);
+  must(!gaps.length, gaps.join(" ").replace(/\.$/, ""));
+  return all;
 }
 
 /**
