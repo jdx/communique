@@ -104,6 +104,7 @@ pub struct Changelog {
 pub enum ChangelogCommand {
     Check(Box<ChangelogCheck>),
     Preview(ChangelogPreview),
+    Edit(ChangelogEdit),
     /// Explain how to write a pull request description with changelog entries
     #[usage(effect = "read")]
     Guide,
@@ -133,10 +134,23 @@ pub struct ChangelogCheck {
     pub json: bool,
 }
 
+/// Correct the entries of a merged pull request
+///
+/// Creates changes/NUMBER.md with its present entries, or with its title if it has none.
+/// Edit and commit that file. It counts instead of the description until the next
+/// release. A file that exists already stays as it is.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ChangelogEdit {
+    /// Number of the pull request
+    #[usage(arg)]
+    pub number: String,
+}
+
 /// Show what the changelog of the next release says
 ///
-/// Collects the entries from the commit messages since the last release. A change
-/// without an entry is listed with its title. Changes no file, and needs a clone with
+/// Collects the entries from the commit messages since the last release and from the
+/// files in changes/. A change without an entry is listed with its title. Changes no file, and needs a clone with
 /// the full history.
 #[derive(Debug, Args)]
 #[usage(effect = "read")]

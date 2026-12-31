@@ -49,6 +49,7 @@ optionally publishes the result.
   real projects; `UPDATE_PLANS=1 cargo test real_projects` rewrites the plans.
 - `changelog/` checks the `## Changelog` section of pull request descriptions. Its
   format is explained in `skills/communique-pr/SKILL.md`, which `changelog guide` prints.
+  Files in `changes/` correct entries after the merge or add some.
 
 Use `jdx_err::Result` for diagnostics and tokio for asynchronous work. Tests use
 `wiremock` and `test_helpers::TempRepo`. Preserve the path-traversal checks in
