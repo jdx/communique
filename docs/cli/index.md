@@ -19,6 +19,7 @@
 - [`communique completion <SHELL>`](/cli/completion.md)
 - [`communique generate [FLAGS] <TAG> [PREV_TAG]`](/cli/generate.md)
 - [`communique publish [--dry-run] <DRAFT>`](/cli/publish.md)
+- [`communique review [FLAGS] [COMMIT]`](/cli/review.md)
 - [`communique changelog <SUBCOMMAND>`](/cli/changelog.md)
 - [`communique changelog check [FLAGS] [DESCRIPTION]`](/cli/changelog/check.md)
 - [`communique changelog preview [FLAGS] [TO]`](/cli/changelog/preview.md)

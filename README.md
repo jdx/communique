@@ -193,6 +193,10 @@ Publishing a saved draft does not invoke the model again. Use
 communiqué's marked section. [Configuration](docs/guide/configuration.md) covers
 package scopes, tag patterns, release channels, and editorial label rules.
 
+`communique review` is something else: before a release, it looks for
+[obvious malware](https://communique.jdx.dev/guide/review) in everything that changed since
+the last one.
+
 ## Update GitHub Releases
 
 Publish generated notes to an existing GitHub Release:

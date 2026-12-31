@@ -19,6 +19,8 @@ pub struct Config {
     pub rules: crate::workflow::Rules,
     /// Settings of the `release` commands.
     pub release: Option<crate::release::ReleaseConfig>,
+    /// Settings of `review`, which reads them itself, from an earlier commit.
+    pub review: Option<crate::review::ReviewConfig>,
 }
 
 #[derive(Debug, Deserialize, Default)]
@@ -98,6 +100,12 @@ const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 #checks = ["test"]  # default: the checks that the branch requires
 #every = "7d"             # for `release start --if-due`
 #types = ["feat", "fix"]
+
+# Only for `communique review`, which takes them from the previous release.
+#[review]
+#model = "claude-opus-5-6"
+#claude = ["api"]  # default: `claude` in [defaults]
+#max_cost = 10     # in dollars, at the prices of the Claude API
 "#;
 
 impl Config {
@@ -139,6 +147,9 @@ impl Config {
     fn validate(&self) -> Result<()> {
         if let Some(release) = &self.release {
             release.validate()?;
+        }
+        if let Some(review) = &self.review {
+            review.validate()?;
         }
         if let Some(defaults) = &self.defaults {
             if let Some(max_tokens) = defaults.max_tokens

@@ -355,7 +355,7 @@ pub fn read(source: Source) -> Result<Option<Settings>> {
             }
             defaults.finish(&[])?;
         }
-        for key in ["packages", "rules"] {
+        for key in ["packages", "rules", "review"] {
             root.get(key);
         }
         let sections = read_sections(&root)?;
@@ -388,6 +388,7 @@ pub fn ignored(source: &Source) -> Vec<String> {
         "packages",
         "rules",
         "release",
+        "review",
     ];
     for (key, _) in root.keys() {
         if SECTIONS.contains(&key) {

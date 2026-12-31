@@ -7,7 +7,8 @@ use serde_json::{Value, json};
 
 use crate::error::{Error, Result};
 use crate::llm::{
-    Conversation, LlmClient, StopReason, ToolCall, ToolDefinition, ToolResult, TurnResponse, Usage,
+    Answer, Conversation, LlmClient, Question, StopReason, ToolCall, ToolDefinition, ToolResult,
+    TurnResponse, Usage,
 };
 use crate::providers::anthropic_auth::AnthropicAuth;
 
@@ -76,6 +77,17 @@ struct ApiUsage {
     cache_read_input_tokens: u32,
 }
 
+impl From<ApiUsage> for Usage {
+    fn from(usage: ApiUsage) -> Self {
+        Self {
+            input_tokens: usage.input_tokens,
+            output_tokens: usage.output_tokens,
+            cache_creation_input_tokens: usage.cache_creation_input_tokens,
+            cache_read_input_tokens: usage.cache_read_input_tokens,
+        }
+    }
+}
+
 impl AnthropicProvider {
     pub fn new(auth: AnthropicAuth, model: String, max_tokens: u32, base_url: String) -> Self {
         let client = reqwest::Client::builder()
@@ -135,7 +147,42 @@ impl AnthropicProvider {
         }
     }
 
-    async fn post(&self, request: &MessagesRequest) -> Result<reqwest::Response> {
+    /// Asks one question without tools. The answer has the form of the schema.
+    pub async fn ask(&self, question: &Question<'_>) -> Result<Answer> {
+        let request = json!({
+            "model": self.model,
+            "max_tokens": self.max_tokens,
+            "system": question.system,
+            "messages": [{ "role": "user", "content": question.text }],
+            "output_config": {
+                "effort": question.effort,
+                "format": { "type": "json_schema", "schema": question.schema },
+            },
+        });
+        let resp = self.post(&request).await?;
+        if !resp.status().is_success() {
+            return Err(error_response(resp).await);
+        }
+        let response: MessagesResponse = resp.json().await?;
+        let usage = response.usage.into();
+        let text: String = response
+            .content
+            .iter()
+            .filter(|block| block["type"] == "text")
+            .filter_map(|block| block["text"].as_str())
+            .collect();
+        // With any other reason, the text may not have the form of the schema.
+        let value = match response.stop_reason.as_deref() {
+            Some("end_turn") => serde_json::from_str(&text)
+                .map_err(|_| "the model gave no valid answer".to_string()),
+            Some("refusal") => Err("the model refused to read it".into()),
+            Some("max_tokens") => Err("the model's answer was too long".into()),
+            _ => Err("the model gave no valid answer".into()),
+        };
+        Ok(Answer { value, usage })
+    }
+
+    async fn post(&self, request: &(impl Serialize + Sync)) -> Result<reqwest::Response> {
         let token = match &self.auth {
             AnthropicAuth::ApiKey(_) | AnthropicAuth::BearerToken(_) => {
                 return self.send(request, None).await;
@@ -172,7 +219,7 @@ impl AnthropicProvider {
     /// Send with the static credential, or with `access_token` when it is given.
     async fn send(
         &self,
-        request: &MessagesRequest,
+        request: &(impl Serialize + Sync),
         access_token: Option<&str>,
     ) -> Result<reqwest::Response> {
         crate::retry::retry_request_unless("Anthropic API", is_lasting_limit, || {
@@ -262,14 +309,7 @@ impl LlmClient for AnthropicProvider {
             };
 
             if !resp.status().is_success() {
-                let status = resp.status();
-                let body = resp.text().await.unwrap_or_default();
-                let message = format!("{status}: {body}");
-                return Err(if is_lasting_limit(status, &body) {
-                    Error::LimitReached(message)
-                } else {
-                    Error::Llm(message)
-                });
+                return Err(error_response(resp).await);
             }
 
             let response: MessagesResponse = resp.json().await?;
@@ -311,14 +351,20 @@ impl LlmClient for AnthropicProvider {
                 tool_calls,
                 text,
                 stop_reason,
-                usage: Usage {
-                    input_tokens: response.usage.input_tokens,
-                    output_tokens: response.usage.output_tokens,
-                    cache_creation_input_tokens: response.usage.cache_creation_input_tokens,
-                    cache_read_input_tokens: response.usage.cache_read_input_tokens,
-                },
+                usage: response.usage.into(),
             })
         })
+    }
+}
+
+async fn error_response(resp: reqwest::Response) -> Error {
+    let status = resp.status();
+    let body = resp.text().await.unwrap_or_default();
+    let message = format!("{status}: {body}");
+    if is_lasting_limit(status, &body) {
+        Error::LimitReached(message)
+    } else {
+        Error::Llm(message)
     }
 }
 
