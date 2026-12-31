@@ -280,7 +280,7 @@ Fill the draft and sign the packslip, while nothing is public yet:
           commit: ${{ needs.plan.outputs.commit }}
           artifacts: files
           files: ${{ needs.build.outputs.sums }}
-          notes: communique-notes
+          notes: notes # from release-notes
           bin: mytool
           resources: |
             completion/bash=asset:mytool.bash
@@ -308,6 +308,20 @@ build anything in the same job: whatever runs there could sign too.
 | `token` | Token for the draft. The default is the built-in one |
 | `version` | Exact communiqué version. The default is the version of the action |
 | `dry-run` | `true` checks the files and the branch, but signs nothing and makes no draft |
+
+**Files from several jobs:** put their lists below each other. This is also how signed
+macOS archives come in, which another job has made from unsigned ones:
+
+```yaml
+          artifacts: release-*
+          files: |
+            ${{ needs.build.outputs.sums }}
+            ${{ needs.sign.outputs.files }}
+```
+
+Each file may be in only one of the lists. Leave the unsigned macOS archives out of the
+first one, and give their artifact a name that `artifacts` doesn't match. A file that is in
+no list stops the step, so an empty list is noticed too.
 
 The outputs are `status`, `version`, `tag`, `release-url` and `files`. `files` is the
 list of everything in the draft, with the packslip. Pass it to `release-publish`.
