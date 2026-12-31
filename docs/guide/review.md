@@ -49,9 +49,9 @@ still read.
 Two things in a crate are left out, because Cargo doesn't use them in a dependency:
 
 - its `Cargo.lock`
-- its folders `tests`, `benches` and `examples`, unless the code of the crate names one of them.
-  Test data has hidden malware before, so the review reads all of it as soon as the crate could
-  use it
+- its folders `tests`, `benches` and `examples`, and the report says so. Test data has hidden
+  malware before, so the review reads them as soon as the crate could use them: if it has a
+  build script, is a procedural macro, or includes files in another way than with a plain name
 
 ## The report
 

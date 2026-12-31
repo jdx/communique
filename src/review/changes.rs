@@ -54,6 +54,8 @@ pub struct Material {
     pub findings: Vec<Finding>,
     /// Dependencies whose files are among the items.
     pub packages: Vec<Reading>,
+    /// Whether tests of a dependency were left out.
+    pub without_tests: bool,
     /// How many dependencies are new, also those that can't be read.
     pub dependencies: usize,
 }
@@ -129,14 +131,14 @@ impl Repo {
         Ok(Some(String::from_utf8_lossy(&file).into_owned()))
     }
 
-    /// The paths of all files with this name in a commit.
-    pub fn files_named(&self, commit: &str, name: &str) -> Result<Vec<String>> {
+    /// The paths with this name in a commit, and whether they are files.
+    pub fn files_named(&self, commit: &str, name: &str) -> Result<Vec<(String, bool)>> {
         let listed = self.git(&["ls-tree", "-r", "-z", commit])?;
         Ok(String::from_utf8_lossy(&listed)
             .split('\0')
             .filter_map(|line| line.split_once('\t'))
-            .filter(|(meta, path)| meta.starts_with("100") && file_name(path) == name)
-            .map(|(_, path)| path.to_string())
+            .filter(|(_, path)| file_name(path) == name)
+            .map(|(meta, path)| (path.to_string(), meta.starts_with("100")))
             .collect())
     }
 
