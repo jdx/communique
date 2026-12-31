@@ -44,6 +44,8 @@ pub(super) struct State {
     replace_a_file_meanwhile: bool,
     /// Somebody gives the draft another tag once a crate is out.
     rename_meanwhile: bool,
+    /// Somebody makes the tag on another commit once a crate is out.
+    tag_meanwhile: bool,
     /// Makes the draft, but answers with an error.
     pub(super) lose_the_new_draft: bool,
     /// Something else makes a draft with the same tag right after ours.
@@ -142,6 +144,9 @@ impl Respond for Responder {
             if state.replace_a_file_meanwhile && crates_are_out {
                 state.releases[index]["assets"][0]["digest"] = json!("sha256:0");
             }
+            if state.tag_meanwhile && crates_are_out {
+                state.tags.insert("v1.1.0".into(), "c".repeat(40));
+            }
             if state.rename_meanwhile && crates_are_out {
                 state.releases[index]["tag_name"] = json!("v9.9.9");
             }
@@ -161,7 +166,8 @@ impl Respond for Responder {
         }
         let tag = changes["tag_name"].as_str().unwrap().to_string();
         let commit = changes["target_commitish"].as_str().unwrap().to_string();
-        state.tags.insert(tag, commit);
+        // GitHub keeps a tag that exists.
+        state.tags.entry(tag).or_insert(commit);
         if state.lose_the_answer {
             return answer(504, Value::Null);
         }
@@ -536,6 +542,16 @@ async fn a_draft_that_was_renamed_while_the_crates_went_out_stays_a_draft() {
     let err = f.publish().await.unwrap_err().to_string();
     assert!(err.contains("is now called v9.9.9"), "{err}");
     assert!(f.state().writes.is_empty());
+}
+
+#[tokio::test]
+async fn a_tag_that_appeared_while_the_crates_went_out_stops_the_release() {
+    let f = Fixture::ready().await;
+    f.state().tag_meanwhile = true;
+    let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.contains("made the tag v1.1.0 at cccccccccc"), "{err}");
+    assert!(f.state().writes.is_empty());
+    assert_eq!(f.state().releases[0]["draft"], true);
 }
 
 #[tokio::test]

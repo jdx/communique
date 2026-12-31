@@ -140,6 +140,15 @@ pub(super) async fn publish_with(
         // the checksums cover it.
         let draft = api.release(draft.id).await?;
         check_draft(&draft, &files, &target)?;
+        // GitHub would keep the tag and publish whatever it points to.
+        if let Some(head) = api.tag_head(&target.tag).await? {
+            return Err(Error::GitHub(format!(
+                "something else made the tag {} at {} while this command ran, so the release is \
+                 still a draft. Delete the tag if it is a mistake, and repeat the command",
+                target.tag,
+                short(&head)
+            )));
+        }
         let release = api
             .publish_draft_release(&draft, &target.commit, target.is_prerelease(), &text)
             .await
