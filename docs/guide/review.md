@@ -178,8 +178,8 @@ max_cost = 5
 
 **These settings count from the next release on.** The review takes them from the commit where
 it starts and not from the one that it reads. Otherwise a change could weaken its own review.
-Options such as `--model` count at once. No other setting in `communique.toml` changes the
-review.
+Options such as `--model` count at once. Without `claude` in `[review]`, the one in
+`[defaults]` counts. No other setting in `communique.toml` changes the review.
 
 ## What a malicious change can do
 

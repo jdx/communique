@@ -314,7 +314,8 @@ impl Material {
         }
         let content = |blob: &Option<Blob>| contents.get(&blob.as_ref()?.id);
         let (old, new) = (content(&change.old), content(&change.new));
-        match new {
+        // Of a deleted file, the old content is what there is to read.
+        match if change.new.is_some() { new } else { old } {
             Some(Content::NoText) => {
                 self.unread.push(format!("{name} (not text)"));
                 return Ok(());
@@ -584,6 +585,16 @@ mod tests {
                 "the code of the action actions/checkout@v2"
             ]
         );
+    }
+
+    #[test]
+    fn a_deleted_file_without_text_is_named() {
+        let found = material(
+            |repo| repo.write_file("tool.bin", "\0"),
+            |repo| std::fs::remove_file(repo.path().join("tool.bin")).unwrap(),
+        );
+        assert_eq!(found.unread, ["tool.bin (not text)"]);
+        assert!(found.items.is_empty());
     }
 
     #[test]

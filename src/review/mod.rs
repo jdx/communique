@@ -369,7 +369,7 @@ fn plan(model: &str, material: &Material) -> String {
     let overview = parts::overview(material);
     let cost: f64 = parts
         .iter()
-        .map(|part| price(model, part, &overview).0)
+        .map(|part| price(model, part, material, &overview).0)
         .sum();
     let mut plan = format!(
         "Would read {} files in {} parts with {model}, for about ${cost:.2} at API prices",
@@ -387,8 +387,8 @@ fn plan(model: &str, material: &Material) -> String {
     plan
 }
 
-fn price(model: &str, part: &Part<'_>, overview: &str) -> (f64, f64) {
-    payment::estimate(model, part.len() + overview.len() + parts::SYSTEM.len())
+fn price(model: &str, part: &Part<'_>, material: &Material, overview: &str) -> (f64, f64) {
+    payment::estimate(model, part.len(&material.items, overview))
 }
 
 /// Why a part has no answer.
@@ -407,6 +407,7 @@ struct Budget {
     spent: f64,
     /// The most that the running parts can cost.
     reserved: f64,
+    running: usize,
 }
 
 /// Reads all parts. An error ends the review, but what is finished stays in the
@@ -424,11 +425,12 @@ async fn review(
         max: max_cost,
         spent: 0.0,
         reserved: 0.0,
+        running: 0,
     });
     let finished = Notify::new();
     let failure = Mutex::new(None);
     let ask = async |part: &Part<'_>| -> std::result::Result<parts::Outcome, Skipped> {
-        let (_, most) = price(model, part, &overview);
+        let (_, most) = price(model, part, &material, &overview);
         loop {
             // Before the check, so that no part finishes unnoticed after it.
             let mut one_finished = std::pin::pin!(finished.notified());
@@ -443,6 +445,7 @@ async fn review(
                 }
                 if budget.spent + budget.reserved + most <= budget.max {
                     budget.reserved += most;
+                    budget.running += 1;
                     break;
                 }
             }
@@ -453,6 +456,12 @@ async fn review(
         // A waiting part only sees all of this together, also a failure.
         let mut budget = budget.lock().expect("no panics");
         budget.reserved -= most;
+        budget.running -= 1;
+        if budget.running == 0 {
+            // Without what rounding leaves. A waiting part might not start then,
+            // and nothing would wake it again.
+            budget.reserved = 0.0;
+        }
         finished.notify_waiters();
         match answer {
             Ok(answer) => {
@@ -606,7 +615,7 @@ async fn ask_part(
     overview: &str,
     payment: &Payment,
 ) -> Result<crate::llm::Answer> {
-    let mut bytes = [0u8; 16];
+    let mut bytes = [0u8; parts::MARKER / 2];
     getrandom::fill(&mut bytes).map_err(|e| Error::Llm(format!("no random numbers: {e}")))?;
     let marker: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
     payment
