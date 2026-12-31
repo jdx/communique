@@ -61,7 +61,18 @@ export async function enroll(answer = (options) => credential(options, { create:
 }
 
 export async function serve(hub, { settings = {}, passkey } = {}) {
+  passkey ??= (await enroll()).passkey;
   const dir = mkdtempSync(join(tmpdir(), "release-site-"));
+  const remove = () => rmSync(dir, { recursive: true, force: true });
+  try {
+    return await start(dir, remove, hub, settings, passkey);
+  } catch (error) {
+    remove();
+    throw error;
+  }
+}
+
+async function start(dir, remove, hub, settings, passkey) {
   for (const folder of ["worker", "build", "test"]) cpSync(join(root, folder), join(dir, folder), { recursive: true });
   const config = JSON.parse(readFileSync(join(root, "wrangler.jsonc"), "utf8").replace(/^\s*\/\/.*$/gm, ""));
   config.main = "test/main.js";
@@ -74,19 +85,20 @@ export async function serve(hub, { settings = {}, passkey } = {}) {
     READY: ready,
     ORIGIN: origin, OWNER: "owner@example.org", ACCOUNTS: "example", APP_ID: "8",
     APP_KEY: app.privateKey.export({ type: "pkcs8", format: "der" }).toString("base64"),
-    WEBHOOK_SECRET: secret, STATUS_KEY: statusKey, PASSKEY: passkey ?? (await enroll()).passkey,
+    WEBHOOK_SECRET: secret, STATUS_KEY: statusKey, PASSKEY: passkey,
     REPORTERS: JSON.stringify({ "example/widget": { workflows: ["release.yml"], refs: ["refs/heads/main"] } }), ...settings,
   };
   writeFileSync(join(dir, ".dev.vars"), Object.entries(vars).map(([name, value]) => `${name}='${value}'`).join("\n"));
   const child = spawn("wrangler", ["dev", "--local", "--port", String(port), "--inspector-port", String(port + 1000)],
     { cwd: dir, stdio: ["ignore", "pipe", "pipe"], env: { ...process.env, WRANGLER_SEND_METRICS: "false" } });
-  const closed = once(child, "close");
   let log = "";
+  // It fails if there is no Wrangler.
+  const closed = once(child, "close").catch((error) => { log += error.message; });
   for (const stream of [child.stdout, child.stderr]) stream.on("data", (chunk) => (log += chunk));
   const site = { ...client(), log: () => log, stop: async () => {
     child.kill();
     await closed;
-    rmSync(dir, { recursive: true, force: true });
+    remove();
   } };
   try {
     for (let i = 0, others = 0; ; i++) {
