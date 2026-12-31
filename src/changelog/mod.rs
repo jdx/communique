@@ -4,6 +4,7 @@
 //! changes for users. `changelog check` reads that section. It calls no model and
 //! needs no token.
 
+mod bump;
 mod entry;
 mod files;
 mod history;
@@ -18,8 +19,10 @@ use regex::Regex;
 use serde::{Deserialize, Serialize};
 
 use crate::error::{Error, Result};
+pub use bump::{Bump, bump};
 use entry::{Entry, Kind, Section, Source};
 pub use files::edit;
+pub use history::version as version_of_tag;
 pub use preview::preview;
 pub use write::write;
 

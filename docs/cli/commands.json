@@ -1234,8 +1234,8 @@
               {
                 "name": "version-command",
                 "usage": "--version-command <VERSION_COMMAND>",
-                "help": "Shell command that updates the version and changelog (default: release.version_command in communique.toml)",
-                "help_first_line": "Shell command that updates the version and changelog (default: release.version_command in communique.toml)",
+                "help": "Shell command that updates the version and changelog, instead of release.version or release.version_command in communique.toml",
+                "help_first_line": "Shell command that updates the version and changelog, instead of release.version or release.version_command in communique.toml",
                 "short": [],
                 "long": [
                   "version-command"

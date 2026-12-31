@@ -5,7 +5,11 @@ use std::process::{Command, Stdio};
 
 use super::api::{Check, CheckState, PullRequest};
 use super::due::{not_due_yet, nothing_worth_releasing};
-use super::{BRANCH_PREFIX, Context, Outcome, PUBLISHING, Status, branch_for, is_version, short};
+use super::repo::Worktree;
+use super::{
+    BRANCH_PREFIX, Context, Outcome, PUBLISHING, Status, VersionRule, branch_for, is_version,
+    short, version,
+};
 use crate::error::{Error, Result};
 
 /// How many commits of the base branch to look at for one that passed.
@@ -29,7 +33,13 @@ struct OpenRelease {
     pr: PullRequest,
 }
 
-/// What the version command left behind.
+/// What sets the version.
+enum How {
+    Command(String),
+    Rule(VersionRule),
+}
+
+/// The next release, committed but not pushed.
 struct Prepared {
     version: String,
     notes: String,
@@ -38,15 +48,17 @@ struct Prepared {
 }
 
 pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
-    let command = opts
-        .version_command
-        .as_deref()
-        .or(ctx.config.version_command.as_deref())
-        .filter(|c| !c.trim().is_empty())
+    let given = |command: &'_ Option<String>| {
+        let command = command.as_deref().filter(|c| !c.trim().is_empty());
+        command.map(|c| How::Command(c.to_string()))
+    };
+    let how = given(&opts.version_command)
+        .or(ctx.config.version.map(How::Rule))
+        .or_else(|| given(&ctx.config.version_command))
         .ok_or_else(|| {
             Error::Config(
-                "no version command. Set `version_command` under [release] in communique.toml, \
-                 or pass --version-command"
+                "nothing says how to set the version. Set `version = \"cargo\"` or \
+                 `version_command` under [release] in communique.toml, or pass --version-command"
                     .into(),
             )
         })?;
@@ -167,10 +179,15 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
 
     eprintln!("Preparing a release from {}", short(&source));
     ctx.repo.add_missing_tags()?;
-    let Some(prepared) = prepare(ctx, &source, command)? else {
+    let Some(prepared) = prepare(ctx, &source, &how)? else {
         return Ok(Outcome::new(
             Status::Nothing,
-            "Nothing to release: the version command changed no files",
+            match how {
+                How::Command(_) => "Nothing to release: the version command changed no files",
+                How::Rule(VersionRule::Cargo) => {
+                    "Nothing to release: no commit since the last release changed the crate"
+                }
+            },
         ));
     };
     let Prepared {
@@ -194,7 +211,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
         && open.version != version
     {
         return Err(Error::Git(format!(
-            "the version command chose {version}, but release {} is still open: {}. \
+            "the next version is {version}, but release {} is still open: {}. \
              Close that pull request to give up on it",
             open.version, open.pr.html_url
         )));
@@ -207,7 +224,7 @@ pub async fn start(ctx: &Context, opts: &StartOptions) -> Result<Outcome> {
         .exists_on_remote(&format!("{PUBLISHING}{version}"))?;
     if ctx.repo.exists_on_remote(&format!("refs/tags/{tag}"))? {
         return Err(Error::Git(format!(
-            "the tag {tag} exists already. The version command has to choose a newer version"
+            "the tag {tag} exists already. The next release needs a newer version"
         )));
     }
 
@@ -285,8 +302,8 @@ fn going_out(version: &str) -> Error {
     Error::Git(format!(
         "crates of {version} may be public already, so this release can't be replaced. Repeat \
          the run that publishes it. To give up on {version} instead, close its pull request, \
-         delete {PUBLISHING}{version} from the remote, and let the version command choose a \
-         newer version"
+         delete {PUBLISHING}{version} from the remote, and pass a --version-command that \
+         sets a newer version"
     ))
 }
 
@@ -480,10 +497,45 @@ async fn first_unpassed<'a>(
     Ok(None)
 }
 
-/// Run the version command on a clean checkout of `source` and commit what it
-/// changed. `None` when it changed nothing.
-fn prepare(ctx: &Context, source: &str, command: &str) -> Result<Option<Prepared>> {
+/// Set the version in a clean checkout of `source` and commit what that changed.
+/// `None` when it changed nothing.
+fn prepare(ctx: &Context, source: &str, how: &How) -> Result<Option<Prepared>> {
     let worktree = ctx.repo.worktree(source)?;
+    let (version, notes) = match how {
+        How::Command(command) => run_version_command(&worktree, source, command)?,
+        How::Rule(VersionRule::Cargo) => match version::set(ctx, &worktree)? {
+            Some(next) => next,
+            None => return Ok(None),
+        },
+    };
+    let files = worktree.stage()?;
+    if files.is_empty() {
+        return Ok(None);
+    }
+    if !is_version(&version) {
+        return Err(Error::Config(if version.is_empty() {
+            "the version command changed files but wrote no version to \
+             $COMMUNIQUE_VERSION_FILE"
+                .into()
+        } else {
+            format!("the version command wrote an invalid version: '{version}'")
+        }));
+    }
+    let commit = worktree.commit(&ctx.config.title_for(&version)?, source)?;
+    Ok(Some(Prepared {
+        notes,
+        version,
+        commit,
+        files,
+    }))
+}
+
+/// The version and the notes that the command wrote. Both can be empty.
+fn run_version_command(
+    worktree: &Worktree<'_>,
+    source: &str,
+    command: &str,
+) -> Result<(String, String)> {
     let answers = tempfile::Builder::new()
         .prefix("communique-answers-")
         .tempdir()?;
@@ -509,27 +561,8 @@ fn prepare(ctx: &Context, source: &str, command: &str) -> Result<Option<Prepared
                 .into(),
         ));
     }
-    let files = worktree.stage()?;
-    if files.is_empty() {
-        return Ok(None);
-    }
     let version = read_optional(&version_file)?.trim().to_string();
-    if !is_version(&version) {
-        return Err(Error::Config(if version.is_empty() {
-            "the version command changed files but wrote no version to \
-             $COMMUNIQUE_VERSION_FILE"
-                .into()
-        } else {
-            format!("the version command wrote an invalid version: '{version}'")
-        }));
-    }
-    let commit = worktree.commit(&ctx.config.title_for(&version)?, source)?;
-    Ok(Some(Prepared {
-        notes: read_optional(&notes_file)?,
-        version,
-        commit,
-        files,
-    }))
+    Ok((version, read_optional(&notes_file)?))
 }
 
 fn read_optional(path: &Path) -> Result<String> {

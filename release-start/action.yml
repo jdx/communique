@@ -14,7 +14,7 @@ inputs:
     description: Exact communique version to install, such as "1.13.0" (default is the version of this action)
     required: false
   version-command:
-    description: Shell command that updates the version, instead of release.version_command in communique.toml
+    description: Shell command that updates the version, instead of release.version or release.version_command in communique.toml
     required: false
   replace:
     description: Replace an unpublished release even if none of its checks failed

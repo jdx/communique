@@ -204,7 +204,7 @@ Start a release: push its branch and open the pull request
 
 Takes the newest commit of the base branch that passed its checks, runs the repository's version command on it, and adds one commit with the result. Later merges don't change the branch. Running it again changes nothing, unless a check of the unpublished release failed and a newer commit passed.
 """#
-        flag --version-command help="Shell command that updates the version and changelog (default: release.version_command in communique.toml)" {
+        flag --version-command help="Shell command that updates the version and changelog, instead of release.version or release.version_command in communique.toml" {
             arg <VERSION_COMMAND>
         }
         flag --replace help="Replace an unpublished release even if none of its checks failed" effect=destructive

@@ -92,6 +92,7 @@ const TEMPLATE: &str = r#"# Extra instructions appended to the system prompt.
 
 # Only for `communique release start` and `communique release finish`.
 #[release]
+#version = "cargo"  # communique sets the version of a crate, or a command does:
 #version_command = "./scripts/prepare-release"
 #tag = "v{version}"
 #title = "chore: release {version}"
@@ -256,6 +257,25 @@ openai_reasoning = "always"
     fn test_every_and_types_are_checked_without_format() {
         assert!(load("[release]\nevery = \"7d\"\ntypes = [\"feat\"]\n").is_ok());
         assert!(load("[release]\nevery = \"weekly\"\n").is_err());
+        assert!(load("[release]\nversion = \"cargo\"\n").is_ok());
+        assert!(load("[release]\nformat = 0\nversion = \"cargo\"\n").is_ok());
+        assert!(load("[release]\nversion = \"npm\"\n").is_err());
+        let suffix = "[release]\nversion = \"cargo\"\ntag = \"v{version}-release\"\n";
+        assert!(load(suffix).is_err());
+        let format = "[release]\nformat = 0\nversion = \"cargo\"\ntag = \"x-v{{ version }}\"\n";
+        assert!(load(format).is_ok());
+        for (tag, ok) in [
+            ("x-{version}", true),
+            ("{version}", true),
+            ("v1.{version}", false),
+            ("v1{version}", false),
+            ("py3.12-{version}", false),
+            ("py3.12-v{version}", true),
+        ] {
+            let config = format!("[release]\nversion = \"cargo\"\ntag = \"{tag}\"\n");
+            assert_eq!(load(&config).is_ok(), ok, "{tag}");
+        }
+        assert!(load("[release]\nversion = \"cargo\"\nversion_command = \"x\"\n").is_err());
         assert!(load("[release]\ntypes = []\n").is_err());
         assert!(load("[release]\nif = \"days > 7\"\n").is_err());
     }

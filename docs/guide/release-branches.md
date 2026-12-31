@@ -19,7 +19,15 @@ call a model. They need GitHub, git 2.38 or newer, and `GITHUB_TOKEN`.
 
 ## Start a release
 
-Tell communiqué in `communique.toml` how your repository sets its version:
+Tell communiqué in `communique.toml` how your repository sets its version. For a single
+Rust crate, it can do that itself:
+
+```toml
+[release]
+version = "cargo"
+```
+
+For everything else, name [a command of your own](#the-version-command):
 
 ```toml
 [release]
@@ -36,13 +44,41 @@ communique release start
 It
 
 1. takes the newest commit on `main` whose required checks passed
-2. runs the version command in a temporary checkout of that commit
-3. makes one commit with everything the command changed, and a
+2. sets the version in a temporary checkout of that commit, or runs the version command there
+3. makes one commit with everything that changed, and a
    `Release-source: <commit>` trailer
 4. pushes it as `release/<version>` and opens a pull request into `main`
 
 Your own checkout and branches stay as they are. Tags that you are missing are
 fetched, because the version command may need them.
+
+### The version of a crate
+
+With `version = "cargo"`, `release start` works out the next version from the commits since the
+last release. Then it changes `Cargo.toml` and `Cargo.lock`, and writes the section in
+`CHANGELOG.md` like [`communique changelog write`](/guide/changelog#write-changelog-md).
+
+Only commits that change a file of the crate count, as `cargo package --list` names them now or
+did in the last release. If there are none, for example after changes to CI only, there is no
+release. The changelog has the entries of all commits.
+
+| Biggest change | From 1.2.3 | From 0.2.3 |
+|----------------|------------|------------|
+| Breaking: `!` in the title, a `BREAKING CHANGE:` footer or a `Breaking` entry | 2.0.0 | 0.3.0 |
+| `feat` | 1.3.0 | 0.2.4 |
+| Anything else | 1.2.4 | 0.2.4 |
+
+- A `Breaking` entry in [`changes/`](/guide/changelog) counts too. One that takes a `!` back
+  doesn't make the version smaller.
+- A breaking change that nobody names isn't noticed. Let
+  [cargo-semver-checks](https://github.com/obi1kenobi/cargo-semver-checks) check the release
+  branch.
+- The version in `Cargo.toml` has to be the one of the last release, and its tag has to exist.
+  Make the first release by hand.
+- It doesn't work in a workspace with several packages, or after a prerelease. Use a version
+  command there. For a single release, `--version-command` replaces the setting.
+- `tag` has to end with `{version}`. If another number comes before it, put a `v` between them, as in `py3.12-v{version}`.
+- It needs cargo.
 
 ### The version command
 
@@ -116,7 +152,7 @@ version twice, so the same version from another commit could never be finished.
 `release publish` therefore creates the git ref `refs/communique/publishing/<version>`
 before the first crate, and deletes it once the tag exists. If publishing stops in
 between, `release start` fails until you repeat it. To give up on that version instead, close
-the pull request, delete the ref, and let the version command choose a newer version:
+the pull request, delete the ref, and choose a newer version:
 
 ```sh
 git push origin --delete refs/communique/publishing/1.3.0

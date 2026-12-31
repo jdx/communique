@@ -266,11 +266,32 @@ pub fn commit_files(root: &Path, commit: &str) -> Result<Vec<String>> {
         commit,
         "--",
     ];
-    Ok(git(root, &args, None)?
-        .split('\0')
-        .filter(|file| !file.is_empty())
-        .map(String::from)
-        .collect())
+    Ok(names(&git(root, &args, None)?))
+}
+
+/// The files that a commit changed itself. For a merge, these are the ones that are
+/// different from what they were in each of its parents.
+pub fn own_files(root: &Path, commit: &str) -> Result<Vec<String>> {
+    let args = ["diff-tree", "--root", "--no-commit-id", "--no-renames"];
+    let args = [&args[..], &["--name-only", "-r", "-c", "-z", commit, "--"]].concat();
+    Ok(names(&git(root, &args, None)?))
+}
+
+/// The files that a commit changed. For a merge, these are the ones that it changed on
+/// the branch that it was made on.
+pub fn files_since_parent(root: &Path, commit: &str) -> Result<Vec<String>> {
+    let parents = parents(root, commit)?;
+    let Some(parent) = parents.first() else {
+        return commit_files(root, commit);
+    };
+    let args = ["diff-tree", "--no-renames", "--name-only", "-r", "-z"];
+    let args = [&args[..], &[parent, commit, "--"]].concat();
+    Ok(names(&git(root, &args, None)?))
+}
+
+fn names(output: &str) -> Vec<String> {
+    let names = output.split('\0').filter(|name| !name.is_empty());
+    names.map(String::from).collect()
 }
 
 pub fn commit_date(root: &Path, commit: &str) -> Result<String> {

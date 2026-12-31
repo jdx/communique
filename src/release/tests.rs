@@ -1552,3 +1552,282 @@ fn the_origin_must_be_the_released_repository() {
         "https://example.com/acme/tool"
     );
 }
+
+/// A crate as version 1.0.0, released as `cargo-v1.0.0`.
+async fn crate_fixture() -> Fixture {
+    let mut f = Fixture::new().await;
+    f.config.version = Some(VersionRule::Cargo);
+    f.config.tag = Some("cargo-v{version}".into());
+    let work = f.work();
+    std::fs::create_dir(work.join("src")).unwrap();
+    std::fs::write(work.join("src/lib.rs"), "").unwrap();
+    std::fs::write(work.join("src/old.rs"), "").unwrap();
+    std::fs::write(
+        work.join("Cargo.toml"),
+        "[package]\nname = \"example\"\nversion = \"1.0.0\" # ours\nedition = \"2021\"\n\
+         include = [\"src\"]\n",
+    )
+    .unwrap();
+    std::fs::write(
+        work.join("Cargo.lock"),
+        "version = 3\n\n[[package]]\nname = \"example\"\nversion = \"1.0.0\"\n",
+    )
+    .unwrap();
+    f.merge("CHANGELOG.md", "# Changelog\n");
+    git(&work, &["tag", "cargo-v1.0.0"]);
+    git(&work, &["push", "-q", "origin", "cargo-v1.0.0"]);
+    f
+}
+
+/// Commit a change of one file with this message. No content deletes the file.
+async fn change(f: &Fixture, file: &str, content: Option<&str>, message: &str) {
+    let work = f.work();
+    match content {
+        Some(content) => std::fs::write(work.join(file), content).unwrap(),
+        None => std::fs::remove_file(work.join(file)).unwrap(),
+    }
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", message]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let sha = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&sha, Some("success")).await;
+}
+
+#[tokio::test]
+async fn start_sets_the_version_of_a_crate() {
+    let f = crate_fixture().await;
+    change(&f, "src/lib.rs", Some("//! x"), "feat: say x (#1)").await;
+    // Not in the crate, so it doesn't make a major version.
+    change(&f, "ci.txt", Some("x"), "ci!: test elsewhere (#2)").await;
+    f.accept_new_pr().await;
+
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.status, Status::Started);
+    assert_eq!(outcome.version.as_deref(), Some("1.1.0"));
+    assert_eq!(outcome.tag.as_deref(), Some("cargo-v1.1.0"));
+    let show = |file: &str| {
+        let file = format!("release/1.1.0:{file}");
+        git(&f.origin(), &["show", &file])
+    };
+    assert!(show("Cargo.toml").contains("version = \"1.1.0\" # ours"));
+    assert!(show("Cargo.lock").contains("version = \"1.1.0\""));
+    assert!(show("CHANGELOG.md").contains("Say x"));
+    let changed = ["diff", "--name-only", "main", "release/1.1.0"];
+    assert_eq!(
+        git(&f.origin(), &changed),
+        "CHANGELOG.md\nCargo.lock\nCargo.toml"
+    );
+}
+
+#[tokio::test]
+async fn start_only_counts_commits_that_change_the_crate() {
+    let f = crate_fixture().await;
+    let dry_run = || {
+        f.start_with(StartOptions {
+            dry_run: true,
+            ..Default::default()
+        })
+    };
+    change(&f, "ci.txt", Some("x"), "feat: test elsewhere").await;
+    let outcome = dry_run().await.unwrap();
+    assert_eq!(outcome.status, Status::Nothing, "{}", outcome.message);
+
+    // The crate doesn't have this file any more.
+    change(&f, "src/old.rs", None, "fix!: remove old").await;
+    let outcome = dry_run().await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("2.0.0"));
+
+    // A command that is passed comes before the setting.
+    let command = format!("{BUMP}; printf 3.0.0 > \"$COMMUNIQUE_VERSION_FILE\"");
+    let outcome = f
+        .start_with(StartOptions {
+            version_command: Some(command),
+            dry_run: true,
+            ..Default::default()
+        })
+        .await
+        .unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("3.0.0"));
+}
+
+#[tokio::test]
+async fn start_explains_what_it_cant_do_with_a_crate() {
+    let f = crate_fixture().await;
+    let error = || async {
+        let result = f.start_with(StartOptions::default()).await;
+        result.unwrap_err().to_string()
+    };
+    let manifest = |version: &str, rest: &str| {
+        format!("[package]\nname = \"example\"\nversion = \"{version}\"\n{rest}")
+    };
+    let set = manifest("1.5.0", "");
+    change(&f, "Cargo.toml", Some(&set), "chore: a").await;
+    assert!(error().await.contains("no tag cargo-v1.5.0"));
+
+    let set = manifest("2.0.0-beta.1", "");
+    change(&f, "Cargo.toml", Some(&set), "chore: b").await;
+    assert!(error().await.contains("not after 2.0.0-beta.1"));
+
+    let work = f.work();
+    std::fs::create_dir_all(work.join("other/src")).unwrap();
+    std::fs::write(work.join("other/src/lib.rs"), "").unwrap();
+    let other = "[package]\nname = \"other\"\nversion = \"1.0.0\"\n";
+    std::fs::write(work.join("other/Cargo.toml"), other).unwrap();
+    let set = manifest("1.0.0", "[workspace]\nmembers = [\"other\"]\n");
+    change(&f, "Cargo.toml", Some(&set), "chore: c").await;
+    assert!(error().await.contains("several packages"));
+    assert!(!f.remote_has("refs/heads/release/"));
+    assert_eq!(git(&f.work(), &["worktree", "list"]).lines().count(), 1);
+}
+
+#[tokio::test]
+async fn start_finds_a_breaking_change_wherever_it_is_named() {
+    let version = |f: Fixture| async move {
+        let outcome = f
+            .start_with(StartOptions {
+                dry_run: true,
+                ..Default::default()
+            })
+            .await
+            .unwrap();
+        outcome.version.unwrap()
+    };
+
+    // In a correction of an earlier change.
+    let f = crate_fixture().await;
+    let entry = "- Breaking: `x` is gone.\n  Upgrade: Use `y`.\n";
+    std::fs::create_dir(f.work().join("changes")).unwrap();
+    change(&f, "src/lib.rs", Some("//! x"), "fix: adjust x (#5)").await;
+    change(&f, "changes/5.md", Some(entry), "docs: correct #5 (#6)").await;
+    assert_eq!(version(f).await, "2.0.0");
+
+    // In an entry that nothing links to a change.
+    let f = crate_fixture().await;
+    std::fs::create_dir(f.work().join("changes")).unwrap();
+    change(&f, "src/lib.rs", Some("//! x"), "fix: adjust x").await;
+    change(&f, "changes/x.md", Some(entry), "docs: say it").await;
+    assert_eq!(version(f).await, "2.0.0");
+
+    // In such an entry that a merge brought in.
+    let f = crate_fixture().await;
+    let work = f.work();
+    change(&f, "src/lib.rs", Some("//! x"), "fix: adjust x").await;
+    git(&work, &["checkout", "-q", "-b", "topic"]);
+    std::fs::create_dir(work.join("changes")).unwrap();
+    std::fs::write(work.join("changes/x.md"), entry).unwrap();
+    std::fs::write(work.join("ci.txt"), "x").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "docs: say it"]);
+    // The merge doesn't bring in what the branch took back.
+    git(&work, &["rm", "-q", "ci.txt"]);
+    git(&work, &["commit", "-q", "-m", "chore: clean up"]);
+    git(&work, &["checkout", "-q", "main"]);
+    let message = "docs: say it (#1)";
+    git(&work, &["merge", "-q", "--no-ff", "-m", message, "topic"]);
+    git(&work, &["push", "-q", "origin", "main"]);
+    let sha = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&sha, Some("success")).await;
+    assert_eq!(version(f).await, "2.0.0");
+
+    // Only in the message of a merge.
+    for (file, expected) in [("src/lib.rs", "2.0.0"), ("ci.txt", "1.0.1")] {
+        let f = crate_fixture().await;
+        change(&f, "src/old.rs", Some("//! x"), "fix: say x").await;
+        let work = f.work();
+        git(&work, &["checkout", "-q", "-b", "topic"]);
+        std::fs::write(work.join(file), "//! y").unwrap();
+        git(&work, &["add", "-A"]);
+        git(&work, &["commit", "-q", "-m", "fix: adjust"]);
+        git(&work, &["checkout", "-q", "main"]);
+        let message = "feat!: replace the API (#1)";
+        git(&work, &["merge", "-q", "--no-ff", "-m", message, "topic"]);
+        git(&work, &["push", "-q", "origin", "main"]);
+        let sha = git(&work, &["rev-parse", "HEAD"]);
+        f.check(&sha, Some("success")).await;
+        if expected == "1.0.1" {
+            // A correction of that merge isn't about the crate either.
+            std::fs::create_dir(work.join("changes")).unwrap();
+            change(&f, "changes/1.md", Some(entry), "docs: correct #1 (#2)").await;
+        }
+        assert_eq!(version(f).await, expected, "{file}");
+    }
+}
+
+#[tokio::test]
+async fn start_finds_nothing_after_a_release_was_merged_back() {
+    let f = crate_fixture().await;
+    let work = f.work();
+    change(&f, "src/lib.rs", Some("//! x"), "fix: say x").await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.0.1"));
+
+    change(&f, "ci.txt", Some("x"), "ci: adjust").await;
+    git(&work, &["fetch", "-q", "origin"]);
+    git(&work, &["tag", "cargo-v1.0.1", "origin/release/1.0.1"]);
+    git(&work, &["push", "-q", "origin", "cargo-v1.0.1"]);
+    let message = "chore: merge v1.0.1 back into main";
+    git(
+        &work,
+        &["merge", "-q", "--no-ff", "-m", message, "cargo-v1.0.1"],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    let sha = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&sha, Some("success")).await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version, None);
+}
+
+#[tokio::test]
+async fn start_finds_what_only_a_merge_changed_and_ignores_a_local_tag() {
+    let f = crate_fixture().await;
+    let work = f.work();
+    change(&f, "src/lib.rs", Some("//! x"), "feat: add x").await;
+    git(&work, &["tag", "cargo-v1.0.1"]);
+    change(&f, "src/lib.rs", Some("//! y"), "fix: say y").await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.1.0"));
+    let changelog = git(&f.origin(), &["show", "release/1.1.0:CHANGELOG.md"]);
+    assert!(changelog.to_lowercase().contains("add x"), "{changelog}");
+
+    let f = crate_fixture().await;
+    let work = f.work();
+    git(&work, &["checkout", "-q", "-b", "topic"]);
+    std::fs::write(work.join("ci.txt"), "x").unwrap();
+    git(&work, &["add", "-A"]);
+    git(&work, &["commit", "-q", "-m", "ci: adjust"]);
+    git(&work, &["checkout", "-q", "main"]);
+    git(&work, &["merge", "-q", "--no-ff", "--no-commit", "topic"]);
+    std::fs::write(work.join("src/lib.rs"), "//! z").unwrap();
+    git(
+        &work,
+        &["commit", "-q", "-a", "-m", "feat!: replace the API"],
+    );
+    git(&work, &["push", "-q", "origin", "main"]);
+    let sha = git(&work, &["rev-parse", "HEAD"]);
+    f.check(&sha, Some("success")).await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("2.0.0"));
+}
+
+#[tokio::test]
+async fn start_adds_no_cargo_lock_and_notices_another_tag() {
+    let f = crate_fixture().await;
+    change(&f, "Cargo.lock", None, "chore: don't keep it").await;
+    change(&f, "src/lib.rs", Some("//! x"), "fix: say x").await;
+    f.accept_new_pr().await;
+    let outcome = f.start_with(StartOptions::default()).await.unwrap();
+    assert_eq!(outcome.version.as_deref(), Some("1.0.1"));
+    let files = ["ls-tree", "--name-only", "release/1.0.1"];
+    assert!(!git(&f.origin(), &files).contains("Cargo.lock"));
+
+    git(&f.work(), &["tag", "-f", "cargo-v1.0.0", "v1.0.0"]);
+    let options = StartOptions {
+        dry_run: true,
+        ..Default::default()
+    };
+    let error = f.start_with(options).await.unwrap_err().to_string();
+    assert!(error.contains("another commit here"), "{error}");
+}
