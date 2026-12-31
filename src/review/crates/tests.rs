@@ -219,6 +219,7 @@ async fn what_cannot_be_read_is_named() {
             "crate odd 1.0.0: LIB.rs (twice in the archive)",
             "crate odd 1.0.0: link (not an ordinary file)",
             "crate odd 1.0.0: logo.png (not text)",
+            "the earlier packages in Cargo.lock (a link, too large, or not a valid lock file)",
         ]
     );
     assert!(found.packages[0].incomplete);
