@@ -6,7 +6,7 @@
 
 Show what the changelog of the next release says
 
-Collects the entries from the commit messages since the last release. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.
+Collects the entries from the commit messages since the last release and from the files in changes/. A change without an entry is listed with its title. Changes no file, and needs a clone with the full history.
 
 ## Arguments
 - **`[TO]`** — Release to show instead of the next one, as a tag or another git reference (default: HEAD)

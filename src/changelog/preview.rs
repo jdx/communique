@@ -8,7 +8,8 @@ use std::sync::LazyLock;
 use regex::Regex;
 use serde::Serialize;
 
-use super::entry::{self, Entry, Kind, Source};
+use super::entry::{self, Entry, Kind, Section, Source};
+use super::files::{self, File};
 use super::history::{self, Commit};
 use super::{ADVISORY, REVERTED_COMMIT, REVERTED_NUMBER, TITLE, is_dependency_file};
 use crate::error::Result;
@@ -32,6 +33,9 @@ pub struct Item {
     pub commits: Vec<String>,
     /// The change has no entry, so this is its title.
     pub from_title: bool,
+    /// The file in `changes/` that has the entry.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub file: Option<String>,
 }
 
 /// A change that isn't in the changelog.
@@ -135,6 +139,7 @@ impl<'a> Change<'a> {
             changes: self.number.into_iter().collect(),
             commits: vec![self.commit.sha.clone()],
             from_title,
+            file: None,
         }
     }
 
@@ -230,6 +235,12 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
             (from, base)
         }
     };
+    let files = match (tag, to) {
+        (Some(_), _) => files::in_release(root, &head)?,
+        // What isn't committed yet shows up too, so that people can try it.
+        (None, "HEAD") => files::on_disk(root)?,
+        _ => files::in_commit(root, &head)?,
+    };
     let commits = history::commits(root, base.as_deref(), &head)?;
     let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
 
@@ -244,8 +255,15 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
         problems: Vec::new(),
     };
     let date = history::commit_date(root, &head)?;
-    preview.collect(root, &changes)?;
-    preview.find_due_removals(root, &head, &date)?;
+    let files = preview.assign(root, &changes, files, base.as_deref(), &head)?;
+    // For one that can't be read, the commit message still counts.
+    let readable = files
+        .corrections
+        .iter()
+        .filter(|(_, file)| file.section.is_ok());
+    let replaced = readable.map(|(i, _)| *i).collect();
+    preview.collect(root, &changes, files)?;
+    preview.find_due_removals(root, &changes, &replaced, &head, &date)?;
     if tag.is_some() {
         preview.date = Some(date);
     }
@@ -257,11 +275,18 @@ pub fn preview(root: &Path, to: Option<&str>, from: Option<&str>) -> Result<Prev
 struct Reverts {
     /// Changes that are undone, and the change that did it.
     undone: HashMap<usize, usize>,
+    /// The same changes with every revert that counts, because there can be several.
+    all: HashMap<usize, Vec<usize>>,
     /// Reverts of nothing but these changes.
     complete: HashSet<usize>,
 }
 
 impl Reverts {
+    fn add(&mut self, target: usize, revert: usize) {
+        self.undone.insert(target, revert);
+        self.all.entry(target).or_default().push(revert);
+    }
+
     /// `changes` starts with the newest one, so a revert that is itself undone is known
     /// before its turn.
     fn find(root: &Path, changes: &[Change<'_>]) -> Result<Self> {
@@ -302,14 +327,14 @@ impl Reverts {
                 if !seen.insert(target) {
                     continue;
                 }
-                reverts.undone.insert(target, i);
+                reverts.add(target, i);
                 // What a merge brought in is gone with it.
                 let commit = changes[target].commit;
                 if commit.is_merge {
                     for sha in history::merged_commits(root, &commit.sha, parent)? {
                         match by_sha.get(sha.as_str()) {
                             Some(merged) => {
-                                reverts.undone.insert(*merged, i);
+                                reverts.add(*merged, i);
                             }
                             None => complete = false,
                         }
@@ -352,30 +377,326 @@ fn entries_of(
         .collect()
 }
 
+/// Whether a commit message has no section at all.
+fn is_silent(change: &Change<'_>) -> bool {
+    matches!(
+        entry::parse(&change.commit.message, Source::Commit),
+        Ok(None)
+    )
+}
+
+/// The pull request that a commit belongs to, by its message.
+pub fn number(commit: &Commit) -> Option<u64> {
+    Change::new(commit).number
+}
+
+/// What a file starts with that corrects a change without a section.
+pub fn title_as_section(root: &Path, commit: &Commit) -> Result<String> {
+    let change = Change::new(commit);
+    let item = if change.is_revert() {
+        Ok(change.titled(Kind::Changed))
+    } else {
+        change.title_entry(root)?
+    };
+    Ok(match item {
+        Ok(item) => {
+            let mut entry = item.entry;
+            if entry.kind == Kind::Breaking {
+                // It's required, and nobody but the author knows it.
+                entry.upgrade = Some(String::new());
+            }
+            entry.to_string()
+        }
+        Err(_) => Section {
+            none: true,
+            ..Default::default()
+        }
+        .to_string(),
+    })
+}
+
+/// The change that a commit belongs to. For a commit without a number, that's the merge
+/// of its pull request.
+fn owner(root: &Path, changes: &[Change<'_>], commit: &str, head: &str) -> Result<Option<usize>> {
+    let find = |sha: &str| changes.iter().position(|c| c.commit.sha == sha);
+    let Some(own) = find(commit) else {
+        return Ok(None);
+    };
+    if changes[own].number.is_none()
+        && let Some(merge) = history::merged_by(root, commit, head)?.and_then(|sha| find(&sha))
+        && changes[merge].number.is_some()
+    {
+        return Ok(Some(merge));
+    }
+    Ok(Some(own))
+}
+
+/// Leave out corrections that were taken back. The original entries count then.
+fn drop_withdrawn(
+    root: &Path,
+    head: &str,
+    corrections: &mut HashMap<usize, File>,
+    is_new: impl Fn(&File) -> bool,
+) -> Result<()> {
+    if corrections.values().all(&is_new) {
+        return Ok(());
+    }
+    let added = files::added(root, &format!("{head}\n"))?;
+    let committed = corrections.values().filter(|file| !is_new(file));
+    let committed: Vec<(&str, &str)> = committed
+        .filter_map(|file| {
+            let added = added.iter().find(|added| added.path == file.path)?;
+            Some((added.path.as_str(), added.commit.as_str()))
+        })
+        .collect();
+    let withdrawn = withdrawn(root, head, &committed)?;
+    corrections.retain(|_, file| !withdrawn.contains(&file.path));
+    Ok(())
+}
+
+/// Where an entry comes from.
+#[derive(Clone)]
+enum Belongs {
+    Number(u64),
+    Commit(String),
+}
+
+/// The ones of these commits that a later one reverted, or the merge that brought them.
+pub fn undone(root: &Path, head: &str, shas: &[&str]) -> Result<HashSet<String>> {
+    let commits = history::commits(root, None, head)?;
+    let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
+    let reverts = Reverts::find(root, &changes)?;
+    let mut undone = HashSet::new();
+    for sha in shas {
+        if is_undone_in(root, &changes, &reverts, sha, head)? {
+            undone.insert(sha.to_string());
+        }
+    }
+    Ok(undone)
+}
+
+/// The corrections whose own commit was reverted, by the path and that commit.
+pub fn withdrawn(root: &Path, head: &str, added: &[(&str, &str)]) -> Result<HashSet<String>> {
+    let commits = history::commits(root, None, head)?;
+    let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
+    let reverts = Reverts::find(root, &changes)?;
+    let mut withdrawn = HashSet::new();
+    for (path, sha) in added {
+        if is_withdrawn_in(root, &changes, &reverts, path, sha, (head, head))? {
+            withdrawn.insert(path.to_string());
+        }
+    }
+    Ok(withdrawn)
+}
+
+/// A revert that leaves the file doesn't withdraw the correction. Merging the revert can
+/// change what it leaves. If the release still has the file, no revert before it did. The
+/// release itself can delete the file, because it used it.
+fn is_withdrawn_in(
+    root: &Path,
+    changes: &[Change<'_>],
+    reverts: &Reverts,
+    path: &str,
+    commit: &str,
+    (release, head): (&str, &str),
+) -> Result<bool> {
+    let has_file = |commit: &str| -> Result<bool> {
+        let names = files::names(root, commit)?;
+        Ok(names.iter().any(|name| name == path))
+    };
+    let own = changes.iter().position(|c| c.commit.sha == commit);
+    let owner = owner(root, changes, commit, head)?;
+    for change in own.iter().chain(&owner) {
+        for revert in reverts.all.get(change).into_iter().flatten() {
+            let revert = &changes[*revert].commit.sha;
+            let merge = history::merged_by(root, revert, head)?;
+            if has_file(merge.as_ref().unwrap_or(revert))? {
+                continue;
+            }
+            let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
+            let mut is_left = false;
+            for state in [Some(release), before.as_deref()].into_iter().flatten() {
+                is_left = is_left || history::contains(root, state, revert)? && has_file(state)?;
+            }
+            if !is_left {
+                return Ok(true);
+            }
+        }
+    }
+    Ok(false)
+}
+
+fn is_undone_in(
+    root: &Path,
+    changes: &[Change<'_>],
+    reverts: &Reverts,
+    commit: &str,
+    head: &str,
+) -> Result<bool> {
+    let own = changes.iter().position(|c| c.commit.sha == commit);
+    let owner = owner(root, changes, commit, head)?;
+    Ok(own
+        .iter()
+        .chain(&owner)
+        .any(|i| reverts.undone.contains_key(i)))
+}
+
+/// The files with entries, by the change that they belong to.
+#[derive(Default)]
+struct Files {
+    /// These replace the section of a change.
+    corrections: HashMap<usize, File>,
+    /// These add entries. They aren't committed yet if there is no change.
+    added: HashMap<Option<usize>, Vec<File>>,
+    /// Changes of nothing but such files.
+    only: HashSet<usize>,
+}
+
 impl Preview {
+    /// Find out which change each file belongs to.
+    fn assign(
+        &mut self,
+        root: &Path,
+        changes: &[Change<'_>],
+        files: Vec<File>,
+        base: Option<&str>,
+        head: &str,
+    ) -> Result<Files> {
+        let mut found = Files::default();
+        let mut revisions = format!("{head}\n");
+        if let Some(base) = base {
+            let _ = writeln!(revisions, "^{base}");
+        }
+        let touched = history::touched(root, &revisions, files::DIR, None)?;
+        for (sha, _) in &touched {
+            let own = history::commit_files(root, sha)?;
+            if !own.is_empty()
+                && own.iter().all(|path| files::is_file(path))
+                && let Some(i) = changes.iter().position(|c| c.commit.sha == *sha)
+            {
+                found.only.insert(i);
+            }
+        }
+        if files.is_empty() {
+            return Ok(found);
+        }
+
+        let old = match base {
+            Some(base) => files::names(root, base)?,
+            None => Vec::new(),
+        };
+        // One that isn't committed yet is new, even if its name was used before.
+        let committed: HashSet<String> = files::names(root, head)?.into_iter().collect();
+        let is_new = |file: &File| !file.is_deleted && !committed.contains(&file.path);
+        let by_number = by_number(changes);
+        for file in files {
+            let path = &file.path;
+            if let Some(number) = file.number {
+                if let Some(i) = by_number.get(&number) {
+                    found.corrections.insert(*i, file);
+                } else if file.is_deleted {
+                    // It was left from an earlier release.
+                } else if let Some(reason) = files::already_released(root, number)? {
+                    self.problems
+                        .push(format!("`{path}` can be deleted: {reason}"));
+                } else {
+                    self.problems.push(format!(
+                        "`{path}` isn't used, because #{number} isn't one of these changes."
+                    ));
+                }
+                continue;
+            }
+            // A name can be used again after a release.
+            let added = touched
+                .iter()
+                .filter(|_| !is_new(&file))
+                .find(|(_, files)| files.iter().any(|(status, p)| *status == 'A' && p == path));
+            if added.is_none() && !is_new(&file) && old.contains(path) {
+                if file.is_deleted {
+                    continue;
+                }
+                self.problems.push(format!(
+                    "`{path}` can be deleted: it belongs to {}. Correct the section of that release \
+                     in the changelog instead.",
+                    self.from.as_deref().unwrap_or("an earlier release")
+                ));
+            } else if let Err(problem) = &file.section {
+                self.problems.push(format!("{problem}."));
+            } else {
+                let owner = match added {
+                    Some((sha, _)) => owner(root, changes, sha, head)?,
+                    None => None,
+                };
+                found.added.entry(owner).or_default().push(file);
+            }
+        }
+        drop_withdrawn(root, head, &mut found.corrections, is_new)?;
+        Ok(found)
+    }
+
     /// `changes` starts with the newest one.
-    fn collect(&mut self, root: &Path, changes: &[Change<'_>]) -> Result<()> {
+    fn collect(&mut self, root: &Path, changes: &[Change<'_>], mut files: Files) -> Result<()> {
         let reverts = Reverts::find(root, changes)?;
-        // Commits without a section that a merge describes, and the merge.
-        let mut described: HashMap<usize, usize> = HashMap::new();
+        // Commits without a section, and what describes them.
+        let mut described: HashMap<usize, String> = HashMap::new();
         // Which entries came from a change, and which changes it names in `Part of`.
         let mut items: HashMap<usize, Vec<usize>> = HashMap::new();
         let mut parts: Vec<(usize, u64)> = Vec::new();
 
+        for file in files.added.remove(&None).into_iter().flatten() {
+            self.add_file(file, None);
+        }
         for (i, change) in changes.iter().enumerate() {
+            let correction = files.corrections.remove(&i);
+            let mut described_by = described.remove(&i);
+            let added = files.added.remove(&Some(i)).unwrap_or_default();
             if let Some(revert) = reverts.undone.get(&i) {
                 let name = changes[*revert].name();
+                for file in correction.iter().chain(&added).filter(|f| !f.is_deleted) {
+                    self.problems.push(format!(
+                        "`{}` can be deleted, because {name} reverted {} before a release.",
+                        file.path,
+                        change.name()
+                    ));
+                }
                 self.left_out
                     .push(change.left_out(format!("{name} reverted it before a release")));
                 continue;
             }
-            if let Some(merge) = described.get(&i) {
-                let name = changes[*merge].name();
+            for file in added {
+                if is_silent(change) {
+                    described_by = Some(format!("`{}`", file.path));
+                }
+                let start = self.entries.len();
+                self.add_file(file, Some(change));
+                items
+                    .entry(i)
+                    .or_default()
+                    .extend(start..self.entries.len());
+            }
+            let mut file = None;
+            let corrected = match correction {
+                Some(File { path, section, .. }) => match section {
+                    Ok(section) => {
+                        file = Some(path);
+                        Some(section)
+                    }
+                    Err(problem) => {
+                        self.problems.push(format!("{problem}."));
+                        None
+                    }
+                },
+                None => None,
+            };
+            let is_corrected = corrected.is_some();
+            if let Some(by) = &described_by
+                && !is_corrected
+            {
                 self.left_out
-                    .push(change.left_out(format!("{name} describes it")));
-                continue;
+                    .push(change.left_out(format!("{by} describes it")));
             }
             let section = match entry::parse(&change.commit.message, Source::Commit) {
+                _ if is_corrected => corrected,
                 Ok(section) => section,
                 // The release notes of a dependency can have a heading of the same name.
                 Err(_) if change.is_dependency_update(root)? => None,
@@ -390,24 +711,32 @@ impl Preview {
             };
 
             if change.commit.is_merge {
-                if section.is_none() {
+                // A section or a file speaks for the commits that this one merged, unless
+                // they have a section of their own.
+                let by = match &described_by {
+                    Some(by) if section.is_none() => Some(by.clone()),
+                    _ => section.is_some().then(|| change.name()),
+                };
+                if let Some(by) = by {
+                    let merged = history::merged_commits(root, &change.commit.sha, None)?;
+                    for (j, other) in changes.iter().enumerate().skip(i + 1) {
+                        if merged.contains(&other.commit.sha) && is_silent(other) {
+                            described.entry(j).or_insert_with(|| by.clone());
+                        }
+                    }
+                } else {
                     self.left_out
                         .push(change.left_out("the merged commits speak for themselves"));
                     continue;
                 }
-                // The section speaks for the commits that this one merged, unless they
-                // have one of their own.
-                let merged = history::merged_commits(root, &change.commit.sha, None)?;
-                for (j, other) in changes.iter().enumerate().skip(i + 1) {
-                    if merged.contains(&other.commit.sha)
-                        && matches!(
-                            entry::parse(&other.commit.message, Source::Commit),
-                            Ok(None)
-                        )
-                    {
-                        described.entry(j).or_insert(i);
-                    }
-                }
+            }
+            if described_by.is_some() && !is_corrected {
+                continue;
+            }
+            if section.is_none() && files.only.contains(&i) {
+                self.left_out
+                    .push(change.left_out(format!("it only changes files in `{}`", files::DIR)));
+                continue;
             }
 
             // A release contains nothing of either.
@@ -438,12 +767,18 @@ impl Preview {
                 continue;
             };
             if section.none {
-                self.left_out
-                    .push(change.left_out("users don't notice it, says its description"));
+                self.left_out.push(change.left_out(format!(
+                        "users don't notice it, says {}",
+                        file.as_ref()
+                            .map_or("its description".into(), |path| format!("`{path}`"))
+                    )));
             }
             for entry in section.entries {
                 items.entry(i).or_default().push(self.entries.len());
-                self.entries.push(change.item(entry, false));
+                self.entries.push(Item {
+                    file: file.clone(),
+                    ..change.item(entry, false)
+                });
             }
             parts.extend(section.part_of.into_iter().map(|number| (i, number)));
         }
@@ -496,42 +831,88 @@ impl Preview {
         Ok(())
     }
 
+    /// List the entries of a file. Without a change, it isn't committed yet.
+    fn add_file(&mut self, file: File, change: Option<&Change<'_>>) {
+        for entry in file.section.into_iter().flat_map(|s| s.entries) {
+            self.entries.push(Item {
+                entry,
+                changes: change.and_then(|c| c.number).into_iter().collect(),
+                commits: change.map(|c| c.commit.sha.clone()).into_iter().collect(),
+                from_title: false,
+                file: Some(file.path.clone()),
+            });
+        }
+    }
+
     /// Look for announced removals whose time has come, so that nobody forgets them.
-    fn find_due_removals(&mut self, root: &Path, head: &str, date: &str) -> Result<()> {
+    /// `replaced` has the changes whose message doesn't count, because a file corrects it.
+    fn find_due_removals(
+        &mut self,
+        root: &Path,
+        changes: &[Change<'_>],
+        replaced: &HashSet<usize>,
+        head: &str,
+        date: &str,
+    ) -> Result<()> {
         let last = self.version.as_deref();
         let last = last.or_else(|| self.from.as_deref().and_then(history::version));
-        let mut due = Vec::new();
-        for commit in history::commits_with_line(root, head, "^[[:space:]]*Removal:")? {
-            // `Removed #123` needs the number, so a reminder without one would stay forever.
-            let Some(change) = Change::new(&commit).number else {
-                continue;
-            };
-            let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit) else {
-                continue;
-            };
-            for entry in section.entries {
-                let Some(removal) = entry.removal else {
-                    continue;
-                };
-                let reached = if entry::DATE.is_match(&removal) {
-                    removal.as_str() <= date
+        let is_due = |entry: &Entry| {
+            entry.removal.as_deref().is_some_and(|removal| {
+                if entry::DATE.is_match(removal) {
+                    removal <= date
                 } else {
-                    last.is_some_and(|last| history::numbers(&removal) <= history::numbers(last))
-                };
-                if reached {
-                    let text = entry.text;
-                    due.push((
-                        commit.sha.clone(),
-                        DueRemoval {
-                            change,
-                            text,
-                            removal,
-                        },
-                    ));
+                    last.is_some_and(|last| history::numbers(removal) <= history::numbers(last))
+                }
+            })
+        };
+
+        // Entries of the whole history, by the commit or the pull request they belong to.
+        let mut entries: Vec<(Belongs, Entry)> = Vec::new();
+        let unreleased: HashSet<&str> = changes.iter().map(|c| c.commit.sha.as_str()).collect();
+        let unreleased_numbers: HashSet<u64> = changes.iter().filter_map(|c| c.number).collect();
+        let replaced: HashSet<u64> = replaced.iter().filter_map(|i| changes[*i].number).collect();
+        for item in self.entries.iter().filter(|item| item.file.is_some()) {
+            let belongs = match item.changes.first() {
+                Some(number) => Belongs::Number(*number),
+                None => Belongs::Commit(item.commits.first().cloned().unwrap_or_default()),
+            };
+            entries.push((belongs, item.entry.clone()));
+        }
+        let mut messages = Vec::new();
+        for pattern in entry::REMOVAL_LINES {
+            for commit in history::commits_with_line(root, head, pattern)? {
+                let number = number(&commit);
+                if !number.is_some_and(|number| replaced.contains(&number))
+                    && let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit)
+                {
+                    messages.push((number, commit.sha, section.entries));
                 }
             }
         }
-        if due.is_empty() {
+
+        // Files of earlier releases. Those of unreleased changes are known already.
+        let revisions = format!("{head}\n");
+        let about_removals = files::about_removals(root, &revisions)?;
+        let mut corrected = HashSet::new();
+        let mut added = Vec::new();
+        for file in files::added(root, &revisions)? {
+            let is_about_removals = about_removals.contains(&file.path);
+            match file.number() {
+                Some(number) if unreleased_numbers.contains(&number) => {}
+                Some(number)
+                    if is_about_removals || messages.iter().any(|(n, ..)| *n == Some(number)) =>
+                {
+                    corrected.insert(number);
+                }
+                None if is_about_removals && !unreleased.contains(file.commit.as_str()) => {
+                    added.push(file);
+                }
+                _ => {}
+            }
+        }
+        let known = entries.iter().map(|(_, entry)| entry);
+        let mut known = known.chain(messages.iter().flat_map(|(.., entries)| entries));
+        if corrected.is_empty() && added.is_empty() && !known.any(is_due) {
             return Ok(());
         }
 
@@ -539,25 +920,93 @@ impl Preview {
         let commits = history::commits(root, None, head)?;
         let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
         let reverts = Reverts::find(root, &changes)?;
-        let undone: HashSet<&str> = reverts
-            .undone
-            .keys()
-            .map(|i| changes[*i].commit.sha.as_str())
-            .collect();
-        let mut removed = HashSet::new();
-        for commit in history::commits_with_line(root, head, "^[[:space:]]*[-*+] Removed.*#[0-9]")?
-        {
-            if !undone.contains(commit.sha.as_str())
-                && let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit)
+        let by_number = by_number(&changes);
+        let mut releases: HashMap<String, Vec<(File, String)>> = HashMap::new();
+        let mut published = |commit: &str,
+                             is_wanted: &dyn Fn(&File) -> bool|
+         -> Result<Option<(Vec<Entry>, String)>> {
+            let Some(release) = history::first_release(root, commit)? else {
+                return Ok(None);
+            };
+            if !releases.contains_key(&release) {
+                releases.insert(release.clone(), files::published(root, &release)?);
+            }
+            let found = releases[&release].iter().find(|(file, _)| is_wanted(file));
+            Ok(found.and_then(|(file, added_in)| {
+                Some((
+                    file.section.as_ref().ok()?.entries.clone(),
+                    added_in.clone(),
+                ))
+            }))
+        };
+        for number in corrected {
+            let Some(own) = by_number.get(&number) else {
+                continue;
+            };
+            let own = &changes[*own].commit.sha;
+            let path = format!("{}{number}.md", files::DIR);
+            if let Some(release) = history::first_release(root, own)?
+                && let Some((own, added_in)) = published(own, &|f| f.path == path)?
+                && !is_withdrawn_in(root, &changes, &reverts, &path, &added_in, (&release, head))?
             {
-                removed.extend(section.entries.iter().filter_map(|e| e.announced_in));
+                messages.retain(|(n, ..)| *n != Some(number));
+                entries.extend(own.into_iter().map(|e| (Belongs::Number(number), e)));
             }
         }
-        self.removals_due = due
-            .into_iter()
-            .filter(|(sha, due)| !undone.contains(sha.as_str()) && !removed.contains(&due.change))
-            .map(|(_, due)| due)
-            .collect();
+        for file in added {
+            // The name can belong to another file by the time of the release.
+            if let Some((own, added_in)) = published(&file.commit, &|f| f.path == file.path)?
+                && added_in == file.commit
+            {
+                entries.extend(
+                    own.into_iter()
+                        .map(|e| (Belongs::Commit(added_in.clone()), e)),
+                );
+            }
+        }
+        for (_, sha, own) in messages {
+            entries.extend(own.into_iter().map(|e| (Belongs::Commit(sha.clone()), e)));
+        }
+
+        let mut present = Vec::new();
+        for (belongs, entry) in entries {
+            let is_undone = |i: &usize| reverts.undone.contains_key(i);
+            let (change, undone) = match belongs {
+                Belongs::Number(number) => {
+                    (Some(number), by_number.get(&number).is_some_and(is_undone))
+                }
+                Belongs::Commit(sha) => {
+                    let own = changes.iter().position(|c| c.commit.sha == sha);
+                    let owner = match entry.removal {
+                        Some(_) => owner(root, &changes, &sha, head)?,
+                        None => own,
+                    };
+                    (
+                        owner.and_then(|i| changes[i].number),
+                        own.iter().chain(&owner).any(is_undone),
+                    )
+                }
+            };
+            if !undone {
+                present.push((change, entry));
+            }
+        }
+        let removed: HashSet<u64> = present.iter().filter_map(|(_, e)| e.announced_in).collect();
+        let mut seen = HashSet::new();
+        for (change, entry) in present {
+            // `Removed #123` needs the number, so a reminder without one would stay forever.
+            if let Some(change) = change
+                && is_due(&entry)
+                && !removed.contains(&change)
+                && seen.insert((change, entry.text.clone()))
+            {
+                self.removals_due.push(DueRemoval {
+                    change,
+                    text: entry.text,
+                    removal: entry.removal.unwrap_or_default(),
+                });
+            }
+        }
         Ok(())
     }
 
@@ -731,8 +1180,7 @@ impl Item {
             let _ = write!(out, "`{package}`: ");
         }
         let (step, code) = match upgrade.as_deref() {
-            Some(code) if code.starts_with("```") || code.starts_with("~~~") => ("", code),
-            Some(upgrade) => upgrade.split_once("\n\n").unwrap_or((upgrade, "")),
+            Some(upgrade) => entry::split_code(upgrade),
             None => ("", ""),
         };
         let removal = removal
@@ -750,7 +1198,11 @@ impl Item {
                 });
             }
         }
-        let _ = writeln!(out, " ({})", self.references(repo));
+        let references = self.references(repo);
+        if !references.is_empty() {
+            let _ = write!(out, " ({references})");
+        }
+        out.push('\n');
         if !code.is_empty() {
             out.push('\n');
             for line in code.lines() {

@@ -2,3 +2,6 @@
 version_command = "scripts/prepare-release"
 title = "chore: release v{version}"
 labels = ["release"]
+# The daily run starts a release only then.
+every = "7d"
+types = ["feat", "fix"]

@@ -637,6 +637,7 @@ async fn a_run_that_stopped_between_two_crates_goes_on_with_the_second() {
     let f = Fixture::ready().await;
     f.write("limit", "1");
     let err = f.publish().await.unwrap_err().to_string();
+    assert!(err.starts_with("cargo publish failed"), "{err}");
     assert!(err.contains("Missing on crates.io: two 0.3.0"), "{err}");
     assert!(err.contains("Already public: one 1.1.0"), "{err}");
     assert!(err.contains("The GitHub release is still a draft"), "{err}");

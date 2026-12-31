@@ -7,3 +7,6 @@ ignores:
   - rule: dangerous-triggers
     file: .github/workflows/draft-limit.yml
     reason: comments on and closes the extra draft; it never checks out or runs the pull request code
+  - rule: concurrency-limits
+    file: .github/workflows/changelog.yml
+    reason: bots edit a description several times in a row, and every cancelled run would look like a failed check; a run takes seconds
