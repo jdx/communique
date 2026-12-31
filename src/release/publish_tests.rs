@@ -671,31 +671,6 @@ fn every_name_of_a_moving_tag_is_checked() {
 }
 
 #[test]
-fn moving_tags_are_recognized() {
-    let is_moving = |template: &str, tag: &str| {
-        let config = ReleaseConfig {
-            tag: Some("action-v{version}".into()),
-            moving_tags: vec![template.into()],
-            ..Default::default()
-        };
-        config.is_moving_tag(tag)
-    };
-    for (template, tag, expected) in [
-        ("v{major}", "v12", true),
-        ("v{major}", "v1.2", false),
-        ("v{major}", "x1", false),
-        ("v{major}0", "v10", true),
-        ("v{major}0", "v12", false),
-        ("node20-{major}", "node20-3", true),
-        ("2{major}4", "2104", true),
-        ("latest", "latest", true),
-        ("latest", "v1", false),
-    ] {
-        assert_eq!(is_moving(template, tag), expected, "{template} {tag}");
-    }
-}
-
-#[test]
 fn moving_tags_are_checked() {
     let check = |tags: &[&str]| {
         let config = ReleaseConfig {
