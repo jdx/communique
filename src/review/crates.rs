@@ -344,6 +344,12 @@ fn compare(name: &str, new: Files, old: Option<Files>) -> Result<Material> {
         )?;
     }
     for (path, old) in &old {
+        if old.len() as u64 > MAX_FILE {
+            let path = in_crate(path);
+            found.unread.push(too_large(&path, old.len() as u64));
+            continue;
+        }
+        // The new version doesn't have it, so only text can tell something.
         if let Some(old) = text::decode(old) {
             let note = format!("{note}, deleted");
             found.add_text(in_crate(path), Group::Package, note, Some(&old), None)?;
