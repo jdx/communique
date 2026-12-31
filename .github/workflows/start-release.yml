@@ -42,6 +42,8 @@ jobs:
           persist-credentials: false
       - uses: jdx/mise-action@409a78585f16b1cb5a75497118d8054c35839b01 # v5.6.2
         with:
+          # mise.toml needs it, and the newest release waits out a day.
+          min_version: 2026.12.22
           cache: false
       # GitHub starts no workflows for what the built-in token pushes.
       # communique.toml says when a release is due. By hand, one always starts.

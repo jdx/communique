@@ -170,9 +170,12 @@ pub struct Release {
 #[derive(Debug, Subcommands)]
 pub enum ReleaseCommand {
     Start(Box<ReleaseStart>),
+    Stage(Box<ReleaseStage>),
+    Publish(Box<ReleasePublish>),
     Finish(Box<ReleaseFinish>),
     Plan(Box<ReleasePlan>),
     Compare(Box<ReleaseCompare>),
+    Sign(Box<ReleaseSign>),
 }
 
 /// Start a release: push its branch and open the pull request
@@ -197,6 +200,122 @@ pub struct ReleaseStart {
     pub if_due: bool,
 
     /// Run the version command and show the result without pushing anything
+    #[usage(long, short = 'n')]
+    pub dry_run: bool,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
+
+    /// GitHub owner/repo (auto-detected from git remote)
+    #[usage(long)]
+    pub repo: Option<String>,
+}
+
+/// Fill the draft of a release on GitHub, without publishing anything
+///
+/// First checks that the release branch is still at the commit, that the folder
+/// has exactly the listed files, and that the packslip is signed. Then it makes
+/// a new draft, uploads the files, and compares GitHub's checksums with the
+/// list. An older draft of the same release is deleted.
+#[derive(Debug, Args)]
+#[usage(effect = "destructive")]
+pub struct ReleaseStage {
+    /// Version, tag or release branch, such as release/1.2.3
+    #[usage(arg)]
+    pub release: String,
+
+    /// Full hash of the tested commit
+    #[usage(long)]
+    pub commit: String,
+
+    /// Folder with the files of the release and nothing else
+    #[usage(long)]
+    pub dir: PathBuf,
+
+    /// List of these files in the format of `sha256sum`, from the job that made them
+    #[usage(long)]
+    pub files: PathBuf,
+
+    /// Signed packslip of the release, not in the folder or the list
+    #[usage(long)]
+    pub packslip: Option<PathBuf>,
+
+    /// Make the draft without a packslip
+    #[usage(long)]
+    pub no_packslip: bool,
+
+    /// Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main
+    #[usage(long)]
+    pub signer: Option<String>,
+
+    /// Title of the release (default: the tag)
+    #[usage(long)]
+    pub title: Option<String>,
+
+    /// File with the release notes; without it, release publish needs them
+    #[usage(long)]
+    pub notes_file: Option<PathBuf>,
+
+    /// Check everything without touching the draft; works without a packslip too
+    #[usage(long, short = 'n')]
+    pub dry_run: bool,
+
+    /// Print the result as JSON, with the list of all files in the draft
+    #[usage(long)]
+    pub json: bool,
+
+    /// GitHub owner/repo (auto-detected from git remote)
+    #[usage(long)]
+    pub repo: Option<String>,
+}
+
+/// Publish the crates of a release, then its draft on GitHub
+///
+/// First checks that the release branch is still at the commit, that the draft
+/// has exactly the expected files, and that its packslip is signed. Then it
+/// publishes the crates without compiling them, and makes the draft public,
+/// which makes the tag. Running it again continues where it stopped.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ReleasePublish {
+    /// Version, tag or release branch, such as release/1.2.3
+    #[usage(arg)]
+    pub release: String,
+
+    /// Full hash of the tested commit, which gets the tag
+    #[usage(long)]
+    pub commit: String,
+
+    /// Crates to publish: a file with the output of `sha256sum -- *.crate` from the job that compiled them
+    #[usage(long)]
+    pub crates: Option<PathBuf>,
+
+    /// Publish no crate
+    #[usage(long)]
+    pub no_crates: bool,
+
+    /// Files that the draft must have: a list in the format of `sha256sum`
+    #[usage(long)]
+    pub files: Option<PathBuf>,
+
+    /// The release has no files
+    #[usage(long)]
+    pub no_files: bool,
+
+    /// Workflow that must have signed the packslip, such as .github/workflows/release.yml@refs/heads/main
+    #[usage(long)]
+    pub signer: Option<String>,
+
+    /// Title of the release (default: the one of the draft)
+    #[usage(long)]
+    pub title: Option<String>,
+
+    /// File with the release notes (default: the ones of the draft)
+    #[usage(long)]
+    pub notes_file: Option<PathBuf>,
+
+    /// Check everything without publishing
     #[usage(long, short = 'n')]
     pub dry_run: bool,
 
@@ -279,6 +398,51 @@ pub struct ReleaseCompare {
     /// GitHub owner/repo (auto-detected from git remote)
     #[usage(long)]
     pub repo: Option<String>,
+}
+
+/// Sign the macOS programs in finished archives and have Apple check them
+///
+/// Only works on a Mac. Replaces each archive with one where the named programs are
+/// signed and nothing else is different. If anything fails, all archives stay as
+/// they were.
+///
+/// The keys come from the environment: APPLE_CERTIFICATE (a .p12 file as base64),
+/// APPLE_CERTIFICATE_PASSWORD, APPLE_NOTARY_KEY (a .p8 file, as text or base64),
+/// APPLE_NOTARY_KEY_ID and APPLE_NOTARY_ISSUER.
+#[derive(Debug, Args)]
+#[usage(effect = "write")]
+pub struct ReleaseSign {
+    /// Archives to sign, .tar.gz or .tgz
+    #[usage(arg)]
+    pub archives: Vec<PathBuf>,
+
+    /// Program to sign, by name or by its path in the archive (repeatable). Every archive must have it
+    #[usage(long)]
+    pub bin: Vec<String>,
+
+    /// Name of the certificate, or its SHA-1 fingerprint
+    #[usage(long)]
+    pub identity: String,
+
+    /// Name inside the signature, such as `com.example.{{ bin_name }}`
+    #[usage(long)]
+    pub identifier: String,
+
+    /// Plist file with entitlements for the programs
+    #[usage(long)]
+    pub entitlements: Option<PathBuf>,
+
+    /// Only sign, without Apple's check. macOS blocks such programs after a download with a browser
+    #[usage(long)]
+    pub no_notarize: bool,
+
+    /// How long to wait for Apple's check, such as 45m
+    #[usage(long, default = "30m")]
+    pub timeout: String,
+
+    /// Print the result as JSON
+    #[usage(long)]
+    pub json: bool,
 }
 
 #[derive(Subcommands)]

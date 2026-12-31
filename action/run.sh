@@ -13,6 +13,28 @@ flag() {
   esac
 }
 
+# A list of checksums, or the word none. An empty value more likely comes from a
+# mistyped output of an earlier job, and would leave something out.
+list() {
+  case "$2" in
+  none) args+=("--no-$1") ;;
+  "")
+    echo "::error::$1 is empty. Pass the list of checksums, or none"
+    exit 1
+    ;;
+  *)
+    printf '%s\n' "$2" >"$dir/$1"
+    args+=("--$1" "$dir/$1")
+    ;;
+  esac
+}
+
+notes() {
+  if [[ -n ${NOTES_DIR:-} ]]; then
+    args+=(--title "$(cat "$NOTES_DIR/title.txt")" --notes-file "$NOTES_DIR/notes.md")
+  fi
+}
+
 # The version input can name an older communique.
 needs() {
   local help
@@ -26,6 +48,11 @@ needs() {
 command=$1
 args=(--json)
 flag dry-run "${INPUT_DRY_RUN:-}"
+# The check before the real run is always a dry run. It still looks at the input,
+# so that a mistyped one stops the action here.
+if [[ ${CHECK_ONLY:-} == true && ${INPUT_DRY_RUN:-} != true ]]; then
+  args+=(--dry-run)
+fi
 case "$command" in
 start)
   if [[ $GITHUB_TOKEN == "$BUILT_IN_TOKEN" ]]; then
@@ -52,6 +79,37 @@ start)
     export GIT_AUTHOR_EMAIL="41898282+github-actions[bot]@users.noreply.github.com"
     export GIT_COMMITTER_EMAIL="$GIT_AUTHOR_EMAIL"
   fi
+  ;;
+stage)
+  dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/communique-stage.XXXXXX")
+  if [[ -z ${INPUT_FILES:-} || $INPUT_FILES == none ]]; then
+    echo "::error::files is empty. Pass the list of checksums. A release without files needs no draft, release-publish makes it"
+    exit 1
+  fi
+  list files "$INPUT_FILES"
+  args+=(--dir "$FILES_DIR" --commit "$INPUT_COMMIT")
+  if [[ -n ${PACKSLIP:-} ]]; then
+    args+=(--packslip "$PACKSLIP")
+  elif [[ ${INPUT_PACKSLIP:-} == false ]]; then
+    args+=(--no-packslip)
+  fi
+  # Also before signing, so that a mistyped one stops the release in time.
+  if [[ -n ${INPUT_SIGNER:-} && ${INPUT_PACKSLIP:-} != false ]]; then
+    args+=(--signer "$INPUT_SIGNER")
+  fi
+  notes
+  args+=(-- "$INPUT_BRANCH")
+  ;;
+publish)
+  dir=$(mktemp -d "${RUNNER_TEMP:-/tmp}/communique-publish.XXXXXX")
+  list crates "${INPUT_CRATES:-}"
+  list files "${INPUT_FILES:-}"
+  args+=(--commit "$INPUT_COMMIT")
+  if [[ -n ${INPUT_SIGNER:-} ]]; then
+    args+=(--signer "$INPUT_SIGNER")
+  fi
+  notes
+  args+=(-- "$INPUT_BRANCH")
   ;;
 finish)
   tested=${INPUT_TESTED_COMMIT:-}
@@ -82,7 +140,9 @@ esac
 unset BUILT_IN_TOKEN
 
 result=$("$COMMUNIQUE" release "$command" "${args[@]}")
-jq -r '
-  to_entries[] | "\(.key | gsub("_"; "-"))=\(.value | tostring | gsub("[\r\n]"; " "))"
+# A value with several lines, such as a list of files, ends at a random word.
+jq -r --arg end "end-$RANDOM$RANDOM$RANDOM" '
+  to_entries[] | (.key | gsub("_"; "-")) as $key | (.value | tostring | gsub("\r"; " ")) as $value |
+  if $value | contains("\n") then "\($key)<<\($end)\n\($value)\n\($end)" else "\($key)=\($value)" end
 ' <<<"$result" >>"$GITHUB_OUTPUT"
-jq -r '"\(.status): \(.tag // "no release") \(.pull_request // "")"' <<<"$result" >>"$GITHUB_STEP_SUMMARY"
+jq -r '"\(.status): \(.tag // "no release") \(.release_url // .pull_request // "")"' <<<"$result" >>"$GITHUB_STEP_SUMMARY"

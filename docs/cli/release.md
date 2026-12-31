@@ -15,4 +15,7 @@ None of the commands calls a model. `start` and `finish` need GITHUB_TOKEN and o
 - [`communique release compare [--json] [--repo <REPO>] <VERSION>`](/cli/release/compare.md)
 - [`communique release finish [FLAGS] [VERSION]`](/cli/release/finish.md)
 - [`communique release plan [--json] [VERSION]`](/cli/release/plan.md)
+- [`communique release publish <FLAGS> <RELEASE>`](/cli/release/publish.md)
+- [`communique release sign <FLAGS> [ARCHIVES]…`](/cli/release/sign.md)
+- [`communique release stage <FLAGS> <RELEASE>`](/cli/release/stage.md)
 - [`communique release start [FLAGS]`](/cli/release/start.md)

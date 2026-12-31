@@ -142,6 +142,41 @@ async fn release(
             };
             (release::start(&ctx, &options).await?, args.json)
         }
+        cli::ReleaseCommand::Stage(args) => {
+            let access = release::Access::load(config, args.repo, false).into_diagnostic()?;
+            // A dry run comes before signing, when there is no packslip yet.
+            let packslip = if args.dry_run && !args.no_packslip {
+                args.packslip
+            } else {
+                release::list_option("packslip", args.packslip, args.no_packslip)?
+            };
+            let options = release::StageOptions {
+                release: args.release,
+                commit: args.commit,
+                dir: args.dir,
+                files: args.files,
+                packslip,
+                signer: args.signer,
+                title: args.title,
+                notes_file: args.notes_file,
+                dry_run: args.dry_run,
+            };
+            (release::stage(&access, &options).await?, args.json)
+        }
+        cli::ReleaseCommand::Publish(args) => {
+            let access = release::Access::load(config, args.repo, false).into_diagnostic()?;
+            let options = release::PublishOptions {
+                release: args.release,
+                commit: args.commit,
+                crates: release::list_option("crates", args.crates, args.no_crates)?,
+                files: release::list_option("files", args.files, args.no_files)?,
+                signer: args.signer,
+                title: args.title,
+                notes_file: args.notes_file,
+                dry_run: args.dry_run,
+            };
+            (release::publish(&access, &options).await?, args.json)
+        }
         cli::ReleaseCommand::Finish(args) => {
             let ctx = release::Context::load(config, args.repo, false)
                 .await
@@ -155,6 +190,18 @@ async fn release(
                 dry_run: args.dry_run,
             };
             (release::finish(&ctx, &options).await?, args.json)
+        }
+        cli::ReleaseCommand::Sign(args) => {
+            let options = release::SignOptions {
+                archives: args.archives,
+                bins: args.bin,
+                identity: args.identity,
+                identifier: args.identifier,
+                entitlements: args.entitlements,
+                notarize: !args.no_notarize,
+                timeout: args.timeout,
+            };
+            return Ok(release::sign(&options).await?.print(args.json)?);
         }
     };
     Ok(outcome.print(json)?)

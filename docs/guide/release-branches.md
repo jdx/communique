@@ -14,7 +14,7 @@ release/1.3.0          R ------------'
 `R` is the release commit and carries the tag `v1.3.0`. `C` and `D` go into the next
 release, and `M` merges this one back.
 
-Both commands are optional and work without the rest of communiqué. They never
+The commands are optional and work without the rest of communiqué. They never
 call a model. They need GitHub, git 2.38 or newer, and `GITHUB_TOKEN`.
 
 ## Start a release
@@ -98,13 +98,28 @@ that doesn't contain the last release yet.
 | One of its checks failed, and there is no newer commit | Nothing changes |
 | `--replace` is passed | The branch is replaced |
 | The last release is published but not merged back | Error |
+| Crates of a release are going out, and it has no tag yet | Error, also with `--replace` |
 | The tag of the new version exists | Error |
 
 So when a check fails, fix the problem on `main` and start again. To give up on a
 release, close its pull request. Nothing was published then, so the next
 `release start` makes the same version again, from the newest commit that passed. Only the tag tells communiqué that a release is
-published. If publishing stopped before the tag was made, repeat it instead of
-replacing the branch.
+published.
+
+**A release whose crates are going out can't be replaced.** crates.io never takes a
+version twice, so the same version from another commit could never be finished.
+`release publish` therefore creates the git ref `refs/communique/publishing/<version>`
+before the first crate, and deletes it once the tag exists. If publishing stops in
+between, `release start` fails until you repeat it. To give up on that version instead, close
+the pull request, delete the ref, and let the version command choose a newer version:
+
+```sh
+git push origin --delete refs/communique/publishing/1.3.0
+```
+
+If you publish crates without `release publish`, only a ref that your own workflow makes
+protects the release like this. Otherwise repeat a run that stopped, and don't replace
+the branch.
 
 ### Release on a schedule
 
@@ -143,12 +158,123 @@ How you publish is up to your own workflow. It must
 - do nothing when the tag exists already, because the branch gets another push
   when somebody resolves a conflict on it
 
+Two commands do the last part of that. `communique release stage` prepares a draft while
+nothing is public, and `communique release publish` publishes the crates and that draft.
+
 [Trusted publishing](https://crates.io/docs/trusted-publishing) on crates.io works
 from a release branch too: it is set up for a repository, a workflow file and an
 optional environment, not for a branch. Keep the name of the workflow file, and
 don't publish on `workflow_run` or `pull_request_target`, which
 [crates.io refuses](https://blog.rust-lang.org/2026/01/21/crates-io-development-update/).
 If you use an environment, its rules have to allow the release branches.
+
+### Prepare the draft
+
+`communique release stage` puts all files of a release into a draft on GitHub.
+Only people who can write to the repository see a draft, so everything can still be checked
+or thrown away.
+
+```sh
+communique release stage release/1.3.0 \
+  --commit "$COMMIT" \
+  --dir dist \
+  --files files.txt \
+  --packslip packslip.sigstore.json \
+  --signer .github/workflows/release.yml@refs/heads/main \
+  --title "v1.3.0: faster builds" \
+  --notes-file notes.md
+```
+
+- `--files` lists the files in `--dir`, with their checksums in the format of
+  `sha256sum`. Make the list in the job that builds the files. If a file is missing,
+  empty, changed or not in the list, nothing is uploaded.
+- `--packslip` is the signed list of the files, made with
+  [packslip](https://packslip.dev). Its signature, signer, commit and files are
+  checked. For a release without one, pass `--no-packslip`.
+- `--dry-run` checks everything and changes nothing. It also works before the packslip
+  is signed.
+- `--json` prints the result with the list of all files in the draft, for `release
+  publish --files`.
+
+After the upload, GitHub's own checksums have to match the list.
+
+**A half-filled draft is never published.** If the command stops halfway, it leaves an
+incomplete draft, which `release publish` refuses. Run `release stage` again: it
+**deletes every draft with this tag** and makes a new one. Once the release is public, it
+changes nothing and fails. Don't publish the draft while the command runs, by hand
+or in another job: GitHub can't promise that only a draft is deleted. In GitHub Actions,
+give both jobs the same `concurrency` group.
+
+### Publish crates and a draft
+
+`communique release publish` takes a release that is ready and makes it public:
+first the crates on crates.io, then the draft on GitHub. Publishing the draft also
+makes the tag, so there is never a tag without a release.
+
+```sh
+communique release publish release/1.3.0 \
+  --commit "$COMMIT" \
+  --crates crates.txt \
+  --files files.txt \
+  --signer .github/workflows/release.yml@refs/heads/main \
+  --dry-run # check everything, publish nothing
+```
+
+- `--commit` is the full hash of the tested commit. It has to be checked out if there
+  are crates to publish.
+- `--crates` lists the crates and the checksums that they had when they were
+  compiled. Without crates, pass `--no-crates`.
+- `--files` lists the files of the release and their checksums. If the release has
+  none, pass `--no-files`. Then no draft is needed either, only `--notes-file`.
+- `--signer` names the workflow and branch that must have signed the
+  [packslip](https://packslip.dev), if there is one. Without it, any workflow of the
+  repository may have. This needs the `packslip` command.
+
+Both lists have the format of `sha256sum`. An empty list is an error.
+
+**Nothing is published until all of this holds:**
+
+1. The release branch is still at the commit.
+2. The tag doesn't exist yet.
+3. There is one draft for the tag, made for this commit, for example by `release
+   stage`. It has exactly the listed
+   files, and GitHub's own checksums are the listed ones.
+4. The packslip is valid, has the right signer, and names this commit. Every file that it
+   lists is in the release with that checksum. Files that it doesn't list are no error,
+   since some releases have them on purpose. The command prints their names, also when
+   there is no packslip at all.
+5. crates.io doesn't have these versions of the crates with other content.
+6. The crates pack to the listed checksums here too.
+
+**Dependencies never see the token for crates.io.** `cargo publish` normally
+compiles each crate once more, which runs the build scripts of all dependencies.
+Compile the crates in an earlier job without secrets instead:
+
+```sh
+cargo package --workspace --locked
+(cd target/package && sha256sum -- *.crate) > crates.txt
+```
+
+`release publish` packs them again without compiling anything, compares the
+checksums, and uploads with `--no-verify`. Both jobs need the same version of cargo,
+at least 1.90 for more than one crate. List only crates whose version is new. A crate that
+kept its version since an earlier release packs to another checksum, because cargo
+records the commit in it.
+
+**When something fails, repeat the command.** It continues where it stopped:
+
+| Stopped | What is public | The next run |
+|---------|----------------|--------------|
+| Before the first crate | Nothing | Checks everything again |
+| Between two crates | Some crates | Skips the ones that crates.io has with the same checksum |
+| After the crates | All crates | Publishes the draft |
+| After the release | Everything | Changes nothing and succeeds |
+
+If crates.io has one of the versions with another checksum, the command stops, because a
+version can't be published twice.
+
+A version such as `1.3.0-beta.1` becomes a pre-release. For others, GitHub compares
+the versions, so a fix for an old version doesn't become the latest release.
 
 ## Finish it
 

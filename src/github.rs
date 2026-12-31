@@ -86,7 +86,7 @@ impl GitHubClient {
         })
     }
 
-    fn api_url(&self, path: &str) -> String {
+    pub(crate) fn api_url(&self, path: &str) -> String {
         format!("{}/repos/{}/{}{path}", self.base_url, self.owner, self.repo)
     }
 
@@ -96,6 +96,11 @@ impl GitHubClient {
 
     pub(crate) fn full_name(&self) -> String {
         format!("{}/{}", self.owner, self.repo)
+    }
+
+    /// A request to any URL that GitHub named, such as the one for uploads.
+    pub(crate) fn authorized(&self, method: reqwest::Method, url: &str) -> reqwest::RequestBuilder {
+        self.client.request(method, url).bearer_auth(&self.token)
     }
 
     /// Send a request and return its status with the JSON body, for callers
@@ -124,9 +129,10 @@ impl GitHubClient {
         .await?;
         let status = resp.status();
         let text = resp.text().await?;
-        // A gateway error may come with HTML instead of JSON.
+        // A deletion has no answer. A gateway error may come with HTML.
         let body = match serde_json::from_str(&text) {
             Ok(body) => body,
+            Err(_) if text.is_empty() => serde_json::Value::Null,
             Err(err) if status.is_success() => return Err(err.into()),
             Err(_) => serde_json::Value::Null,
         };

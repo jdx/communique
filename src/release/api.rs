@@ -1,14 +1,20 @@
 //! GitHub API calls for the release commands.
 
+use std::path::Path;
+
 use reqwest::{Method, StatusCode};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
+use super::PUBLISHING;
 use crate::error::{Error, Result};
 use crate::forge::encode_path;
 use crate::github::GitHubClient;
 
 const PAGE: usize = 100;
+const UPLOAD_ATTEMPTS: u32 = 4;
+/// Text of a draft that was made without release notes.
+pub const NO_NOTES: &str = "Not published yet";
 
 /// A check that has to pass, and the app that has to report it, if set.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -50,6 +56,54 @@ pub struct Head {
 #[derive(Debug, Clone, Deserialize)]
 pub struct HeadRepo {
     pub full_name: String,
+}
+
+/// A GitHub release with everything that is compared before it goes public.
+#[derive(Debug, Clone, Deserialize)]
+pub struct ReleaseInfo {
+    pub id: u64,
+    pub tag_name: String,
+    pub draft: bool,
+    pub target_commitish: String,
+    pub html_url: String,
+    #[serde(default)]
+    pub body: Option<String>,
+    /// Where files are uploaded, with a placeholder at the end.
+    #[serde(default)]
+    pub upload_url: String,
+    #[serde(default)]
+    pub assets: Vec<Asset>,
+}
+
+#[derive(Debug, Clone, Deserialize)]
+pub struct Asset {
+    pub id: u64,
+    pub name: String,
+    /// `uploaded` once it is complete.
+    pub state: String,
+    /// GitHub's own checksum, such as `sha256:...`.
+    pub digest: Option<String>,
+}
+
+/// What to set when a draft goes public. Without a title or notes, the
+/// draft keeps its own.
+#[derive(Debug, Default)]
+pub struct ReleaseText {
+    pub title: Option<String>,
+    pub notes: Option<String>,
+}
+
+impl ReleaseText {
+    pub fn read(title: Option<&str>, notes_file: Option<&Path>) -> Result<Self> {
+        let notes = notes_file.map(std::fs::read_to_string).transpose()?;
+        if notes.as_ref().is_some_and(|n| n.trim().is_empty()) {
+            return Err(Error::Config("the release notes are empty".into()));
+        }
+        Ok(Self {
+            title: title.filter(|t| !t.trim().is_empty()).map(String::from),
+            notes,
+        })
+    }
 }
 
 pub enum Merge {
@@ -373,5 +427,277 @@ impl GitHubClient {
             .flatten()
             .filter_map(|p| p["sha"].as_str().map(String::from))
             .collect())
+    }
+
+    /// Commit of a branch right now.
+    pub async fn branch_head(&self, branch: &str) -> Result<Option<String>> {
+        Ok(self
+            .git_ref(&format!("heads/{branch}"))
+            .await?
+            .and_then(|r| r["object"]["sha"].as_str().map(String::from)))
+    }
+
+    /// Commit of a tag right now, also of an annotated one.
+    pub async fn tag_head(&self, tag: &str) -> Result<Option<String>> {
+        match self.git_ref(&format!("tags/{tag}")).await? {
+            Some(_) => self.tag_commit(tag).await.map(Some),
+            None => Ok(None),
+        }
+    }
+
+    async fn git_ref(&self, name: &str) -> Result<Option<Value>> {
+        let path = format!("/git/ref/{}", encode_path(name, true));
+        let (status, body) = self.request(Method::GET, &path, None).await?;
+        match status {
+            StatusCode::NOT_FOUND => Ok(None),
+            _ if status.is_success() => Ok(Some(body)),
+            _ => Err(failure(&format!("could not read {name}"), status, &body)),
+        }
+    }
+
+    /// The commit whose crates are going out as this version, if there is one.
+    pub async fn publishing(&self, version: &str) -> Result<Option<String>> {
+        let name = PUBLISHING.trim_start_matches("refs/");
+        let reference = self.git_ref(&format!("{name}{version}")).await?;
+        Ok(reference.and_then(|r| r["object"]["sha"].as_str().map(String::from)))
+    }
+
+    /// Note on GitHub that the crates of this version go out from now on.
+    pub async fn mark_publishing(&self, version: &str, commit: &str) -> Result<()> {
+        let reference = format!("{PUBLISHING}{version}");
+        let payload = json!({"ref": reference, "sha": commit});
+        let (status, body) = self
+            .request(Method::POST, "/git/refs", Some(&payload))
+            .await?;
+        // An earlier attempt may have made it although its answer got lost.
+        if status.is_success() || self.publishing(version).await?.as_deref() == Some(commit) {
+            return Ok(());
+        }
+        Err(failure(
+            &format!("could not create {reference}"),
+            status,
+            &body,
+        ))
+    }
+
+    pub async fn unmark_publishing(&self, version: &str) -> Result<()> {
+        let reference = encode_path(&format!("{PUBLISHING}{version}"), true);
+        self.delete(&format!("/git/{reference}")).await
+    }
+
+    /// All releases of a tag, with drafts. GitHub only finds public ones by
+    /// their tag, so this reads the whole list.
+    pub async fn releases_for(&self, tag: &str) -> Result<Vec<ReleaseInfo>> {
+        let mut found = Vec::new();
+        for release in self.get_all("/releases", None).await? {
+            if release["tag_name"] == tag {
+                found.push(serde_json::from_value(release)?);
+            }
+        }
+        Ok(found)
+    }
+
+    pub async fn release(&self, id: u64) -> Result<ReleaseInfo> {
+        Ok(serde_json::from_value(
+            self.get(&format!("/releases/{id}")).await?,
+        )?)
+    }
+
+    /// Make the draft of a tag that has none. GitHub allows several drafts with
+    /// the same tag, so this asks only once, and looks for the draft if the
+    /// answer got lost.
+    pub async fn create_draft(
+        &self,
+        tag: &str,
+        commit: &str,
+        text: &ReleaseText,
+    ) -> Result<ReleaseInfo> {
+        let payload = json!({
+            "tag_name": tag,
+            "target_commitish": commit,
+            "name": text.title.as_deref().unwrap_or(tag),
+            "body": text.notes.as_deref().unwrap_or(NO_NOTES),
+            "draft": true,
+        });
+        let what = format!("could not make a draft for {tag}");
+        let url = self.api_url("/releases");
+        let sent = self
+            .authorized(Method::POST, &url)
+            .header("Accept", "application/vnd.github+json")
+            .json(&payload)
+            .send()
+            .await;
+        let err = match sent {
+            Ok(response) => {
+                let status = response.status();
+                let body = response.json::<Value>().await;
+                match body {
+                    Ok(body) if status.is_success() => return Ok(serde_json::from_value(body)?),
+                    Err(err) if status.is_success() => Error::GitHub(format!("{what}: {err}")),
+                    body => {
+                        let err = failure(&what, status, &body.unwrap_or(Value::Null));
+                        if !status.is_server_error() {
+                            return Err(err);
+                        }
+                        err
+                    }
+                }
+            }
+            Err(err) => Error::GitHub(format!("{what}: {err}")),
+        };
+        let mut found = self.releases_for(tag).await?;
+        if found.len() == 1 && found[0].draft && found[0].target_commitish == commit {
+            return Ok(found.remove(0));
+        }
+        Err(err)
+    }
+
+    /// Make a draft public. GitHub makes the tag in the same request.
+    pub async fn publish_draft_release(
+        &self,
+        draft: &ReleaseInfo,
+        commit: &str,
+        prerelease: bool,
+        text: &ReleaseText,
+    ) -> Result<ReleaseInfo> {
+        let mut payload = json!({
+            // A draft loses its tag when a request leaves it out.
+            "tag_name": draft.tag_name,
+            "target_commitish": commit,
+            "draft": false,
+            "prerelease": prerelease,
+            // "legacy" compares versions, so a fix for an old version doesn't
+            // become the latest release.
+            "make_latest": if prerelease { "false" } else { "legacy" },
+        });
+        if let Some(title) = &text.title {
+            payload["name"] = json!(title);
+        }
+        if let Some(notes) = &text.notes {
+            payload["body"] = json!(notes);
+        }
+        let path = format!("/releases/{}", draft.id);
+        let tag = &draft.tag_name;
+        let what = format!("could not publish the draft of {tag}");
+        let err = match self.request(Method::PATCH, &path, Some(&payload)).await {
+            Ok((status, body)) if status.is_success() => match serde_json::from_value(body) {
+                Ok(release) => return Ok(release),
+                Err(err) => Error::GitHub(format!("{what}: {err}")),
+            },
+            Ok((status, body)) => failure(&what, status, &body),
+            Err(err) => Error::GitHub(format!("{what}: {err}")),
+        };
+        // It may have gone through although the answer got lost.
+        match self.release(draft.id).await {
+            Ok(release) if !release.draft => Ok(release),
+            _ => Err(err),
+        }
+    }
+
+    pub async fn download_asset(&self, asset: &Asset) -> Result<Vec<u8>> {
+        let url = self.api_url(&format!("/releases/assets/{}", asset.id));
+        let response = crate::retry::retry_request("GitHub API", || {
+            self.authorized(Method::GET, &url)
+                .header("Accept", "application/octet-stream")
+                .send()
+        })
+        .await?;
+        let status = response.status();
+        if !status.is_success() {
+            return Err(failure(
+                &format!("could not download {}", asset.name),
+                status,
+                &Value::Null,
+            ));
+        }
+        Ok(response.bytes().await?.to_vec())
+    }
+
+    /// Delete a draft, but not a release that became public meanwhile. GitHub
+    /// can't do both in one request, so this deletes right after looking and
+    /// doesn't repeat it: a later attempt could meet a public release.
+    pub async fn delete_draft(&self, id: u64) -> Result<()> {
+        let release = self.release(id).await?;
+        if !release.draft {
+            return Err(Error::GitHub(format!(
+                "{} isn't a draft anymore",
+                release.html_url
+            )));
+        }
+        let url = self.api_url(&format!("/releases/{id}"));
+        let response = self
+            .authorized(Method::DELETE, &url)
+            .header("Accept", "application/vnd.github+json")
+            .send()
+            .await?;
+        let status = response.status();
+        if !status.is_success() {
+            let body = response.json().await.unwrap_or(Value::Null);
+            return Err(failure(
+                &format!("could not delete the draft {}", release.html_url),
+                status,
+                &body,
+            ));
+        }
+        Ok(())
+    }
+
+    async fn delete(&self, path: &str) -> Result<()> {
+        let (status, body) = self.request(Method::DELETE, path, None).await?;
+        // An earlier attempt may have deleted it although its answer got lost.
+        if status.is_success() || status == StatusCode::NOT_FOUND {
+            return Ok(());
+        }
+        Err(failure(&format!("could not delete {path}"), status, &body))
+    }
+
+    /// Upload one file to a draft. A failed attempt can leave a part of the file
+    /// behind, which has to go before the next one.
+    pub async fn upload_asset(
+        &self,
+        release: &ReleaseInfo,
+        name: &str,
+        content: Vec<u8>,
+    ) -> Result<()> {
+        let base = release.upload_url.split('{').next().unwrap_or_default();
+        let url = format!("{base}?name={}", encode_path(name, false));
+        let mut attempt = 1;
+        loop {
+            let sent = self
+                .authorized(Method::POST, &url)
+                .header("Accept", "application/vnd.github+json")
+                .header("Content-Type", "application/octet-stream")
+                .body(content.clone())
+                .send()
+                .await;
+            let error = match sent {
+                Ok(response) if response.status().is_success() => return Ok(()),
+                Ok(response) => {
+                    let status = response.status();
+                    let body = response.json().await.unwrap_or(Value::Null);
+                    let error = failure(&format!("could not upload {name}"), status, &body);
+                    let again = status.is_server_error()
+                        || status == StatusCode::TOO_MANY_REQUESTS
+                        || status == StatusCode::UNPROCESSABLE_ENTITY;
+                    if !again {
+                        return Err(error);
+                    }
+                    error
+                }
+                Err(error) => error.into(),
+            };
+            if attempt == UPLOAD_ATTEMPTS {
+                return Err(error);
+            }
+            log::warn!("{error} (attempt {attempt})");
+            tokio::time::sleep(std::time::Duration::from_secs(1 << attempt)).await;
+            attempt += 1;
+            for asset in self.release(release.id).await?.assets {
+                if asset.name == name {
+                    self.delete(&format!("/releases/assets/{}", asset.id))
+                        .await?;
+                }
+            }
+        }
     }
 }
