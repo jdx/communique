@@ -49,8 +49,12 @@ pub fn write(
     // Nobody could get back what isn't committed, and the release wouldn't know it either.
     // Git doesn't name the files that it ignores, so look for those too.
     let files = files::on_disk(root)?;
-    let args = ["diff", "--name-only", "--no-renames", "-z", "HEAD", "--"];
-    let changed = git(root, &[&args[..], &[files::DIR]].concat(), None)?;
+    // What is staged can differ from the file, and would be lost too.
+    let mut args = vec!["diff", "--name-only", "--no-renames", "-z", "HEAD"];
+    args.extend(["--", files::DIR]);
+    let mut changed = git(root, &args, None)?;
+    args.insert(1, "--cached");
+    changed += &git(root, &args, None)?;
     let mut changed: BTreeSet<&str> = changed.split('\0').filter(|p| files::is_file(p)).collect();
     let committed = files::names(root, "HEAD")?;
     let new = files.iter().map(|file| file.path.as_str());

@@ -132,6 +132,8 @@ pub fn cleanups(root: &Path, release: &str) -> Result<Vec<Cleanup>> {
     };
     let mut found = Vec::new();
     if let Some(tag) = &tag {
+        // The heading has no name in front, as in `app-v1.2.3`.
+        let version = history::version(tag).unwrap_or(tag);
         let last = history::release_before(root, release, Some(tag))?;
         for commit in history::changes_of(root, last.as_deref(), release, CHANGELOG)? {
             let Some(cleanup) = cleanup(&commit) else {
@@ -141,7 +143,7 @@ pub fn cleanups(root: &Path, release: &str) -> Result<Vec<Cleanup>> {
                 .map(|commit| git(root, &["show", &format!("{commit}:{CHANGELOG}")], None).ok());
             let section = |text: &Option<String>| {
                 let text = text.as_deref()?;
-                crate::generate::changelog_entry(text, tag).map(String::from)
+                crate::generate::changelog_entry(text, version).map(String::from)
             };
             let new = section(&new);
             if new.is_some() && new != section(&old) {

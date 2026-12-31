@@ -255,6 +255,16 @@ fn only_committed_files_are_deleted() {
     run(&renamed, &["mv", "changes/old.md", "elsewhere.md"]);
     assert!(error(&renamed, "1.1.0").contains("the changes of `changes/old.md` first"));
 
+    // The file itself is as it was committed.
+    run(&renamed, &["reset", "-q", "--hard"]);
+    renamed.write_file("changes/old.md", "- Fixed: Something else.\n");
+    run(&renamed, &["add", "changes"]);
+    run(
+        &renamed,
+        &["restore", "--source=HEAD", "--worktree", "changes"],
+    );
+    assert!(error(&renamed, "1.1.0").contains("the changes of `changes/old.md` first"));
+
     for repo in [ignored, renamed] {
         assert_eq!(changelog(&repo), OLD);
     }
@@ -347,6 +357,30 @@ fn later_commits_dont_hide_the_files_of_a_release() {
     let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
     assert_eq!(body(&release.markdown(None)), body(&written.section));
     assert!(release.problems.is_empty(), "{:?}", release.problems);
+}
+
+#[test]
+fn a_tag_with_a_name_finds_the_files_too() {
+    for name in ["app-v", "cli/v", "app-", "v", ""] {
+        let repo = TempRepo::new();
+        commit(&repo, "feat: start");
+        repo.tag(&format!("{name}1.0.0"));
+        commit(&repo, "feat: a (#1)");
+        repo.write_file("changes/1.md", "- Added: One.\n");
+        repo.commit("docs: entry (#2)");
+        let tag = format!("{name}1.1.0");
+        let written = write(repo.path(), &tag, None, None).unwrap();
+        repo.commit("chore: release");
+        commit(&repo, "ci: b (#3)");
+        repo.tag(&tag);
+        let release = preview(repo.path(), Some(&tag), None).unwrap();
+        assert_eq!(body(&written.section), "\n### Added\n\n- One. (#1)\n");
+        assert_eq!(
+            body(&release.markdown(None)),
+            body(&written.section),
+            "{tag}"
+        );
+    }
 }
 
 #[test]
