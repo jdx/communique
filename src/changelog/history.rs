@@ -162,17 +162,20 @@ pub fn merged_by(root: &Path, commit: &str, head: &str) -> Result<Option<String>
 }
 
 /// The commits that changed files in a directory, the newest first, with the letter that
-/// git uses for the kind of change.
+/// git uses for the kind of change. With a pattern, only those count that add or remove a
+/// line that matches it.
 #[allow(clippy::type_complexity)]
 pub fn touched(
     root: &Path,
     revisions: &str,
     directory: &str,
+    pattern: Option<&str>,
 ) -> Result<Vec<(String, Vec<(char, String)>)>> {
     if revisions.trim().is_empty() {
         return Ok(Vec::new());
     }
-    let args = [
+    let pattern = pattern.map(|pattern| format!("-G{pattern}"));
+    let mut args = vec![
         "log",
         "--stdin",
         "--topo-order",
@@ -180,9 +183,11 @@ pub fn touched(
         "--name-status",
         "-z",
         "--format=%H",
-        "--",
-        directory,
     ];
+    if let Some(pattern) = &pattern {
+        args.extend(["-i", pattern]);
+    }
+    args.extend(["--", directory]);
     let log = git(root, &args, Some(revisions))?;
     let mut commits: Vec<(String, Vec<(char, String)>)> = Vec::new();
     let mut parts = log.split('\0').map(str::trim).filter(|p| !p.is_empty());

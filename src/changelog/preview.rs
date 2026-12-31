@@ -429,10 +429,6 @@ fn owner(root: &Path, changes: &[Change<'_>], commit: &str, head: &str) -> Resul
 enum Belongs {
     Number(u64),
     Commit(String),
-    /// A file corrects this pull request, and this commit added it.
-    Correction(u64, String),
-    /// The message of a commit, which a correction can replace.
-    Message(String),
 }
 
 /// Whether a later commit reverted this one or the merge that brought it.
@@ -484,7 +480,7 @@ impl Preview {
         if let Some(base) = base {
             let _ = writeln!(revisions, "^{base}");
         }
-        let touched = history::touched(root, &revisions, files::DIR)?;
+        let touched = history::touched(root, &revisions, files::DIR, None)?;
         for (sha, _) in &touched {
             let own = history::commit_files(root, sha)?;
             if own.iter().all(|path| files::is_file(path))
@@ -780,7 +776,8 @@ impl Preview {
         // Entries of the whole history, by the commit or the pull request they belong to.
         let mut entries: Vec<(Belongs, Entry)> = Vec::new();
         let unreleased: HashSet<&str> = changes.iter().map(|c| c.commit.sha.as_str()).collect();
-        let corrected: HashSet<u64> = replaced.iter().filter_map(|i| changes[*i].number).collect();
+        let unreleased_numbers: HashSet<u64> = changes.iter().filter_map(|c| c.number).collect();
+        let replaced: HashSet<u64> = replaced.iter().filter_map(|i| changes[*i].number).collect();
         for item in self.entries.iter().filter(|item| item.file.is_some()) {
             let belongs = match item.changes.first() {
                 Some(number) => Belongs::Number(*number),
@@ -788,39 +785,44 @@ impl Preview {
             };
             entries.push((belongs, item.entry.clone()));
         }
-        let unreleased_numbers: HashSet<u64> = changes.iter().filter_map(|c| c.number).collect();
-        let mut corrections = Vec::new();
-        for past in files::past(root, &format!("{head}\n"))? {
-            let belongs = match past.number() {
-                // The present files of unreleased changes are known already.
-                Some(number) if unreleased_numbers.contains(&number) => continue,
-                None if unreleased.contains(past.added_in.as_str()) => continue,
-                Some(number) => Belongs::Correction(number, past.added_in.clone()),
-                None => Belongs::Commit(past.added_in.clone()),
-            };
-            let section = past.read(root)?.section;
-            if let Belongs::Correction(number, commit) = &belongs {
-                corrections.push((*number, commit.clone(), section.is_ok()));
-            }
-            if let Ok(section) = section {
-                entries.extend(section.entries.into_iter().map(|e| (belongs.clone(), e)));
-            }
-        }
+        let mut messages = Vec::new();
         for pattern in [
             "^[[:space:]]*Removal:",
             "^[[:space:]]*[-*+] Removed.*#[0-9]",
         ] {
             for commit in history::commits_with_line(root, head, pattern)? {
-                if number(&commit).is_some_and(|number| corrected.contains(&number)) {
-                    continue;
-                }
-                if let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit) {
-                    let belongs = Belongs::Message(commit.sha);
-                    entries.extend(section.entries.into_iter().map(|e| (belongs.clone(), e)));
+                let number = number(&commit);
+                if !number.is_some_and(|number| replaced.contains(&number))
+                    && let Ok(Some(section)) = entry::parse(&commit.message, Source::Commit)
+                {
+                    messages.push((number, commit.sha, section.entries));
                 }
             }
         }
-        if !entries.iter().any(|(_, entry)| is_due(entry)) {
+
+        // Files of earlier releases. Those of unreleased changes are known already.
+        let revisions = format!("{head}\n");
+        let about_removals = files::about_removals(root, &revisions)?;
+        let mut corrected = HashSet::new();
+        let mut added = Vec::new();
+        for file in files::added(root, &revisions)? {
+            let is_about_removals = about_removals.contains(&file.path);
+            match file.number() {
+                Some(number) if unreleased_numbers.contains(&number) => {}
+                Some(number) => {
+                    if is_about_removals || messages.iter().any(|(n, ..)| *n == Some(number)) {
+                        corrected.insert(number);
+                    }
+                }
+                None if is_about_removals && !unreleased.contains(file.commit.as_str()) => {
+                    added.push(file);
+                }
+                None => {}
+            }
+        }
+        let known = entries.iter().map(|(_, entry)| entry);
+        let mut known = known.chain(messages.iter().flat_map(|(.., entries)| entries));
+        if corrected.is_empty() && added.is_empty() && !known.any(is_due) {
             return Ok(());
         }
 
@@ -829,54 +831,62 @@ impl Preview {
         let changes: Vec<Change<'_>> = commits.iter().map(Change::new).collect();
         let reverts = Reverts::find(root, &changes)?;
         let by_number = by_number(&changes);
-        let position = |sha: &str| changes.iter().position(|c| c.commit.sha == sha);
-        let relevant: HashSet<u64> = entries
-            .iter()
-            .filter(|(_, entry)| entry.removal.is_some() || entry.announced_in.is_some())
-            .filter_map(|(belongs, _)| match belongs {
-                Belongs::Correction(number, _) => Some(*number),
-                Belongs::Message(sha) => position(sha).and_then(|i| changes[i].number),
-                _ => None,
-            })
-            .collect();
-        // The newest file that the release of its pull request had, or nothing if that one
-        // doesn't count. The message counts then, and not an older file.
-        let mut applied: HashMap<u64, Option<String>> = HashMap::new();
-        for (number, commit, is_readable) in corrections {
+        let mut releases: HashMap<String, Vec<(File, String)>> = HashMap::new();
+        let mut published = |commit: &str, path: &str| -> Result<Option<(Vec<Entry>, String)>> {
+            let Some(release) = history::first_release(root, commit)? else {
+                return Ok(None);
+            };
+            if !releases.contains_key(&release) {
+                releases.insert(release.clone(), files::published(root, &release)?);
+            }
+            let found = releases[&release]
+                .iter()
+                .find(|(file, _)| file.path == path);
+            Ok(found.and_then(|(file, added_in)| {
+                Some((
+                    file.section.as_ref().ok()?.entries.clone(),
+                    added_in.clone(),
+                ))
+            }))
+        };
+        for number in corrected {
             let Some(own) = by_number.get(&number) else {
                 continue;
             };
-            if applied.contains_key(&number)
-                || !relevant.contains(&number)
-                || history::first_release(root, &commit)?
-                    != history::first_release(root, &changes[*own].commit.sha)?
+            let path = format!("{}{number}.md", files::DIR);
+            if let Some((own, added_in)) = published(&changes[*own].commit.sha, &path)?
+                && !is_undone_in(root, &changes, &reverts, &added_in, head)?
             {
-                continue;
+                messages.retain(|(n, ..)| *n != Some(number));
+                entries.extend(own.into_iter().map(|e| (Belongs::Number(number), e)));
             }
-            let counts = is_readable && !is_undone_in(root, &changes, &reverts, &commit, head)?;
-            applied.insert(number, counts.then_some(commit));
         }
-        let correction = |number: u64| applied.get(&number).and_then(Option::as_ref);
+        for file in added {
+            // The name can belong to another file by the time of the release.
+            if let Some((own, added_in)) = published(&file.commit, &file.path)?
+                && added_in == file.commit
+            {
+                entries.extend(
+                    own.into_iter()
+                        .map(|e| (Belongs::Commit(added_in.clone()), e)),
+                );
+            }
+        }
+        for (_, sha, own) in messages {
+            entries.extend(own.into_iter().map(|e| (Belongs::Commit(sha.clone()), e)));
+        }
+
         let mut present = Vec::new();
         for (belongs, entry) in entries {
             let is_undone = |i: &usize| reverts.undone.contains_key(i);
             let (change, undone) = match belongs {
-                Belongs::Correction(number, ref sha) if correction(number) != Some(sha) => {
-                    continue;
-                }
-                Belongs::Number(number) | Belongs::Correction(number, _) => {
+                Belongs::Number(number) => {
                     (Some(number), by_number.get(&number).is_some_and(is_undone))
                 }
-                Belongs::Commit(ref sha) | Belongs::Message(ref sha) => {
-                    let own = position(sha);
-                    let number = own.and_then(|i| changes[i].number);
-                    if matches!(belongs, Belongs::Message(_))
-                        && number.is_some_and(|number| correction(number).is_some())
-                    {
-                        continue;
-                    }
+                Belongs::Commit(sha) => {
+                    let own = changes.iter().position(|c| c.commit.sha == sha);
                     let owner = match entry.removal {
-                        Some(_) => owner(root, &changes, sha, head)?,
+                        Some(_) => owner(root, &changes, &sha, head)?,
                         None => own,
                     };
                     (

@@ -114,88 +114,80 @@ pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
     Ok(files)
 }
 
-/// A file from the time it was added until it was deleted.
+/// The commit that added a file.
 #[derive(Debug)]
-pub struct Past {
+pub struct Added {
     pub path: String,
-    pub added_in: String,
-    /// The commit with its last content.
-    pub last: String,
+    pub commit: String,
 }
 
-impl Past {
+impl Added {
     pub fn number(&self) -> Option<u64> {
         number(&self.path)
     }
-
-    /// Its content in the first release that had it. An edit after that came too late.
-    pub fn read(&self, root: &Path) -> Result<File> {
-        if self.last != self.added_in
-            && let Some(release) = history::first_release(root, &self.added_in)?
-        {
-            // The name can belong to another file later, so only the same one counts.
-            let released = past(root, &format!("{release}\n"))?;
-            let is_same = |file: &&Self| file.path == self.path && file.added_in == self.added_in;
-            if let Some(file) = released.iter().find(is_same) {
-                return read(root, &file.last, &file.path);
-            }
-        }
-        read(root, &self.last, &self.path)
-    }
 }
 
-/// All files that some commits ever had, the newest first. It doesn't matter whether
-/// they still exist, because a release deletes what it used.
-pub fn past(root: &Path, revisions: &str) -> Result<Vec<Past>> {
-    let mut past = Vec::new();
-    let mut open: Vec<(String, String)> = Vec::new();
-    for (sha, files) in history::touched(root, revisions, DIR)? {
+/// All files that some commits ever added, the newest first. A name is there again if it
+/// was used again.
+pub fn added(root: &Path, revisions: &str) -> Result<Vec<Added>> {
+    let mut added = Vec::new();
+    for (sha, files) in history::touched(root, revisions, DIR, None)? {
         for (status, path) in files {
-            if !is_file(&path) || status == 'D' {
-                continue;
+            if status == 'A' && is_file(&path) {
+                added.push(Added {
+                    path,
+                    commit: sha.clone(),
+                });
             }
-            let known = open.iter().position(|(p, _)| *p == path);
-            if status != 'A' {
-                if known.is_none() {
-                    open.push((path, sha.clone()));
-                }
-                continue;
-            }
-            let last = known.map_or_else(|| sha.clone(), |i| open.swap_remove(i).1);
-            past.push(Past {
-                path,
-                added_in: sha.clone(),
-                last,
-            });
         }
     }
-    Ok(past)
+    Ok(added)
+}
+
+/// The files that ever announced a removal or had one.
+pub fn about_removals(root: &Path, revisions: &str) -> Result<HashSet<String>> {
+    let pattern = "^[[:space:]]*(Removal:|[-*+] Removed.*#[0-9])";
+    let commits = history::touched(root, revisions, DIR, Some(pattern))?;
+    let files = commits.into_iter().flat_map(|(_, files)| files);
+    Ok(files
+        .map(|(_, path)| path)
+        .filter(|path| is_file(path))
+        .collect())
+}
+
+/// The files that a release had, each with the commit that added it. Whatever happened to
+/// them before or after that isn't part of the release.
+pub fn published(root: &Path, release: &str) -> Result<Vec<(File, String)>> {
+    let added = added(root, &format!("{release}\n"))?;
+    let files = in_release(root, release)?.into_iter();
+    Ok(files
+        .filter_map(|file| {
+            let commit = added.iter().find(|a| a.path == file.path)?.commit.clone();
+            Some((file, commit))
+        })
+        .collect())
 }
 
 /// The entries of a released pull request, from its commit message and from files.
 pub fn released_entries(root: &Path, number: u64, commit: &Commit) -> Result<Vec<Entry>> {
+    let Some(release) = history::first_release(root, &commit.sha)? else {
+        return Ok(Vec::new());
+    };
     let mut commits = HashSet::from([commit.sha.clone()]);
     if commit.is_merge {
         commits.extend(history::merged_commits(root, &commit.sha, None)?);
     }
     let mut corrected = None;
-    let mut is_newest = true;
     let mut entries = Vec::new();
-    // What a later release has doesn't belong to the announcement.
-    let release = history::first_release(root, &commit.sha)?.unwrap_or_default();
-    for past in past(root, &format!("{release}\n"))? {
-        if past.number() == Some(number) {
-            // If the newest one doesn't count, the message does, and not an older file.
-            if std::mem::take(&mut is_newest)
-                && let Ok(section) = past.read(root)?.section
-                && !preview::is_undone(root, &release, &past.added_in)?
-            {
+    for (file, added_in) in published(root, &release)? {
+        let Ok(section) = file.section else {
+            continue;
+        };
+        if file.number == Some(number) {
+            if !preview::is_undone(root, &release, &added_in)? {
                 corrected = Some(section.entries);
             }
-        } else if past.number().is_none()
-            && commits.contains(&past.added_in)
-            && let Ok(section) = past.read(root)?.section
-        {
+        } else if file.number.is_none() && commits.contains(&added_in) {
             entries.extend(section.entries);
         }
     }
@@ -257,9 +249,9 @@ impl InPullRequest {
 
 /// The release that a file with a name of its own belongs to, by what `base` has.
 pub fn released_in(root: &Path, base: &str, path: &str) -> Result<Option<String>> {
-    let past = past(root, &format!("{base}\n"))?;
-    match past.iter().find(|past| past.path == path) {
-        Some(past) => history::first_release(root, &past.added_in),
+    let added = added(root, &format!("{base}\n"))?;
+    match added.iter().find(|added| added.path == path) {
+        Some(added) => history::first_release(root, &added.commit),
         None => Ok(None),
     }
 }
@@ -270,10 +262,10 @@ fn describing(root: &Path, commit: &Commit) -> Result<Vec<String>> {
     if commit.is_merge {
         commits.extend(history::merged_commits(root, &commit.sha, None)?);
     }
-    let past = past(root, "HEAD\n")?;
+    let added = added(root, "HEAD\n")?;
     let files = on_disk(root)?.into_iter().filter(|file| {
-        let added = past.iter().find(|past| past.path == file.path);
-        file.number.is_none() && added.is_some_and(|past| commits.contains(&past.added_in))
+        let added = added.iter().find(|added| added.path == file.path);
+        file.number.is_none() && added.is_some_and(|added| commits.contains(&added.commit))
     });
     Ok(files.map(|file| file.path).collect())
 }

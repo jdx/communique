@@ -702,3 +702,52 @@ fn a_correction_after_the_release_changes_nothing() {
     commit_files(&repo, "Revert \"docs: too late\" (#6)\n\nReverts #5");
     is_due(&repo);
 }
+
+#[test]
+fn a_correction_deleted_before_the_release_does_not_come_back() {
+    let repo = repo();
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.2.0\n";
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/1.md", text);
+    commit_files(&repo, "docs: b (#2)");
+    git(repo.path(), &["rm", "-r", "-q", "changes"], None).unwrap();
+    commit(&repo, "docs: c (#3)");
+    commit(&repo, "docs: d (#4)");
+    repo.tag("v1.2.0");
+    let check = |repo: &TempRepo| {
+        assert!(next(repo).removals_due.is_empty());
+        let report = run(
+            repo,
+            "HEAD",
+            "feat: x",
+            "## Changelog\n\n- Removed #1: Gone.\n",
+        );
+        assert_eq!(report.status, Status::Failed);
+    };
+    check(&repo);
+    repo.write_file("changes/1.md", text);
+    commit_files(&repo, "docs: too late (#5)");
+    check(&repo);
+}
+
+#[test]
+fn a_correction_can_wait_for_its_pull_request() {
+    let repo = repo();
+    let text = "- Deprecated: Old.\n  Upgrade: Use the new one.\n  Removal: 1.2.0\n";
+    repo.write_file("changes/2.md", text);
+    commit(&repo, "feat: a (#1)");
+    repo.tag("v1.1.0");
+    commit(&repo, "feat: b (#2)");
+    repo.tag("v1.2.0");
+    let release = preview(repo.path(), Some("v1.2.0"), None).unwrap();
+    assert_eq!(release.entries[0].entry.text, "Old.");
+    let due: Vec<u64> = next(&repo).removals_due.iter().map(|r| r.change).collect();
+    assert_eq!(due, [2]);
+    let report = run(
+        &repo,
+        "HEAD",
+        "feat: x",
+        "## Changelog\n\n- Removed #2: Gone.\n",
+    );
+    assert_eq!(report.status, Status::Ok, "{report:?}");
+}
