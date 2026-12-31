@@ -1723,6 +1723,11 @@ async fn start_finds_a_breaking_change_wherever_it_is_named() {
         git(&work, &["push", "-q", "origin", "main"]);
         let sha = git(&work, &["rev-parse", "HEAD"]);
         f.check(&sha, Some("success")).await;
+        if expected == "1.0.1" {
+            // A correction of that merge isn't about the crate either.
+            std::fs::create_dir(work.join("changes")).unwrap();
+            change(&f, "changes/1.md", Some(entry), "docs: correct #1 (#2)").await;
+        }
         assert_eq!(version(f).await, expected, "{file}");
     }
 }
