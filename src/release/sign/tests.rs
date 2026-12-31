@@ -599,16 +599,24 @@ async fn keeps_attributes_and_refuses_what_it_cannot_change() {
     let err = f.sign(&f.options(&[&archive])).await.unwrap_err();
     assert!(err.contains("cannot be changed"), "{err}");
 
-    // The same for all files that follow.
+    // The same for all files that follow, in front of the program and behind it.
     for (key, works) in [("size", false), ("path", false), ("comment", true)] {
         let mut tar = with(key, size.as_bytes());
         tar[156] = b'g';
         tar[148..156].fill(b' ');
         let sum: u32 = tar[..512].iter().map(|byte| u32::from(*byte)).sum();
         tar[148..156].copy_from_slice(format!("{sum:06o}\0 ").as_bytes());
-        std::fs::write(&archive, gzip(&tar)).unwrap();
-        let result = f.sign(&f.options(&[&archive])).await;
-        assert_eq!(result.is_ok(), works, "{key}: {result:?}");
+        let mut behind = tar.clone();
+        let end = behind.len() - 1024;
+        behind[..end].rotate_left(1024);
+        for tar in [tar, behind] {
+            std::fs::write(&archive, gzip(&tar)).unwrap();
+            let result = f.sign(&f.options(&[&archive])).await;
+            assert_eq!(result.is_ok(), works, "{key}: {result:?}");
+            if let Err(err) = result {
+                assert!(err.contains("cannot be changed"), "{key}: {err}");
+            }
+        }
     }
 
     let tar = tar(&[("tool", &[1; 2048])]);

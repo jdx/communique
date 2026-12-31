@@ -70,7 +70,7 @@ impl Archive {
 
     fn parse(tar: Vec<u8>) -> std::io::Result<Self> {
         let mut entries = Vec::new();
-        // Attributes for all files that follow.
+        // Whether attributes for all files that follow set their size or name.
         let mut global_override = false;
         for entry in tar::Archive::new(tar.as_slice()).entries()? {
             let mut entry = entry?;
@@ -98,7 +98,7 @@ impl Archive {
                     &["size", "path", "linkpath"],
                 )?;
             }
-            let mut replaceable = !sparse && !global_override;
+            let mut replaceable = !sparse;
             if let Some(extensions) = entry.pax_extensions()? {
                 replaceable &= !sets(extensions, &["size"])?;
             }
@@ -109,6 +109,12 @@ impl Archive {
                 size,
                 replaceable,
             });
+        }
+        if global_override {
+            // Also for the files before it: a later one could get their name.
+            for entry in &mut entries {
+                entry.replaceable = false;
+            }
         }
         Ok(Self { tar, entries })
     }
