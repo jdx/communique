@@ -83,7 +83,7 @@ runs:
         name: ${{ inputs.artifact }}
         path: ${{ steps.run.outputs.path }}/*
         if-no-files-found: error
-        retention-days: 14
+        retention-days: 35 # a release can wait 30 days for its confirmation
         overwrite: true
     # The notes are saved by now.
     - if: inputs.site != ''

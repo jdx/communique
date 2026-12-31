@@ -13,8 +13,10 @@
 # release branch, start a new run. Once the tag exists, a run only merges the
 # release back.
 #
-# If the release site itself is broken, turn its rule off in the environment
-# `release` to publish the version that repairs it.
+# If the release site itself is broken, an administrator can still publish the
+# version that repairs it: turn off the site's rule in the environment `release`,
+# start this by hand with `without-site`, and turn the rule on again afterwards.
+# `without-site` alone skips nothing: the environment still asks.
 name: Publish release
 
 on:
@@ -24,6 +26,10 @@ on:
         description: Release branch, such as release/1.14.2
         required: true
         type: string
+      without-site:
+        description: Send nothing to the release site, because it is broken. Its rule in the environment has to be off too
+        type: boolean
+        default: false
 
 permissions: {}
 
@@ -36,7 +42,8 @@ concurrency:
 
 env:
   CARGO_TERM_COLOR: always
-  RELEASE_SITE: https://releases.jdx.dev
+  # Without an address, the actions send nothing.
+  RELEASE_SITE: ${{ !inputs.without-site && 'https://releases.jdx.dev' || '' }}
 
 jobs:
   # Resolving a conflict pushes to the branch again, after the release is out.
@@ -152,7 +159,7 @@ jobs:
   review:
     name: Review
     needs: [plan, test]
-    if: needs.plan.outputs.publish == 'true'
+    if: needs.plan.outputs.publish == 'true' && !inputs.without-site
     runs-on: ubuntu-latest
     timeout-minutes: 60
     permissions:
