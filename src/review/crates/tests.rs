@@ -99,11 +99,13 @@ async fn an_update_is_compared_and_a_new_crate_read_completely() {
     let old = archive(&[
         ("a-1.2.0/src/lib.rs", Regular, b"one\n"),
         ("a-1.2.0/src/same.rs", Regular, b"same\n"),
+        ("a-1.2.0/Cargo.toml", Regular, b"\n"),
         ("a-1.2.0/build.rs", Regular, b"check()\n"),
     ]);
     let new = archive(&[
         ("a-1.10.0/src/lib.rs", Regular, b"one\nsteal()\n"),
         ("a-1.10.0/src/same.rs", Regular, b"same\n"),
+        ("a-1.10.0/Cargo.toml", Regular, b"\n"),
         ("a-1.10.0/Cargo.lock", Regular, LOCK_FILE),
     ]);
     let other = archive(&[("b-0.1.0/build.rs", Regular, b"fn main() {}\n")]);
@@ -370,15 +372,52 @@ async fn tests_of_a_crate_are_only_read_if_it_could_use_them() {
         "include!(concat!(\"../te\", \"sts/data.rs\"));\n",
         "use core::include as x;\n",
         "#[path = \"../tests/data.rs\"]\nmod x;\n",
+        "include_str!(\"../Cargo.lock\");\n",
     ] {
         assert_eq!(read(list, code).await, 3, "{code}");
     }
     for manifest in [
         "[lib]\npath = \"tests/data.rs\"\n",
         "[lib]\nproc-macro = true\n",
+        "[lib]\nproc_macro = true\n",
+        "[lib]\ncrate-type = [\"proc-macro\"]\n",
         "[package]\nbuild = \"other.rs\"\n",
         "not a manifest",
     ] {
         assert_eq!(read(manifest, "\n").await, 3, "{manifest}");
     }
+}
+
+#[test]
+fn the_largest_crates_are_left_out_first() {
+    let reading = |name: &str, size| {
+        let package = package(name, "1.0.0", b"");
+        (size, name.to_string(), package, Material::default())
+    };
+    let mut readings = [reading("a", 5), reading("b", 40), reading("c", 30)];
+    let mut total = 75;
+    drop_largest(&mut readings, &mut total, 40);
+    assert_eq!(total, 35);
+    let unread = readings.map(|(.., found)| found.unread.len());
+    assert_eq!(unread, [0, 1, 0]);
+}
+
+#[cfg(target_os = "linux")]
+#[test]
+fn a_lock_file_whose_path_is_not_text_is_named() {
+    use std::os::unix::ffi::OsStrExt;
+    let temp = TempRepo::new();
+    let folder = temp.path().join(std::ffi::OsStr::from_bytes(b"\xff"));
+    std::fs::create_dir(&folder).unwrap();
+    std::fs::write(folder.join("Cargo.lock"), lock(&[])).unwrap();
+    temp.write_file(
+        "tool/Cargo.lock",
+        &lock(&[(&package("a", "1.0.0", b""), CRATES_IO)]),
+    );
+    temp.commit("one");
+    let repo = Repo::new(temp.path());
+    let (packages, broken) = locked(&repo, &repo.commit("HEAD").unwrap()).unwrap();
+    assert_eq!(broken.len(), 1);
+    // Findings name the file that has the package.
+    assert_eq!(packages.values().next().unwrap(), "tool/Cargo.lock");
 }
