@@ -90,8 +90,11 @@ communique review v1.3.0 --dry-run
 It also names what it couldn't read, but not why, because the reason can already be a finding.
 
 A review costs at most about $10. Change that with `--max-cost`. It has to fit the longest
-answer that the model could give, so with less than about $1 larger parts aren't read. The
-limit counts in the same way with a subscription, at the prices of the API.
+answer that the model could give, so with less than about $1 larger parts aren't read.
+
+With a subscription, the limit counts at the prices of the API. The review can go over it there
+by a few answers, because `claude` asks the model again if one doesn't have the right format.
+That counts too, and no further part starts once the limit is reached.
 
 If you use both ways to pay, the second takes over when credits or a limit are used up. Parts
 that are finished aren't read again. Any other error ends the review.
