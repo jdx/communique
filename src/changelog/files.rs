@@ -114,19 +114,14 @@ pub fn in_commit(root: &Path, commit: &str) -> Result<Vec<File>> {
 /// The commit that deletes the files that a release used.
 pub struct Cleanup {
     pub commit: String,
-    /// The commit before it, which still has the files.
-    pub before: String,
+    /// The commits before it, which still have the files. Only a merge has several.
+    pub before: Vec<String>,
 }
 
 /// The commit that wrote the section of a release into the changelog, and deleted the files
 /// that it used. The tag can be on a later commit, and a merge can have brought it. Later
 /// changes of the section don't count, because nobody knows whether they used a file.
 pub fn cleanup(root: &Path, release: &str) -> Result<Option<Cleanup>> {
-    let with_parent = |commit: &str| {
-        let before = crate::git::verify_ref(root, &format!("{commit}^1")).ok()?;
-        let commit = commit.to_string();
-        Some(Cleanup { commit, before })
-    };
     let tag = match history::is_tag(root, release) {
         true => Some(release.to_string()),
         false => history::release_at(root, release)?,
@@ -140,28 +135,33 @@ pub fn cleanup(root: &Path, release: &str) -> Result<Option<Cleanup>> {
         };
         let last = history::release_before(root, release, Some(tag))?;
         for commit in history::changes_of(root, last.as_deref(), release, CHANGELOG)? {
-            if let Some(cleanup) = with_parent(&commit)
-                && has_section(&cleanup.commit)
-                && !has_section(&cleanup.before)
-            {
-                return Ok(Some(cleanup));
+            let before = history::parents(root, &commit)?;
+            if has_section(&commit) && !before.iter().any(|parent| has_section(parent)) {
+                return Ok(Some(Cleanup { commit, before }));
             }
         }
     }
     // Without a section in the changelog, only the tagged commit can say it.
-    Ok(with_parent(release))
+    let before = crate::git::verify_ref(root, &format!("{release}^1")).ok();
+    Ok(before.map(|before| Cleanup {
+        commit: release.into(),
+        before: vec![before],
+    }))
 }
 
 /// The files of a release, with those that it used and deleted.
 pub fn in_release(root: &Path, commit: &str) -> Result<Vec<File>> {
     let mut files = in_commit(root, commit)?;
-    if let Some(Cleanup { commit, before }) = cleanup(root, commit)? {
-        let kept = names(root, &commit)?;
-        for path in names(root, &before)? {
+    let Some(Cleanup { commit, before }) = cleanup(root, commit)? else {
+        return Ok(files);
+    };
+    let kept = names(root, &commit)?;
+    for state in before {
+        for path in names(root, &state)? {
             if !kept.contains(&path) && !files.iter().any(|file| file.path == path) {
                 files.push(File {
                     is_deleted: true,
-                    ..read(root, &before, &path)?
+                    ..read(root, &state, &path)?
                 });
             }
         }

@@ -140,9 +140,10 @@ pub fn commits_with_line(root: &Path, head: &str, pattern: &str) -> Result<Vec<C
 /// The commits that a merge brought into one of its parents, which is the first one
 /// unless `parent` names another.
 pub fn merged_commits(root: &Path, merge: &str, parent: Option<&str>) -> Result<HashSet<String>> {
-    let parents = git(root, &["rev-parse", &format!("{merge}^@")], None)?;
-    let named = parent.and_then(|parent| parents.lines().find(|p| p.starts_with(parent)));
-    let without = format!("^{}", named.or(parents.lines().next()).unwrap_or(merge));
+    let parents = parents(root, merge)?;
+    let named = parent.and_then(|parent| parents.iter().find(|p| p.starts_with(parent)));
+    let without = named.or(parents.first()).map_or(merge, |p| p);
+    let without = format!("^{without}");
     let commits = git(root, &["rev-list", merge, &without, "--"], None)?;
     Ok(commits.lines().map(String::from).collect())
 }
@@ -223,10 +224,16 @@ pub fn touched(
     Ok(commits)
 }
 
-/// The commits of `head` that changed a file, the newest first, without merges.
+pub fn parents(root: &Path, commit: &str) -> Result<Vec<String>> {
+    let parents = git(root, &["rev-parse", &format!("{commit}^@")], None)?;
+    Ok(parents.lines().map(String::from).collect())
+}
+
+/// The commits of `head` that changed a file, the newest first. A merge is one of them if
+/// none of its parents has the same content.
 pub fn changes_of(root: &Path, base: Option<&str>, head: &str, file: &str) -> Result<Vec<String>> {
     let without = base.map(|base| format!("^{base}"));
-    let mut args = vec!["log", "--topo-order", "--no-merges", "--format=%H", head];
+    let mut args = vec!["log", "--topo-order", "--format=%H", head];
     args.extend(without.as_deref());
     args.extend(["--", file]);
     Ok(git(root, &args, None)?.lines().map(String::from).collect())

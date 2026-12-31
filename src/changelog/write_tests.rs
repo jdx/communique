@@ -464,3 +464,32 @@ fn a_run_that_fails_leaves_everything_as_it_was() {
     let written = write(repo.path(), "1.1.0", None, None).unwrap();
     assert_eq!(written.deleted, ["changes/1.md", "changes/topic.md"]);
 }
+
+/// With `git commit --amend`, for example.
+#[test]
+fn a_merge_can_write_the_release() {
+    let repo = repo();
+    commit(&repo, "feat: a (#1)");
+    repo.write_file("changes/1.md", "- Added: One.\n");
+    repo.commit("docs: entry (#2)");
+    let main = run(&repo, &["branch", "--show-current"]);
+    run(&repo, &["switch", "-q", "-c", "topic"]);
+    repo.write_file("changes/topic.md", "- Fixed: Topic.\n");
+    repo.commit("docs: another entry");
+    run(&repo, &["switch", "-q", main.trim()]);
+    commit(&repo, "ci: b (#3)");
+    let message = "docs: topic (#4)";
+    run(&repo, &["merge", "-q", "--no-ff", "-m", message, "topic"]);
+    let written = write(repo.path(), "1.1.0", None, None).unwrap();
+    run(&repo, &["add", "-A"]);
+    run(&repo, &["commit", "-q", "--amend", "--no-edit"]);
+    assert_eq!(history::parents(repo.path(), "HEAD").unwrap().len(), 2);
+    commit(&repo, "ci: c (#5)");
+    repo.tag("v1.1.0");
+    let release = preview(repo.path(), Some("v1.1.0"), None).unwrap();
+    assert_eq!(
+        body(&written.section),
+        "\n### Added\n\n- One. (#1)\n\n### Fixed\n\n- Topic. (#4)\n"
+    );
+    assert_eq!(body(&release.markdown(None)), body(&written.section));
+}
