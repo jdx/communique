@@ -202,6 +202,7 @@ permissions: {}
 concurrency:
   group: release-branch
   cancel-in-progress: false
+  queue: max # a waiting job is never pushed out
 
 jobs:
   start:
@@ -478,6 +479,7 @@ compiled in a job without any secrets:
     concurrency:
       group: release-branch
       cancel-in-progress: false
+      queue: max # a waiting job is never pushed out
     runs-on: ubuntu-latest
     permissions:
       contents: read

@@ -186,7 +186,7 @@ pub(super) async fn publish_with(
                     Err(_) => "It is unknown whether the GitHub release is public.",
                 },
             };
-            return Err(Error::GitHub(format!(
+            return Err(Error::Publish(format!(
                 "{err}\n{}{release} Once the cause is fixed, repeat the command to go on from here",
                 if crates_are_out {
                     "The crates are public. "
