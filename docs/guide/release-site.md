@@ -495,12 +495,18 @@ curl -H "Authorization: Bearer $STATUS_KEY" https://releases.example.org/api/v1/
       "commit": "1111111111111111111111111111111111111111",
       "since": "2026-01-31T12:00:00.000Z",
       "jobs": 1,
+      "waits": [{ "run": 7, "attempt": 2, "environment": "release" }],
       "review": "done",
       "url": "https://releases.example.org/release?key=…"
     }
   ]
 }
 ```
+
+Each entry in `waits` identifies a workflow run ID, attempt number and environment waiting
+for this release. Match all three within the repository to find the confirmation `url`.
+Several runs can share a release, and one run can wait on multiple environments.
+The release commit can differ from the workflow head.
 
 `review` is `none`, `running`, `done` or `failed`. The key can only read this. It doesn't
 show reports.
