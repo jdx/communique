@@ -95,7 +95,7 @@ See [Release Review](./review.md) for coverage details and limits. Deploy the se
 
 ### Generate AI release notes
 
-Draft editorialized notes for a tag, inspect them locally, or publish to GitHub or GitLab:
+<span id="1-initialize-your-config"></span><span id="2-generate-release-notes"></span><span id="3-publish-to-github"></span><span id="how-it-works"></span>Draft editorialized notes for a tag, inspect them locally, or publish to GitHub or GitLab:
 
 ```sh
 communique init
