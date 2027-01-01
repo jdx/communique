@@ -177,6 +177,16 @@ test("a report has a fixed form", () => {
   for (const wrong of [null, "review", []]) assert.throws(() => report(wrong));
 });
 
+test("emails need a sender and the binding, and only if they are wanted", () => {
+  const names = (env) => wrong(env).map(({ name }) => name).filter((name) => /MAIL/.test(name));
+  const EMAIL = { send() {} };
+  assert.deepEqual(names({}), []);
+  assert.deepEqual(names({ MAIL_FROM: "releases@mail.example.org", EMAIL }), []);
+  assert.deepEqual(names({ MAIL_FROM: "releases@mail.example.org" }), ["EMAIL"]);
+  assert.deepEqual(names({ MAIL_TO: "me@example.org", EMAIL }), ["MAIL_FROM"]);
+  assert.deepEqual(names({ MAIL_FROM: "x", MAIL_TO: "a@example.org, b@example.org", EMAIL }), ["MAIL_FROM", "MAIL_TO"]);
+});
+
 test("the settings say what is wrong without quoting it", () => {
   assert.deepEqual(environments({}), ["release"]);
   assert.deepEqual(environments({ ENVIRONMENTS: "release, production" }), ["release", "production"]);

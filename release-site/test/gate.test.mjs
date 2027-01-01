@@ -1,6 +1,7 @@
 import { test } from "node:test";
 import assert from "node:assert/strict";
 import { DAY, answerFor, covers, keyOf, linkText, releaseName, subject } from "../worker/gate.js";
+import { mailAbout } from "../worker/mail.js";
 
 const R = "a".repeat(40), M = "b".repeat(40), OTHER = "c".repeat(40);
 const run = (changes) => ({ id: 7, run_attempt: 1, head_sha: M, head_branch: "main", event: "workflow_dispatch", ...changes });
@@ -88,4 +89,18 @@ test("the link on GitHub can't be broken by the name of a branch", () => {
   }
   // It doesn't fit, so it leads to the list.
   assert.equal(linkText(origin, keyOf(1, { ...about, name: "字".repeat(200) }), 7), `[Confirm or reject this release](${origin}/)`);
+});
+
+test("an email stays on its lines, whatever a branch is called", () => {
+  const env = { ORIGIN: "https://releases.example.org", OWNER: "owner@example.org", MAIL_FROM: "releases@mail.example.org" };
+  const mail = (name, change = {}) => {
+    const about = { commit: R, name, program: M, only: null, ...change };
+    return mailAbout(env, { repository: "example/widget", about, key: keyOf(1, about), run: 7, review: "none" });
+  };
+  const { subject: line, text } = mail("1.2.3\r\nBcc: other@example.org\u202e" + "x".repeat(5000));
+  assert.doesNotMatch(line, /[\r\n\u202e]/);
+  assert.ok(line.length < 300);
+  // The address would be too long, so it leads to the list.
+  assert.equal(text, `${line.replace(" waits for you", "")} waits until you confirm or reject it:\n\n${env.ORIGIN}/\n\nCommit: ${R}\nReview: none\n`);
+  assert.match(mail("main", { only: "7/1" }).text, /It isn't known what this run publishes\./);
 });

@@ -12,9 +12,25 @@ globalThis.fetch = async (url, options) => {
   return response;
 };
 
+const EMAIL = {
+  async send(mail) {
+    hub.mails = [...hub.mails ?? [], mail];
+    if (hub.slowMail) await new Promise((resolve) => setTimeout(resolve, hub.slowMail));
+    if (hub.noMail) throw Object.assign(new Error("made up"), { code: "E_MADE_UP" });
+  },
+};
+
 export class ReleaseDesk extends Desk {
   ahead = 0;
   links = new Set();
+  constructor(ctx, env) {
+    super(ctx, { ...env, EMAIL });
+  }
+  mail(...args) {
+    const work = super.mail(...args);
+    this.links.add(work);
+    return work.finally(() => this.links.delete(work));
+  }
   link(...args) {
     const work = super.link(...args);
     this.links.add(work);
@@ -32,6 +48,8 @@ export class ReleaseDesk extends Desk {
       }
       case "ahead": this.ahead += value; return null;
       case "alarm": await this.alarm(); return this.ctx.storage.getAlarm();
+      case "planned": return this.ctx.storage.getAlarm();
+      case "unplan": await this.ctx.storage.deleteAlarm(); return null;
       // Two looks at once, of which the older one takes longer and still finds everything.
       case "overlap": {
         const { github } = this, { waitingRuns } = github;
@@ -77,6 +95,6 @@ export default {
     if (name) return Response.json(await env.DESK.getByName("owner").test(name, await request.json()) ?? null);
     // As if nobody was signed in.
     if (request.headers.get("x-test") === "signed-out") return worker.fetch(request, env, { waitUntil: (work) => ctx.waitUntil(work) });
-    return worker.fetch(request, { ...env, ...settings }, ctx);
+    return worker.fetch(request, { ...env, EMAIL, ...settings }, ctx);
   },
 };
