@@ -1,17 +1,17 @@
 // Decides who may ask for what:
 //
-// - The owner sees the pages, signed in through Cloudflare Access.
+// - The owner sees the SPA and calls its /app/* endpoints, signed in through Cloudflare Access.
 // - GitHub sends webhooks, which it signs.
 // - Jobs send reports, with a token that GitHub signs for each.
 // - Another page may ask what waits, with a key of its own.
 
-import css from "./page.css" with { type: "text" };
-import script from "./page-script.js" with { type: "text" };
+import appCss from "../build/app.css" with { type: "text" };
+import appJs from "../build/app.js" with { type: "text" };
 import enrollScript from "./enroll-script.js" with { type: "text" };
 import { isCommit } from "./gate.js";
 import { visible } from "./html.js";
 import { reporter, verifyToken } from "./oidc.js";
-import { enrollPage, frame, listPage, problemPage, releasePage, setupPage, startPage, vettedPage } from "./pages.js";
+import { enrollPage, setupPage, shellPage } from "./pages.js";
 import { Problem, must } from "./problem.js";
 import { MAX_BODY } from "./reports.js";
 import { accounts, reporters, wrong } from "./settings.js";
@@ -120,54 +120,44 @@ async function api(request, env, { pathname }) {
   throw new Problem("there is nothing here", 404);
 }
 
-/** A page that says at once what it does, and then shows what it has read. */
-function stream(ctx, env, title, reading, load) {
-  const { readable, writable } = new TransformStream();
-  const writer = writable.getWriter();
-  const [before, after] = frame(env, title, reading);
-  const write = async () => {
-    await writer.write(encode(before));
-    let content;
-    try {
-      content = await load();
-    } catch (error) {
-      content = problemPage(error instanceof Problem ? error.message : "the site failed");
-    }
-    await writer.write(encode(content + after));
-    await writer.close();
-  };
-  // Nobody may be there to read it anymore.
-  ctx.waitUntil(write().catch(() => {}));
-  return reply(readable, "text/html");
+/** JSON endpoints for the SPA. Protected by Cloudflare Access (unlike /api/*). */
+async function ownerApi(env, url) {
+  const { pathname, searchParams } = url;
+  const problems = wrong(env);
+  if (problems.length) return json({ setup: problems }, 503);
+  if (pathname === "/app/releases") {
+    const { passkey: _, ...data } = await desk(env, "list");
+    return json(data);
+  }
+  if (pathname === "/app/release") {
+    return json(await desk(env, "release", key(searchParams.get("key")), number(searchParams.get("run"))));
+  }
+  if (pathname === "/app/vetted") {
+    const search = (searchParams.get("search") ?? "").slice(0, 100);
+    return json({ ...await desk(env, "vettedList", search), search });
+  }
+  const [start, , named] = /^\/app\/vetted\/start(\/(.*))?$/.exec(pathname) ?? [];
+  if (start) {
+    const name = (named ? decoded(named) : searchParams.get("repository") ?? "").trim().slice(0, 200);
+    return json({ ...await desk(env, "starting", name), query: name });
+  }
+  throw new Problem("there is nothing here", 404);
 }
 
-async function pages(request, env, ctx, url) {
-  const { pathname, searchParams } = url;
+function pages(env, url) {
+  const { pathname } = url;
   switch (pathname) {
-    case "/page.css": return reply(css, "text/css");
-    case "/page.js": return reply(script, "text/javascript");
+    case "/app.css": return reply(appCss, "text/css");
+    case "/app.js": return reply(appJs, "text/javascript");
     case "/enroll.js": return reply(enrollScript, "text/javascript");
     case "/enroll": return reply(enrollPage(env), "text/html");
   }
-  const [start, , named] = /^\/vetted\/start(\/(.*))?$/.exec(pathname) ?? [];
+  const [start] = /^\/vetted\/start(\/(.*))?$/.exec(pathname) ?? [];
   if (!start && !["/", "/release", "/vetted"].includes(pathname)) return reply("There is nothing here", "text/plain", 404);
   const problems = wrong(env);
   if (problems.length) return reply(setupPage(env, problems), "text/html");
-  if (pathname === "/") {
-    return stream(ctx, env, "Releases", "Reading from GitHub what waits…", async () => listPage(env, await desk(env, "list")));
-  }
-  if (pathname === "/release") {
-    return stream(ctx, env, "Release", "Reading this release from GitHub…",
-      async () => releasePage(env, await desk(env, "release", key(searchParams.get("key")), number(searchParams.get("run")))));
-  }
-  if (start) {
-    // The form sends the name as a parameter if the page's script didn't run.
-    const name = (named ? decoded(named) : searchParams.get("repository") ?? "").trim().slice(0, 200);
-    return stream(ctx, env, "Starting point", name ? "Reading the newest release from GitHub…" : "Reading the repositories…",
-      async () => startPage(await desk(env, "starting", name), name));
-  }
-  const search = (searchParams.get("search") ?? "").slice(0, 100);
-  return stream(ctx, env, "Vetted versions", "Reading the list…", async () => vettedPage(await desk(env, "vettedList", search), search));
+  const title = pathname === "/release" ? "Release" : start ? "Starting point" : pathname === "/vetted" ? "Vetted versions" : "Releases";
+  return reply(shellPage(env, title), "text/html");
 }
 
 function decoded(text) {
@@ -205,10 +195,14 @@ async function owner(request, env, ctx, url) {
       identity.email.toLowerCase() !== env.OWNER.toLowerCase()) return denied();
   const site = request.headers.get("sec-fetch-site");
   if (request.method === "GET") {
+    if (url.pathname.startsWith("/app/")) {
+      if (site && site !== "same-origin") return denied();
+      return ownerApi(env, url);
+    }
     // Other sites may link here, but not load anything from here.
     if (site && !["same-origin", "none"].includes(site) &&
         request.headers.get("sec-fetch-dest") !== "document") return denied();
-    return pages(request, env, ctx, url);
+    return pages(env, url);
   }
   if (request.method !== "POST" || !Object.hasOwn(ACTIONS, url.pathname) || site !== "same-origin" ||
       request.headers.get("origin") !== env.ORIGIN ||

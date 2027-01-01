@@ -33,14 +33,16 @@ run = "rustc --version"
 
 [tasks.build-site]
 depends = ["prepare-site-rust"]
-description = "Compile the passkey check of the release site"
+description = "Compile the passkey check and SPA bundle of the release site"
 dir = "release-site"
-tools = { "github:wasm-bindgen/wasm-bindgen" = "0.2.131" }
+tools = { "github:wasm-bindgen/wasm-bindgen" = "0.2.131", node = "24" }
 run = """
 rustup target add wasm32-unknown-unknown
 cargo build --locked --release --lib --target wasm32-unknown-unknown
 wasm-bindgen --target web --no-typescript --out-dir build \
   "${CARGO_TARGET_DIR:-target}/wasm32-unknown-unknown/release/communique_release_site.wasm"
+npm ci --ignore-scripts
+npm run build
 """
 
 [tasks.test-site]
@@ -92,6 +94,14 @@ extends = "git::https://github.com/jdx/workflows.git//upgrade-prs.toml"
 # Other days bring only security fixes, and the groups that the shared rules
 # run daily.
 schedule = "thursday"
+
+# The release site is a security gate, so wait 30 days before bumping its npm deps.
+[upgrade_prs.groups.release-site]
+dir = "release-site"
+npm = ["*"]
+bump = true
+breaking = "separate"
+minimum_release_age = "30d"
 
 [wrappers.cargo]
 command = "mbx"
