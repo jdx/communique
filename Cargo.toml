@@ -2,6 +2,7 @@
 name = "communique"
 version = "1.19.0"
 edition = "2024"
+rust-version = "1.97"
 resolver = "3"
 description = "Editorialized release notes powered by AI"
 repository = "https://github.com/jdx/communique"
@@ -22,7 +23,7 @@ thiserror = "2"
 regex = "1"
 log = "0.4"
 base64 = "0.23"
-clx = { version = "3", features = ["log"] }
+clx = { version = "4", features = ["log"] }
 console = "0.16"
 toml = "1"
 tera = "2"
