@@ -3,14 +3,17 @@ import { confirmWithPasskey, fetchJson, whyNot } from "../api.js";
 import { ActionDock } from "../components/ActionDock.jsx";
 import { OutcomeView } from "../components/OutcomeView.jsx";
 import { ReleaseInspector } from "../components/ReleaseInspector.jsx";
-import { AlertTriangleIcon, CheckCircleIcon, ChevronIcon, SearchIcon, ShieldCheckIcon } from "../icons.jsx";
+import { AlertTriangleIcon, CheckCircleIcon, ChevronIcon, SearchIcon } from "../icons.jsx";
 import {
   formatTime,
   hasRunningWork,
+  initialSelection,
   linkToRelease,
   many,
   queueSignals,
+  reconcileSelection,
   relativeTime,
+  selectionSnapshot,
   shortSha,
   splitRepo,
   v,
@@ -18,7 +21,7 @@ import {
 
 const POLL_MS = 15_000;
 
-function QueueItem({ release, active, checked, onToggleCheck, onInspect, navigate }) {
+function QueueItem({ release, active, checked, disabled, onToggleCheck, onInspect, navigate }) {
   const { owner, repo } = splitRepo(release.repository.name);
   const signals = useMemo(() => queueSignals(release), [release]);
   const oldestWait = release.waits.length ? Math.min(...release.waits.map((w) => w.at)) : null;
@@ -41,6 +44,7 @@ function QueueItem({ release, active, checked, onToggleCheck, onInspect, navigat
         <input
           type="checkbox"
           checked={checked}
+          disabled={disabled}
           onChange={() => onToggleCheck(release.key)}
         />
       </label>
@@ -85,6 +89,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [refreshError, setRefreshError] = useState(null);
   const [activeKey, setActiveKey] = useState(null);
   const [selected, setSelected] = useState(() => new Set());
   const [filterText, setFilterText] = useState("");
@@ -97,16 +102,27 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const [outcome, setOutcome] = useState(null);
   const [pollPaused, setPollPaused] = useState(false);
 
-  const prevCloselyRef = useRef(new Map());
+  const prevSnapshotRef = useRef(new Map());
   const initializedRef = useRef(false);
+  const reqIdRef = useRef(0);
+  const abortRef = useRef(null);
 
   const load = useCallback(async (background = false) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     if (background) setRefreshing(true);
     else setLoading(true);
-    setError(null);
+    if (!background) setError(null);
+
     try {
-      const next = await fetchJson("/app/releases");
+      const next = await fetchJson("/app/releases", { signal: controller.signal });
+      if (reqId !== reqIdRef.current) return;
       setData(next);
+      setError(null);
+      setRefreshError(null);
       setActiveKey((current) => {
         if (current && next.releases.some((r) => r.key === current)) return current;
         return next.releases[0]?.key ?? null;
@@ -114,37 +130,30 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
       setSelected((prev) => {
         if (!initializedRef.current) {
           initializedRef.current = true;
-          const initial = new Set();
-          for (const r of next.releases) {
-            if (!r.closely && !r.problem && initial.size < most) initial.add(r.key);
-          }
-          return initial;
+          return initialSelection(next.releases, most);
         }
-        const byKey = new Map(next.releases.map((r) => [r.key, r]));
-        const kept = new Set();
-        for (const k of prev) {
-          const item = byKey.get(k);
-          if (!item) continue;
-          const wasClosely = prevCloselyRef.current.get(k);
-          // Safety: if a release became risky or blocked during refresh, untick it automatically.
-          if ((item.closely && wasClosely === false) || item.problem) continue;
-          kept.add(k);
-        }
-        return kept;
+        return reconcileSelection(prev, prevSnapshotRef.current, next.releases);
       });
-      prevCloselyRef.current = new Map(next.releases.map((r) => [r.key, r.closely]));
+      prevSnapshotRef.current = selectionSnapshot(next.releases);
     } catch (err) {
+      if (err.name === "AbortError" || reqId !== reqIdRef.current) return;
       if (err.authExpired) return onAuthExpired();
       if (!background) setError(err.message || "Could not load releases");
-      else setDockStatus({ text: `Refresh failed: ${err.message}`, bad: true });
+      else setRefreshError(err.message || "Could not refresh releases");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [most, onAuthExpired]);
 
   useEffect(() => {
     load(false);
+    return () => {
+      abortRef.current?.abort();
+      reqIdRef.current++;
+    };
   }, [load]);
 
   const anyRunning = useMemo(
@@ -182,6 +191,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   }, [anyRunning, pollPaused, busy, outcome, load]);
 
   const toggleCheck = (key) => {
+    if (busy) return;
     setDockStatus(null);
     setSelected((prev) => {
       const next = new Set(prev);
@@ -196,6 +206,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const ready = useMemo(() => releases.filter((r) => !r.closely), [releases]);
 
   const q = filterText.trim().toLowerCase();
+  const filterActive = q !== "" || filterMode !== "all";
   const matchesFilter = (r) => {
     if (filterMode === "closely" && !r.closely) return false;
     if (filterMode === "ready" && r.closely) return false;
@@ -212,15 +223,13 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const activeRelease = releases.find((r) => r.key === activeKey) ?? null;
 
   const selectReady = () => {
+    if (busy) return;
     setDockStatus(null);
-    const next = new Set();
-    for (const r of ready) {
-      if (!r.problem && next.size < most) next.add(r.key);
-    }
-    setSelected(next);
+    setSelected(initialSelection(ready, most));
   };
 
   const clearSelection = () => {
+    if (busy) return;
     setDockStatus(null);
     setSelected(new Set());
   };
@@ -318,6 +327,17 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
             </p>
           </div>
 
+          {refreshError && (
+            <div class="banner banner-bad" role="status">
+              <AlertTriangleIcon size={16} />
+              <div>
+                <strong>Refresh failed</strong>
+                <p>{v(refreshError)}.</p>
+                <button type="button" class="link-btn" onClick={() => load(true)}>Try again</button>
+              </div>
+            </div>
+          )}
+
           {failed.length > 0 && (
             <div class="banner banner-warn" role="status">
               <AlertTriangleIcon size={16} />
@@ -329,7 +349,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
             </div>
           )}
 
-          {releases.length > 1 && (
+          {(releases.length > 1 || filterActive) && (
             <div class="queue-controls">
               <div class="search-wrap">
                 <SearchIcon size={14} />
@@ -347,7 +367,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
                   ["all", `All (${releases.length})`],
                   ["closely", `Look closely (${look.length})`],
                   ["ready", `Ready (${ready.length})`],
-                  ...(anyRunning ? [["running", "Running"]] : []),
+                  ...(anyRunning || filterMode === "running" ? [["running", "Running"]] : []),
                 ].map(([id, label]) => (
                   <button
                     key={id}
@@ -383,6 +403,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
                         release={r}
                         active={r.key === activeKey}
                         checked={selected.has(r.key)}
+                        disabled={busy}
                         onToggleCheck={toggleCheck}
                         onInspect={setActiveKey}
                         navigate={navigate}
@@ -405,6 +426,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
                         release={r}
                         active={r.key === activeKey}
                         checked={selected.has(r.key)}
+                        disabled={busy}
                         onToggleCheck={toggleCheck}
                         onInspect={setActiveKey}
                         navigate={navigate}
@@ -415,7 +437,21 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
               )}
 
               {filteredLook.length === 0 && filteredReady.length === 0 && (
-                <div class="card empty-card"><p>No waiting releases match your filter.</p></div>
+                <div class="card empty-card">
+                  <p>No waiting releases match your filter.</p>
+                  {filterActive && (
+                    <button
+                      type="button"
+                      class="btn btn-subtle btn-xs"
+                      onClick={() => {
+                        setFilterText("");
+                        setFilterMode("all");
+                      }}
+                    >
+                      Clear filters
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}

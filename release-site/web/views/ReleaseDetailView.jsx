@@ -1,8 +1,9 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { confirmWithPasskey, fetchJson, whyNot } from "../api.js";
 import { ActionDock } from "../components/ActionDock.jsx";
 import { OutcomeView } from "../components/OutcomeView.jsx";
 import { ReleaseInspector } from "../components/ReleaseInspector.jsx";
+import { AlertTriangleIcon } from "../icons.jsx";
 import { hasRunningWork, v } from "../utils.js";
 
 const POLL_MS = 15_000;
@@ -12,35 +13,58 @@ export function ReleaseDetailView({ releaseKey, run, most, navigate, onTopBarSyn
   const [loading, setLoading] = useState(true);
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
+  const [refreshError, setRefreshError] = useState(null);
   const [busy, setBusy] = useState(false);
   const [dockStatus, setDockStatus] = useState(null);
   const [outcome, setOutcome] = useState(null);
   const [pollPaused, setPollPaused] = useState(false);
 
+  const reqIdRef = useRef(0);
+  const abortRef = useRef(null);
+
   const load = useCallback(async (background = false) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     if (background) setRefreshing(true);
     else setLoading(true);
-    setError(null);
+    if (!background) setError(null);
+
     const params = new URLSearchParams();
     if (releaseKey !== null) params.set("key", releaseKey);
     if (run !== null) params.set("run", run);
     try {
-      const next = await fetchJson("/app/release?" + params.toString());
+      const next = await fetchJson("/app/release?" + params.toString(), { signal: controller.signal });
+      if (reqId !== reqIdRef.current) return;
       setData(next);
+      setError(null);
+      setRefreshError(null);
     } catch (err) {
+      if (err.name === "AbortError" || reqId !== reqIdRef.current) return;
       if (err.authExpired) return onAuthExpired();
       if (!background) setError(err.message || "Could not load this release");
-      else setDockStatus({ text: `Refresh failed: ${err.message}`, bad: true });
+      else setRefreshError(err.message || "Could not refresh this release");
     } finally {
-      setLoading(false);
-      setRefreshing(false);
+      if (reqId === reqIdRef.current) {
+        setLoading(false);
+        setRefreshing(false);
+      }
     }
   }, [releaseKey, run, onAuthExpired]);
 
   useEffect(() => {
+    setData(null);
+    setError(null);
+    setRefreshError(null);
     setOutcome(null);
     setDockStatus(null);
     load(false);
+    return () => {
+      abortRef.current?.abort();
+      reqIdRef.current++;
+    };
   }, [load]);
 
   const running = hasRunningWork(data?.release);
@@ -136,6 +160,17 @@ export function ReleaseDetailView({ releaseKey, run, most, navigate, onTopBarSyn
   return (
     <div class="workspace-wrap">
       <div class="page-wide">
+        {refreshError && (
+          <div class="banner banner-bad" role="status">
+            <AlertTriangleIcon size={16} />
+            <div>
+              <strong>Refresh failed</strong>
+              <p>{v(refreshError)}.</p>
+              <button type="button" class="link-btn" onClick={() => load(true)}>Try again</button>
+            </div>
+          </div>
+        )}
+
         <ReleaseInspector
           release={release}
           failed={failed}

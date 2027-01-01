@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MOST } from "../worker/gate.js";
 import { enrollPage, setupPage, shellPage } from "../worker/pages.js";
 import { wrong } from "../worker/settings.js";
-import { collectWarnings, hasRunningWork, parsePatch, queueSignals, v } from "../web/utils.js";
+import { collectWarnings, hasRunningWork, initialSelection, parsePatch, queueSignals, reconcileSelection, selectionSnapshot, v } from "../web/utils.js";
 
 test("server-rendered shells escape untrusted content and use no inline scripts", () => {
   const setup = setupPage({}, wrong({}));
@@ -86,4 +86,39 @@ test("parsePatch computes line numbers and reveals hidden characters in diffs", 
     { kind: "del", oldNum: 11, newNum: "", text: "-old" },
     { kind: "add", oldNum: "", newNum: 11, text: "+new⟨U+202E⟩line" },
   ]);
+});
+
+test("initialSelection only ticks calm non-blocked releases and enforces the MOST cap", () => {
+  const releases = [
+    { key: "risky", closely: true, problem: null },
+    { key: "blocked", closely: false, problem: "truncated" },
+    ...Array.from({ length: MOST + 5 }, (_, i) => ({ key: `calm-${i}`, closely: false, problem: null })),
+  ];
+  const selected = initialSelection(releases, MOST);
+  assert.equal(selected.size, MOST);
+  assert.equal(selected.has("risky"), false);
+  assert.equal(selected.has("blocked"), false);
+  assert.equal(selected.has("calm-0"), true);
+  assert.equal(selected.has(`calm-${MOST - 1}`), true);
+  assert.equal(selected.has(`calm-${MOST}`), false);
+});
+
+test("reconcileSelection preserves rejection selections on blocked releases and unticks newly risky ones", () => {
+  const before = [
+    { key: "calm-stays-calm", closely: false, problem: null },
+    { key: "calm-turns-risky", closely: false, problem: null },
+    { key: "calm-turns-blocked", closely: false, problem: null },
+    { key: "already-blocked", closely: true, problem: "truncated" },
+    { key: "gone", closely: false, problem: null },
+  ];
+  const prevSelected = new Set(before.map((r) => r.key));
+  const snapshot = selectionSnapshot(before);
+  const after = [
+    { key: "calm-stays-calm", closely: false, problem: null },
+    { key: "calm-turns-risky", closely: true, problem: null },
+    { key: "calm-turns-blocked", closely: false, problem: "failed" },
+    { key: "already-blocked", closely: true, problem: "truncated" },
+  ];
+  const kept = reconcileSelection(prevSelected, snapshot, after);
+  assert.deepEqual([...kept].sort(), ["already-blocked", "calm-stays-calm"]);
 });

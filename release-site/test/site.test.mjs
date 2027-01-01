@@ -822,6 +822,15 @@ test("a confirmed review puts versions on the list, and the next one skips them"
   const vetted = (await site.look("/vetted?search=alp")).data;
   assert.deepEqual(vetted.versions[0].releases, [{ repository: "example/widget", name: "1.2.3" }]);
   assert.ok((await site.look()).releases[0].vetted.unknown.some((p) => p.name === "alpha" && p.version === "1.1.0" && p.removed));
+  // State filtering happens on the server before LIMIT 300.
+  for (let i = 0; i < 305; i++) {
+    const name = `aaa-${String(i).padStart(3, "0")}`;
+    await site.test("sql", ["INSERT INTO vetted VALUES (?, '1.0.0', ?, 'reviewed', 'example/widget 1.2.3', 1000)", name, checksum(name, "1.0.0")]);
+  }
+  await site.test("sql", ["INSERT INTO vetted VALUES ('zzz-removed', '0.1.0', ?, 'removed', 'example/widget 1.2.3', 1000)", checksum("zzz-removed", "0.1.0")]);
+  const removedOnly = (await site.look("/vetted?state=removed")).data;
+  assert.ok(removedOnly.versions.some((v) => v.name === "zzz-removed"));
+  assert.ok(removedOnly.versions.every((v) => v.state === "removed"));
 });
 
 test("a job learns that a lock file of the release wasn't read", async () => {

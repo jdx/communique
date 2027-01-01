@@ -134,7 +134,8 @@ async function ownerApi(env, url) {
   }
   if (pathname === "/app/vetted") {
     const search = (searchParams.get("search") ?? "").slice(0, 100);
-    return json({ ...await desk(env, "vettedList", search), search });
+    const state = searchParams.get("state") ?? "";
+    return json({ ...await desk(env, "vettedList", search, state), search, state: ["reviewed", "baseline", "removed"].includes(state) ? state : "" });
   }
   const [start, , named] = /^\/app\/vetted\/start(\/(.*))?$/.exec(pathname) ?? [];
   if (start) {

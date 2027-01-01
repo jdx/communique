@@ -752,9 +752,13 @@ export class ReleaseDesk extends DurableObject {
     return ["failed", "running", "none"].find((one) => states.includes(one)) ?? "done";
   }
 
-  vettedList(search) {
+  vettedList(search, state = "") {
     const pattern = "%" + String(search ?? "").replace(/[\\%_]/g, "\\$&") + "%";
-    const versions = this.rows("SELECT * FROM vetted WHERE name LIKE ? ESCAPE '\\' ORDER BY name, version LIMIT 300", pattern)
+    const filter = ["reviewed", "baseline", "removed"].includes(state) ? state : null;
+    const rows = filter
+      ? this.rows("SELECT * FROM vetted WHERE name LIKE ? ESCAPE '\\' AND state = ? ORDER BY name, version LIMIT 300", pattern, filter)
+      : this.rows("SELECT * FROM vetted WHERE name LIKE ? ESCAPE '\\' ORDER BY name, version LIMIT 300", pattern);
+    const versions = rows
       .map((one) => ({
         ...one,
         releases: one.state !== "removed" ? [] : this.rows("SELECT DISTINCT d.repository_name AS repository, d.name FROM contents c " +

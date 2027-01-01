@@ -1,41 +1,75 @@
-import { useCallback, useEffect, useState } from "preact/hooks";
+import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { fetchJson, postJson, whyNot } from "../api.js";
-import { SearchIcon } from "../icons.jsx";
+import { AlertTriangleIcon, SearchIcon } from "../icons.jsx";
 import { VETTED_STATES, formatTime, many, v } from "../utils.js";
 
-export function VettedView({ initialSearch, navigate, onTopBarSync, onAuthExpired }) {
+function vettedUrl(search, state) {
+  const params = new URLSearchParams();
+  if (search) params.set("search", search);
+  if (state && state !== "all") params.set("state", state);
+  const qs = params.toString();
+  return qs ? `/vetted?${qs}` : "/vetted";
+}
+
+export function VettedView({ initialSearch, initialState = "all", navigate, onTopBarSync, onAuthExpired }) {
   const [query, setQuery] = useState(initialSearch ?? "");
   const [submitted, setSubmitted] = useState(initialSearch ?? "");
-  const [stateFilter, setStateFilter] = useState("all");
+  const [stateFilter, setStateFilter] = useState(initialState);
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [refreshError, setRefreshError] = useState(null);
   const [busyId, setBusyId] = useState(null);
   const [status, setStatus] = useState(null);
+
+  const reqIdRef = useRef(0);
+  const abortRef = useRef(null);
+  const hasDataRef = useRef(false);
+  hasDataRef.current = Boolean(data);
+  const currentFilterRef = useRef({ search: submitted, state: stateFilter });
+  currentFilterRef.current = { search: submitted, state: stateFilter };
 
   useEffect(() => {
     setQuery(initialSearch ?? "");
     setSubmitted(initialSearch ?? "");
-  }, [initialSearch]);
+    setStateFilter(initialState ?? "all");
+  }, [initialSearch, initialState]);
 
-  const load = useCallback(async (search) => {
+  const load = useCallback(async (search, state, background = false) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     setLoading(true);
-    setError(null);
+    if (!background) setError(null);
     try {
-      const qs = search ? `?search=${encodeURIComponent(search)}` : "";
-      const next = await fetchJson(`/app/vetted${qs}`);
+      const params = new URLSearchParams();
+      if (search) params.set("search", search);
+      if (state && state !== "all") params.set("state", state);
+      const qs = params.toString();
+      const next = await fetchJson(`/app/vetted${qs ? `?${qs}` : ""}`, { signal: controller.signal });
+      if (reqId !== reqIdRef.current) return;
       setData(next);
+      setError(null);
+      setRefreshError(null);
     } catch (err) {
+      if (err.name === "AbortError" || reqId !== reqIdRef.current) return;
       if (err.authExpired) return onAuthExpired();
-      setError(err.message || "Could not load vetted versions");
+      if (!background) setError(err.message || "Could not load vetted versions");
+      else setRefreshError(err.message || "Could not refresh vetted versions");
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
   }, [onAuthExpired]);
 
   useEffect(() => {
-    load(submitted);
-  }, [submitted, load]);
+    load(submitted, stateFilter, hasDataRef.current);
+    return () => {
+      abortRef.current?.abort();
+      reqIdRef.current++;
+    };
+  }, [submitted, stateFilter, load]);
 
   useEffect(() => {
     onTopBarSync({
@@ -43,16 +77,20 @@ export function VettedView({ initialSearch, navigate, onTopBarSync, onAuthExpire
       polling: false,
       pollPaused: false,
       loading,
-      onRefresh: () => load(submitted),
+      onRefresh: () => load(submitted, stateFilter, Boolean(data)),
     });
-  }, [loading, submitted, load, onTopBarSync]);
+  }, [data, loading, submitted, stateFilter, load, onTopBarSync]);
 
   const handleSubmit = (event) => {
     event.preventDefault();
     const trimmed = query.trim();
     setSubmitted(trimmed);
-    const nextUrl = trimmed ? `/vetted?search=${encodeURIComponent(trimmed)}` : "/vetted";
-    navigate(nextUrl, { replace: true });
+    navigate(vettedUrl(trimmed, stateFilter), { replace: true });
+  };
+
+  const handleStateChange = (nextState) => {
+    setStateFilter(nextState);
+    navigate(vettedUrl(submitted, nextState), { replace: true });
   };
 
   const handleTakeOff = async (item) => {
@@ -62,7 +100,8 @@ export function VettedView({ initialSearch, navigate, onTopBarSync, onAuthExpire
     try {
       await postJson("/vetted/take-off", { name: item.name, version: item.version, checksum: item.checksum });
       setStatus({ text: `Removed ${v(item.name)} ${v(item.version)} from vetted versions.`, bad: false });
-      await load(submitted);
+      const { search, state } = currentFilterRef.current;
+      await load(search, state, true);
     } catch (err) {
       if (err.authExpired) return onAuthExpired();
       setStatus({ text: whyNot(err), bad: true });
@@ -72,7 +111,6 @@ export function VettedView({ initialSearch, navigate, onTopBarSync, onAuthExpire
   };
 
   const versions = data?.versions ?? [];
-  const filtered = stateFilter === "all" ? versions : versions.filter((item) => item.state === stateFilter);
 
   return (
     <div class="page-medium">
@@ -117,7 +155,7 @@ export function VettedView({ initialSearch, navigate, onTopBarSync, onAuthExpire
               onClick={() => {
                 setQuery("");
                 setSubmitted("");
-                navigate("/vetted", { replace: true });
+                navigate(vettedUrl("", stateFilter), { replace: true });
               }}
             >
               Clear
@@ -136,7 +174,7 @@ export function VettedView({ initialSearch, navigate, onTopBarSync, onAuthExpire
               key={id}
               type="button"
               class={`chip${stateFilter === id ? " active" : ""}`}
-              onClick={() => setStateFilter(id)}
+              onClick={() => handleStateChange(id)}
             >
               {label}
             </button>
@@ -144,24 +182,35 @@ export function VettedView({ initialSearch, navigate, onTopBarSync, onAuthExpire
         </div>
       </div>
 
+      {refreshError && (
+        <div class="banner banner-bad" role="status">
+          <AlertTriangleIcon size={16} />
+          <div>
+            <strong>Refresh failed</strong>
+            <p>{v(refreshError)}.</p>
+            <button type="button" class="link-btn" onClick={() => load(submitted, stateFilter, true)}>Try again</button>
+          </div>
+        </div>
+      )}
+
       {status && (
         <p class={`status-banner${status.bad ? " bad" : ""}`} role="status">{status.text}</p>
       )}
 
       {loading && !data ? (
         <div class="card empty-card"><div class="spinner" aria-hidden="true" /><p>Reading vetted versions…</p></div>
-      ) : error ? (
+      ) : error && !data ? (
         <div class="card error-card">
           <p>{v(error)}.</p>
-          <button type="button" class="btn btn-primary btn-sm" onClick={() => load(submitted)}>Try again</button>
+          <button type="button" class="btn btn-primary btn-sm" onClick={() => load(submitted, stateFilter, false)}>Try again</button>
         </div>
-      ) : filtered.length === 0 ? (
+      ) : versions.length === 0 ? (
         <div class="card empty-card">
           <p>No vetted versions{submitted ? ` matching "${v(submitted)}"` : ""}{stateFilter !== "all" ? ` in state "${stateFilter}"` : ""}.</p>
         </div>
       ) : (
         <ul class="card vetted-list">
-          {filtered.map((item) => {
+          {versions.map((item) => {
             const id = `${item.name}@${item.version}:${item.checksum}`;
             const meta = VETTED_STATES[item.state] ?? { label: item.state, tone: "neutral" };
             return (

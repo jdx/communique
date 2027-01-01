@@ -17,7 +17,10 @@ async function parseResponse(response) {
     }
     throw Object.assign(new Error(`the site answered ${response.status}`), { status: response.status, refused: response.status < 500 });
   }
-  const answer = await response.json().catch(() => ({}));
+  const answer = await response.json().catch(() => {
+    if (response.ok) throw new Error("the site's answer could not be read");
+    return {};
+  });
   if (response.ok) return answer;
   throw Object.assign(
     new Error(answer.error || `the site answered ${response.status}`),

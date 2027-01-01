@@ -239,6 +239,39 @@ export function canBeginStartingPoint({ found, vetted, begun }) {
   return Boolean(found?.base && !begun && vetted?.unknown?.some(({ checksum }) => checksum));
 }
 
+/** Default queue selection: tick calm, non-blocked releases up to `most`. */
+export function initialSelection(releases, most) {
+  const selected = new Set();
+  for (const r of releases) {
+    if (!r.closely && !r.problem && selected.size < most) selected.add(r.key);
+  }
+  return selected;
+}
+
+/** Snapshot of risk flags per release key used to detect regressions on refresh. */
+export function selectionSnapshot(releases) {
+  return new Map(releases.map((r) => [r.key, { closely: Boolean(r.closely), problem: Boolean(r.problem) }]));
+}
+
+/**
+ * Reconcile user selections after a queue refresh:
+ * - Drops releases that are no longer waiting.
+ * - Unticks a release if it newly became risky (`closely`) or blocked (`problem`).
+ * - Preserves selections on releases that were already risky or blocked (e.g. ticked for rejection).
+ */
+export function reconcileSelection(prevSelected, prevSnapshot, nextReleases) {
+  const byKey = new Map(nextReleases.map((r) => [r.key, r]));
+  const kept = new Set();
+  for (const key of prevSelected) {
+    const item = byKey.get(key);
+    if (!item) continue;
+    const prev = prevSnapshot.get(key);
+    if (prev && ((item.closely && !prev.closely) || (item.problem && !prev.problem))) continue;
+    kept.add(key);
+  }
+  return kept;
+}
+
 /** Parse a unified diff patch into structured lines with old/new line numbers. */
 export function parsePatch(patch) {
   const lines = v(patch).split("\n");

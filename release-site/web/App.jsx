@@ -19,7 +19,9 @@ function parseRoute(pathname, search) {
     return { kind: "release", key: params.get("key"), run: params.get("run") };
   }
   if (pathname === "/vetted") {
-    return { kind: "vetted", search: params.get("search") ?? "" };
+    const rawState = params.get("state") ?? "";
+    const state = ["reviewed", "baseline", "removed"].includes(rawState) ? rawState : "all";
+    return { kind: "vetted", search: params.get("search") ?? "", state };
   }
   const start = /^\/vetted\/start(?:\/(.*))?$/.exec(pathname);
   if (start) {
@@ -123,6 +125,7 @@ export function App({ config }) {
         )}
         {route.kind === "release" && (
           <ReleaseDetailView
+            key={`${route.key ?? ""}:${route.run ?? ""}`}
             releaseKey={route.key}
             run={route.run}
             most={config.most}
@@ -134,6 +137,7 @@ export function App({ config }) {
         {route.kind === "vetted" && (
           <VettedView
             initialSearch={route.search}
+            initialState={route.state}
             navigate={navigate}
             onTopBarSync={setTopBar}
             onAuthExpired={onAuthExpired}
@@ -141,6 +145,7 @@ export function App({ config }) {
         )}
         {route.kind === "start" && (
           <StartingPointView
+            key={route.repoName}
             repoName={route.repoName}
             navigate={navigate}
             onTopBarSync={setTopBar}

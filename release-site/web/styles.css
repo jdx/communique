@@ -26,6 +26,8 @@
   --ok-border: #bbf7d0;
 
   --warn: #b45309;
+  --warn-hover: #92400e;
+  --warn-ink: #ffffff;
   --warn-soft: #fffbeb;
   --warn-border: #fde68a;
 
@@ -81,6 +83,8 @@
     --ok-border: rgba(63, 185, 80, 0.3);
 
     --warn: #e3b341;
+    --warn-hover: #edc25c;
+    --warn-ink: #1a1200;
     --warn-soft: rgba(227, 179, 65, 0.12);
     --warn-border: rgba(227, 179, 65, 0.3);
 
@@ -131,6 +135,8 @@
   --ok-border: rgba(63, 185, 80, 0.3);
 
   --warn: #e3b341;
+  --warn-hover: #edc25c;
+  --warn-ink: #1a1200;
   --warn-soft: rgba(227, 179, 65, 0.12);
   --warn-border: rgba(227, 179, 65, 0.3);
 
@@ -623,11 +629,13 @@ code {
 .btn-warn {
   background: var(--warn);
   border-color: var(--warn);
-  color: #ffffff;
+  color: var(--warn-ink);
 }
 
 .btn-warn:hover:not(:disabled) {
-  opacity: 0.92;
+  background: var(--warn-hover);
+  border-color: var(--warn-hover);
+  color: var(--warn-ink);
 }
 
 .btn-danger-outline {
@@ -1583,6 +1591,12 @@ code {
 
 .diff-file-toggle:hover {
   background: var(--surface-hover);
+}
+
+.diff-file-toggle:focus-visible {
+  outline: 2px solid var(--accent);
+  outline-offset: -2px;
+  border-radius: var(--radius-sm);
 }
 
 .diff-file-title {

@@ -13,36 +13,61 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
   const [data, setData] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
+  const [refreshError, setRefreshError] = useState(null);
   const [input, setInput] = useState(repoName ?? "");
   const [activeIndex, setActiveIndex] = useState(0);
   const [dropdownOpen, setDropdownOpen] = useState(false);
   const [busy, setBusy] = useState(false);
   const [status, setStatus] = useState(null);
   const [addedResult, setAddedResult] = useState(null);
-  const listRef = useRef(null);
 
-  const load = useCallback(async () => {
+  const listRef = useRef(null);
+  const reqIdRef = useRef(0);
+  const abortRef = useRef(null);
+
+  const load = useCallback(async (background = false) => {
+    abortRef.current?.abort();
+    const controller = new AbortController();
+    abortRef.current = controller;
+    const reqId = ++reqIdRef.current;
+
     setLoading(true);
-    setError(null);
-    setAddedResult(null);
-    setStatus(null);
+    if (!background) {
+      setError(null);
+      setAddedResult(null);
+      setStatus(null);
+    }
     try {
       const path = repoName
         ? "/app/vetted/start/" + repoName.split("/").map(encodeURIComponent).join("/")
         : "/app/vetted/start";
-      const next = await fetchJson(path);
+      const next = await fetchJson(path, { signal: controller.signal });
+      if (reqId !== reqIdRef.current) return;
       setData(next);
+      setError(null);
+      setRefreshError(null);
       setInput(next.repository ? "" : (next.query ?? ""));
     } catch (err) {
+      if (err.name === "AbortError" || reqId !== reqIdRef.current) return;
       if (err.authExpired) return onAuthExpired();
-      setError(err.message || "Could not load starting point");
+      if (!background) setError(err.message || "Could not load starting point");
+      else setRefreshError(err.message || "Could not refresh starting point");
     } finally {
-      setLoading(false);
+      if (reqId === reqIdRef.current) setLoading(false);
     }
   }, [repoName, onAuthExpired]);
 
   useEffect(() => {
-    load();
+    setData(null);
+    setError(null);
+    setRefreshError(null);
+    setAddedResult(null);
+    setStatus(null);
+    load(false);
+    return () => {
+      abortRef.current?.abort();
+      reqIdRef.current++;
+    };
   }, [load]);
 
   useEffect(() => {
@@ -51,9 +76,9 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
       polling: false,
       pollPaused: false,
       loading,
-      onRefresh: load,
+      onRefresh: () => load(Boolean(data)),
     });
-  }, [loading, load, onTopBarSync]);
+  }, [data, loading, load, onTopBarSync]);
 
   const names = data?.names ?? [];
   const options = useMemo(() => {
@@ -167,14 +192,14 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
     );
   }
 
-  if (error) {
+  if (error && !data) {
     return (
       <div class="page-narrow">
         <div class="card error-card">
           <h1>Could not load starting point</h1>
           <p>{v(error)}.</p>
           <div class="action-row">
-            <button type="button" class="btn btn-primary" onClick={load}>Try again</button>
+            <button type="button" class="btn btn-primary" onClick={() => load(false)}>Try again</button>
           </div>
         </div>
       </div>
@@ -184,6 +209,10 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
   // Repository picker view
   if (!data?.repository) {
     const missingName = data?.query;
+    const activeOptionId = dropdownOpen && activeIndex >= 0 && options.list[activeIndex]
+      ? `repo-match-${activeIndex}`
+      : undefined;
+
     return (
       <div class="page-narrow">
         <div class="card start-card">
@@ -191,6 +220,17 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
           <p class="muted">
             Import dependencies from a repository's newest published release into your vetted list so its first review doesn't have to inspect every crate. Imported versions are marked as not reviewed.
           </p>
+
+          {refreshError && (
+            <div class="banner banner-bad" role="status">
+              <AlertTriangleIcon size={16} />
+              <div>
+                <strong>Refresh failed</strong>
+                <p>{v(refreshError)}.</p>
+                <button type="button" class="link-btn" onClick={() => load(true)}>Try again</button>
+              </div>
+            </div>
+          )}
 
           {missingName && (
             <div class="banner banner-warn">
@@ -217,6 +257,7 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
                 aria-expanded={dropdownOpen && options.list.length > 0}
                 aria-controls="repo-matches"
                 aria-autocomplete="list"
+                aria-activedescendant={activeOptionId}
                 onInput={(e) => {
                   setInput(e.currentTarget.value);
                   setDropdownOpen(true);
@@ -242,6 +283,7 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
               {options.list.map((opt, idx) => (
                 <li
                   key={opt.lookup ? `lookup:${opt.name}` : opt.name}
+                  id={`repo-match-${idx}`}
                   role="option"
                   aria-selected={idx === activeIndex}
                   class={`match-item mono${idx === activeIndex ? " active" : ""}`}
@@ -277,6 +319,17 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
           <ArrowLeftIcon size={15} />
           <span>Choose another repository</span>
         </button>
+
+        {refreshError && (
+          <div class="banner banner-bad" role="status">
+            <AlertTriangleIcon size={16} />
+            <div>
+              <strong>Refresh failed</strong>
+              <p>{v(refreshError)}.</p>
+              <button type="button" class="link-btn" onClick={() => load(true)}>Try again</button>
+            </div>
+          </div>
+        )}
 
         <h1>
           Starting point for{" "}
