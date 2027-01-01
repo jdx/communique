@@ -7,6 +7,7 @@ export function ActionDock({
   totalCount,
   readyCount,
   requirePick = false,
+  hasInspector = true,
   most,
   busy,
   status,
@@ -95,8 +96,12 @@ export function ActionDock({
               <span class="dock-note">
                 {requirePick
                   ? totalCount === 1
-                    ? "Queue updated — select the release to act on it"
-                    : "Queue updated — select a release or tick checkboxes to act"
+                    ? hasInspector
+                      ? "Queue updated — select the release to act on it"
+                      : "Queue updated — open the release to act on it"
+                    : hasInspector
+                      ? "Queue updated — select a release or tick checkboxes to act"
+                      : "Queue updated — open a release or tick checkboxes to act"
                   : "Open a release to confirm, or tick checkboxes for multiple"}
               </span>
               {readyCount > 1 && (

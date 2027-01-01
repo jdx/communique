@@ -28,7 +28,7 @@ function QueueItem({ release, active, checked, showCheckbox, isDesktop, disabled
   const oldestWait = release.waits.length ? Math.min(...release.waits.map((w) => w.at)) : null;
 
   const handleCardClick = (event) => {
-    if (event.target.closest("input, label.check-hit, a")) return;
+    if (disabled || event.target.closest("input, label.check-hit, a")) return;
     if (!isDesktop) {
       navigate(linkToRelease(release.key));
     } else {
@@ -63,6 +63,7 @@ function QueueItem({ release, active, checked, showCheckbox, isDesktop, disabled
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
+              if (disabled) return;
               if (!isDesktop) navigate(linkToRelease(release.key));
               else onInspect(release.key);
             }}
@@ -119,6 +120,8 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   );
 
   const prevSnapshotRef = useRef(new Map());
+  const isDesktopRef = useRef(isDesktop);
+  isDesktopRef.current = isDesktop;
   const reqIdRef = useRef(0);
   const abortRef = useRef(null);
   const inFlightRef = useRef(false);
@@ -151,7 +154,8 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
       setError(null);
       setRefreshError(null);
       const prevSnapshot = prevSnapshotRef.current;
-      setQueueState((prev) => reconcileQueueState(prev, prevSnapshot, next.releases));
+      const hasInspector = isDesktopRef.current;
+      setQueueState((prev) => reconcileQueueState(prev, prevSnapshot, next.releases, { hasInspector }));
       prevSnapshotRef.current = selectionSnapshot(next.releases);
     } catch (err) {
       if (err.name === "AbortError" || reqId !== reqIdRef.current) return;
@@ -253,6 +257,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const activeRelease = releases.find((r) => r.key === activeKey) ?? null;
 
   const inspectRelease = (key) => {
+    if (busy) return;
     setDockStatus(null);
     setQueueState((prev) => ({ ...prev, activeKey: key, requirePick: false }));
   };
@@ -573,6 +578,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
           totalCount={releases.length}
           readyCount={ready.filter((r) => !r.problem).length}
           requirePick={requirePick}
+          hasInspector={isDesktop}
           most={most}
           busy={busy}
           status={dockStatus}

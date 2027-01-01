@@ -232,4 +232,27 @@ test("reconcileQueueState never retargets actions when a refresh drops the activ
   assert.equal(afterUnselectedActiveLost.activeKey, null);
   assert.equal(afterUnselectedActiveLost.requirePick, false);
   assert.deepEqual([...afterUnselectedActiveLost.selected].sort(), ["b", "c"]);
+
+  // Mobile: when multiple releases wait with nothing checked, activeKey is hidden and not the dock target;
+  // dropping `a` to leave sole release `b` enables `b` directly, while later replacing `b` with `c` pauses.
+  const mobileAfterDropToOne = reconcileQueueState(init, selectionSnapshot([b, a]), [b], { hasInspector: false });
+  assert.equal(mobileAfterDropToOne.activeKey, "b");
+  assert.equal(mobileAfterDropToOne.requirePick, false);
+  assert.deepEqual(
+    resolveActionTargets([b], mobileAfterDropToOne.selected, mobileAfterDropToOne.activeKey, {
+      hasInspector: false,
+      requirePick: mobileAfterDropToOne.requirePick,
+    }),
+    { mode: "active", releases: [b] },
+  );
+  const mobileAfterSoleReplaced = reconcileQueueState(mobileAfterDropToOne, selectionSnapshot([b]), [c], { hasInspector: false });
+  assert.equal(mobileAfterSoleReplaced.activeKey, null);
+  assert.equal(mobileAfterSoleReplaced.requirePick, true);
+  assert.deepEqual(
+    resolveActionTargets([c], mobileAfterSoleReplaced.selected, mobileAfterSoleReplaced.activeKey, {
+      hasInspector: false,
+      requirePick: mobileAfterSoleReplaced.requirePick,
+    }),
+    { mode: "none", releases: [] },
+  );
 });

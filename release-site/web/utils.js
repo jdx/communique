@@ -282,7 +282,7 @@ export function resolveActionTargets(releases, selected, activeKey, { hasInspect
  *   - If the previously inspected release disappears while nothing is checked, clear `activeKey` and set `requirePick = true`.
  *   - While `requirePick` is true, keep actions paused across further refreshes until the user explicitly inspects or ticks a release.
  */
-export function reconcileQueueState(prev, prevSnapshot, nextReleases) {
+export function reconcileQueueState(prev, prevSnapshot, nextReleases, { hasInspector = true } = {}) {
   if (!prev.initialized) {
     const first = (nextReleases.find((r) => r.closely) ?? nextReleases[0])?.key ?? null;
     return {
@@ -298,10 +298,13 @@ export function reconcileQueueState(prev, prevSnapshot, nextReleases) {
     ? new Set()
     : reconcileSelection(prev.selected, prevSnapshot, nextReleases);
 
+  const hadActiveTarget = hasInspector || prevSnapshot.size === 1;
   const batchCleared = prev.selected.size > 0 && nextSelected.size === 0;
-  const activeLost = prev.selected.size === 0 && Boolean(prev.activeKey) && !hasKey(prev.activeKey);
+  const activeLost = prev.selected.size === 0 && hadActiveTarget && Boolean(prev.activeKey) && !hasKey(prev.activeKey);
   const requirePick = nextReleases.length > 0 && (prev.requirePick || batchCleared || activeLost);
-  const nextActiveKey = hasKey(prev.activeKey) ? prev.activeKey : null;
+  const nextActiveKey = hasKey(prev.activeKey)
+    ? prev.activeKey
+    : (!requirePick && nextReleases.length === 1 ? nextReleases[0].key : null);
 
   return {
     initialized: nextReleases.length > 0,
