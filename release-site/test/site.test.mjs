@@ -34,16 +34,23 @@ test("a job waits until its release is confirmed", async () => {
   assert.equal(await site.webhook(site.asks(7)), 202);
   assert.deepEqual(await answers(), []);
   const shown = await site.look();
-  assert.match(shown.html, /example\/widget 1\.2\.3/);
-  assert.match(shown.html, new RegExp(`/compare/${LAST}\\.\\.\\.${R}`));
-  assert.match(shown.html, /2 commits and 1 pull request since 1\.2\.2/);
-  assert.match(shown.html, /No review/);
   assert.equal(shown.releases.length, 1);
-  assert.ok(!shown.releases[0].ticked);
+  const [one] = shown.releases;
+  assert.equal(one.repository.name, "example/widget");
+  assert.equal(one.about.name, "1.2.3");
+  assert.equal(one.about.commit, R);
+  assert.equal(one.found.base.commit, LAST);
+  assert.equal(one.found.base.name, "1.2.2");
+  assert.equal(one.found.commits, 2);
+  assert.equal(one.found.pulls.length, 1);
+  assert.equal(one.review.state, "none");
+  assert.ok(!one.ticked);
   const { outcomes } = await site.decide();
   assert.deepEqual(outcomes[0].jobs, [{ run: 7, environment: "release", state: "approved" }]);
   assert.deepEqual(await answers(), ["7 approved"]);
-  assert.match((await site.look()).html, /Nothing waits for you.*Confirmed in the last 24 hours/s);
+  const after = await site.look();
+  assert.equal(after.releases.length, 0);
+  assert.equal(after.data.confirmed.length, 1);
 });
 
 test("a job is found without its webhook", async () => {
@@ -57,9 +64,9 @@ test("only repositories where something happened are searched", async () => {
       hub.repositories.push({ id, name: `example/other-${id}`, installation: hub.repositories[0].installation, runs: [], refs: {}, trees: {}, compare: {}, releases: [] });
     }
   });
-  const { html, releases } = await site.look();
+  const { data, releases } = await site.look();
   assert.equal(releases.length, 1);
-  assert.match(html, /example\/other-1249/);
+  assert.ok(data.repositories.includes("example/other-1249"));
   const { searched } = await site.hub();
   assert.ok(!searched.some((name) => name.startsWith("example/other-")), searched.join());
 });
@@ -86,9 +93,9 @@ test("a job is found by its statement, or by a webhook that failed", async () =>
 test("what is known is shown if GitHub doesn't list the webhooks", async () => {
   await state();
   await site.hub((hub) => { hub.forgetful = true; });
-  const { html, releases } = await site.look();
+  const { data, releases } = await site.look();
   assert.equal(releases.length, 1);
-  assert.match(html, /Something may be missing here.*Lost webhooks: GitHub answered 503/s);
+  assert.deepEqual(data.failed, [{ name: "Lost webhooks", why: "GitHub answered 503 for the webhooks of the App" }]);
 });
 
 test("one confirmation lets further jobs of the commit through, and repeated ones", async () => {
@@ -132,10 +139,10 @@ test("another commit waits again", async () => {
   await site.webhook(site.asks(9));
   await site.webhook(site.asks(10));
   assert.deepEqual(await answers(), ["7 approved"]);
-  const { html, releases } = await site.look();
+  const { releases } = await site.look();
   assert.equal(releases.length, 4);
-  assert.match(html, /The workflow itself comes from another commit, and changed <b>1 file/);
-  assert.match(html, /It isn&#39;t known what this run publishes/);
+  assert.ok(releases.some((r) => r.found?.setup?.files?.length === 1));
+  assert.ok(releases.some((r) => r.about.only !== null));
 });
 
 test("a run that stated nothing is only confirmed for this attempt", async () => {
@@ -155,9 +162,10 @@ test("a confirmation expires after 24 hours", async () => {
   await add(run(8, { event: "release", head_sha: R, head_branch: "v1.2.3" }));
   await site.webhook(site.asks(8));
   assert.deepEqual(await answers(), ["7 approved"]);
-  const { html, releases } = await site.look();
+  const { releases } = await site.look();
   assert.equal(releases.length, 1);
-  assert.match(html, /Your confirmation of .* doesn't cover this job/);
+  assert.equal(releases[0].earlier?.state, "confirmed");
+  assert.equal(releases[0].active, false);
 });
 
 test("a rejected release is refused, and a repeated job waits again", async () => {
@@ -168,15 +176,16 @@ test("a rejected release is refused, and a repeated job waits again", async () =
   await site.hub((hub) => Object.assign(hub.repositories[0].runs[0], { status: "waiting", run_attempt: 2, environments: ["release"] }));
   await site.webhook(site.asks(7));
   assert.deepEqual(await answers(), ["7 rejected"]);
-  assert.match((await site.look()).html, /You rejected this on/);
+  assert.equal((await site.look()).releases[0].earlier?.state, "rejected");
 });
 
 test("rejecting a confirmed release ends the confirmation", async () => {
   await state();
   await site.decide();
-  const key = /href="(\/release\?key=[^"]+)"/.exec((await site.look()).html)[1];
+  const [{ repository, about }] = (await site.look()).data.confirmed;
+  const key = "/release?key=" + encodeURIComponent(JSON.stringify([repository.id, about.commit, about.name, about.program, about.only]));
   const shown = await site.look(key);
-  assert.match(shown.html, /You have confirmed this/);
+  assert.equal(shown.releases[0].active, true);
   await site.decide("reject", { shown });
   await add(run(8, { event: "release", head_sha: R, head_branch: "v1.2.3" }));
   await site.webhook(site.asks(8));
@@ -196,7 +205,9 @@ test("several releases are confirmed at once, and only those that are ticked", a
 
 test("what strangers installed isn't listed or answered", async () => {
   assert.equal(await site.webhook(site.asks(30, 3)), 202);
-  assert.doesNotMatch((await site.look()).html, /stranger/);
+  const after = await site.look();
+  assert.ok(!after.data.repositories.some((name) => name.includes("stranger")));
+  assert.ok(!after.releases.some((r) => r.repository.name.includes("stranger")));
   assert.deepEqual(await site.test("sql", ["SELECT * FROM waits WHERE repository = 3"]), []);
 });
 
@@ -222,13 +233,16 @@ test("a release that was rejected later isn't what the next one is compared with
   await confirmed();
   await state();
   await site.decide();
-  const key = /href="(\/release\?key=[^"]+)"/.exec((await site.look()).html)[1];
+  const [{ repository, about }] = (await site.look()).data.confirmed;
+  const key = "/release?key=" + encodeURIComponent(JSON.stringify([repository.id, about.commit, about.name, about.program, about.only]));
   await add(run(8));
   await site.hub((hub) => { hub.repositories[0].refs["heads/release/1.2.4"] = OTHER; });
   await state({ run_id: "8" }, { commit: OTHER, ref: "refs/heads/release/1.2.4" });
-  assert.match((await site.look()).html, /since 1\.2\.3, which you confirmed last/);
+  let base = (await site.look()).releases[0].found.base;
+  assert.deepEqual({ name: base.name, kind: base.kind }, { name: "1.2.3", kind: "confirmed" });
   await site.decide("reject", { shown: await site.look(key) });
-  assert.match((await site.look()).html, /since 1\.2\.2, which you confirmed last/);
+  base = (await site.look()).releases[0].found.base;
+  assert.deepEqual({ name: base.name, kind: base.kind }, { name: "1.2.2", kind: "confirmed" });
 });
 
 test("only a calm release with a complete review is ticked", async () => {
@@ -237,18 +251,18 @@ test("only a calm release with a complete review is ticked", async () => {
   const ticked = async (change) => {
     await site.test("ahead", 1000);
     await site.job("/api/v1/reports", review(change));
-    const { html, releases } = await site.look();
-    return [releases[0].ticked, html];
+    const { releases: [one] } = await site.look();
+    return [one.ticked, one];
   };
   assert.equal((await ticked())[0], true);
-  for (const [change, line] of [
-    [{ unread: ["tests/data.bin"] }, /The review didn't read 1 file or folder/],
-    [{ packages: [] }, /The review didn't read 1 dependency/],
-    [{ findings: [{ severity: "low", text: "Look" }] }, /1 finding/],
+  for (const [change, check] of [
+    [{ unread: ["tests/data.bin"] }, (r) => assert.deepEqual(r.review.unread, ["tests/data.bin"])],
+    [{ packages: [] }, (r) => assert.equal(r.doubts.unread, 1)],
+    [{ findings: [{ severity: "low", text: "Look" }] }, (r) => assert.equal(r.review.findings.length, 1)],
   ]) {
-    const [is, html] = await ticked(change);
+    const [is, one] = await ticked(change);
     assert.equal(is, false);
-    assert.match(html, line);
+    check(one);
   }
   await ticked();
   await site.hub((hub) => { hub.repositories[0].runs[0].referenced_workflows = [
@@ -258,7 +272,7 @@ test("only a calm release with a complete review is ticked", async () => {
   await site.hub((hub) => { hub.repositories[0].runs[0].referenced_workflows.push({ path: "example/shared/.github/workflows/b.yml@v1", sha: OTHER }); });
   const shown = await site.look();
   assert.equal(shown.releases[0].ticked, false);
-  assert.match(shown.html, /Calls <b>example\/shared\/\.github\/workflows\/b\.yml@v1<\/b>/);
+  assert.deepEqual(shown.releases[0].doubts.calls, ["example/shared/.github/workflows/b.yml@v1"]);
 });
 
 test("a workflow that comes from the release now is compared with the last one", async () => {
@@ -270,9 +284,12 @@ test("a workflow that comes from the release now is compared with the last one",
     widget.runs = [run(8, { event: "push", head_sha: R, head_branch: "release/1.2.3" })];
   });
   const shown = await site.look();
-  assert.match(shown.html, /The workflow itself comes from the release now, and changed/);
+  assert.equal(shown.releases[0].about.program, R);
+  assert.equal(shown.releases[0].about.commit, R);
+  assert.equal(shown.releases[0].found.setup.files.length, 1);
   assert.ok(!shown.releases[0].ticked);
-  assert.match((await site.look("/release?key=" + encodeURIComponent(shown.releases[0].key))).html, /which is the release\. Last time, it was another one/);
+  const detail = await site.look("/release?key=" + encodeURIComponent(shown.releases[0].key));
+  assert.equal(detail.releases[0].found.setup.from, M);
 });
 
 test("a review that arrives during the passkey prompt stops the confirmation", async () => {
@@ -296,7 +313,7 @@ test("a job of a repository that was just installed isn't forgotten", async () =
   const kept = () => site.test("sql", ["SELECT about FROM waits WHERE repository = 9"]);
   assert.equal((await kept()).length, 1);
   await site.test("ahead", 61_000);
-  assert.match((await site.look()).html, /example\/new 1\.2\.3|example\/new main/);
+  assert.equal((await site.look()).releases.some((r) => r.repository.name === "example/new"), true);
 });
 
 test("a later job that waits right after an answer gets one too", async () => {
@@ -304,7 +321,7 @@ test("a later job that waits right after an answer gets one too", async () => {
   await site.decide();
   await site.hub((hub) => Object.assign(hub.repositories[0].runs[0], { status: "waiting", environments: ["release"] }));
   // It could still be the same job, so the site waits a minute.
-  assert.match((await site.look()).html, /Nothing waits for you/);
+  assert.equal((await site.look()).releases.length, 0);
   assert.deepEqual(await answers(), ["7 approved"]);
   await site.test("ahead", 61_000);
   await site.test("alarm");
@@ -344,7 +361,7 @@ test("a tag with hidden characters can be rejected", async () => {
   await add(run(8, { event: "push", head_branch: "v1.2.3\u200b" }));
   await site.hub((hub) => { hub.repositories[0].runs.shift(); });
   const shown = await site.look();
-  assert.match(shown.html, /1\.2\.3⟨U\+200B⟩/);
+  assert.equal(shown.releases[0].about.name, "1.2.3\u200b");
   const { status, outcomes } = await site.decide("reject", { shown });
   assert.equal(status, 200);
   assert.equal(outcomes[0].name, "1.2.3⟨U+200B⟩");
@@ -374,12 +391,12 @@ test("a review has to be finished for a confirmation with one", async () => {
   await site.hub((hub) => { hub.jobs[70] = "in_progress"; });
   assert.equal((await site.job("/api/v1/reports", { kind: "review", commit: R, state: "running" })).status, 201);
   shown = await site.look();
-  assert.match(shown.html, /Review running/);
+  assert.equal(shown.releases[0].review.state, "running");
   assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
   // The job ends without having sent a report.
   await site.hub((hub) => { hub.jobs[70] = "completed"; });
   shown = await site.look();
-  assert.match(shown.html, /The review stopped without a report/);
+  assert.equal(shown.releases[0].review.state, "stopped");
   assert.ok(!shown.releases[0].reviewed);
   assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
   await site.job("/api/v1/reports", review());
@@ -409,12 +426,12 @@ test("a report never confirms anything, and is only shown as text", async () => 
   await site.job("/api/v1/reports", { kind: "notes", commit: R, state: "done", title: bad, text: bad });
   await site.webhook(site.asks(7));
   assert.deepEqual(await answers(), []);
-  const { html, releases: [{ key, ticked }] } = await site.look();
+  const { releases: [{ key, ticked, review: rev }] } = await site.look();
   assert.ok(!ticked);
-  assert.match(html, /1 finding/);
+  assert.equal(rev.findings.length, 1);
   const page = await site.look("/release?key=" + encodeURIComponent(key));
-  assert.match(page.html, /&lt;script&gt;alert\(1\)&lt;\/script&gt; ⟨U\+202E⟩gnp\.exe/);
-  assert.doesNotMatch(page.html, /<script>|\u202e|href="javascript/);
+  assert.equal(page.releases[0].reviews[0].summary, bad);
+  assert.equal(page.releases[0].notes[0].title, bad);
 });
 
 test("reports from a wrong repository, workflow, branch or commit are refused", async () => {
@@ -457,9 +474,10 @@ test("a report from a shared workflow is shown with the commit of both files", a
   assert.equal(await send(), 403);
   assert.equal(await send(shared.job_workflow_ref, "example/other/.github/workflows/between.yml@main"), 403);
   assert.equal(await send(shared.job_workflow_ref), 201);
-  const page = await pageOf((await site.look()).releases[0].key);
-  const at = (repository, commit) => `<a class="path" href="https://github.com/${repository}/commit/${commit}">[0-9a-f]+</a>`;
-  assert.match(page, new RegExp(`release.yml at ${at("example/widget", M)},\\s+which calls example/shared/library.yml at ${at("example/shared", commit)}`));
+  const detail = await detailOf((await site.look()).releases[0].key);
+  assert.deepEqual(detail.reviews[0].from.shared, { name: "example/shared", file: "library.yml", commit });
+  assert.equal(detail.reviews[0].from.workflow, "release.yml");
+  assert.equal(detail.reviews[0].from.program, M);
 });
 
 /** What a job of another repository says about itself. */
@@ -522,7 +540,7 @@ test("REPORTERS limits further what may be sent, and allows no other branch", as
   }
 });
 
-const pageOf = async (key) => (await site.look("/release?key=" + encodeURIComponent(key))).html;
+const detailOf = async (key) => (await site.look("/release?key=" + encodeURIComponent(key))).releases[0];
 
 test("a report of another run doesn't count for the one that waits", async () => {
   await confirmed();
@@ -536,7 +554,7 @@ test("a report of another run doesn't count for the one that waits", async () =>
   assert.equal((await site.job("/api/v1/reports", { kind: "notes", commit: R, state: "done", text: "Lovely" }, ci)).status, 201);
   let shown = await site.look();
   assert.ok(!shown.releases[0].reviewed && !shown.releases[0].ticked);
-  assert.doesNotMatch(await pageOf(shown.releases[0].key), /All is well|Lovely/);
+  assert.doesNotMatch(JSON.stringify(await detailOf(shown.releases[0].key)), /All is well|Lovely/);
   assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
   const waiting = async () => (await (await fetch(origin + "/api/v1/waiting", { headers: { authorization: `Bearer ${statusKey}` } })).json()).waiting[0].review;
   assert.equal(await waiting(), "none");
@@ -545,10 +563,12 @@ test("a report of another run doesn't count for the one that waits", async () =>
   await site.test("ahead", 1000);
   await site.job("/api/v1/reports", review({ summary: "All is well" }), ci);
   shown = await site.look();
-  assert.match(shown.html, /1 finding/);
-  const page = await pageOf(shown.releases[0].key);
-  assert.match(page, /Look here.*Sent by <a href="[^"]*\/actions\/runs\/7">run 7<\/a>/s);
-  assert.doesNotMatch(page, /All is well|runs\/8/);
+  assert.equal(shown.releases[0].review.findings.length, 1);
+  const detail = await detailOf(shown.releases[0].key);
+  assert.equal(detail.reviews.length, 1);
+  assert.equal(detail.reviews[0].from.run, 7);
+  assert.equal(detail.reviews[0].findings[0].text, "Look here");
+  assert.doesNotMatch(JSON.stringify(detail), /All is well/);
   assert.equal(await waiting(), "done");
   // The version that only the other run claims to have read doesn't get on the list.
   assert.equal((await site.decide("confirm", { shown })).status, 200);
@@ -564,23 +584,29 @@ test("if several runs wait for a release, each needs a review of its own", async
   await site.job("/api/v1/reports", review());
   let shown = await site.look();
   assert.equal(shown.releases.length, 1);
-  assert.match(shown.html, /Only 1 of 2 waiting runs have a finished review/);
+  assert.equal(shown.releases[0].review.done, 1);
+  assert.equal(shown.releases[0].review.runs, 2);
   assert.ok(!shown.releases[0].reviewed && !shown.releases[0].ticked);
-  assert.match(await pageOf(shown.releases[0].key), /runs\/8">Run 8<\/a>, release\.yml, has sent none/);
+  const firstDetail = await detailOf(shown.releases[0].key);
+  assert.equal(firstDetail.reviews.find((r) => r.run === 8)?.state, "none");
   assert.match((await site.decide("confirm", { shown })).error, /no finished review/);
   // What one of them has found counts for both, and so does what one of them hasn't read.
   await site.job("/api/v1/reports", review({ findings: [{ severity: "high", text: "Look here" }], packages: [] }), second);
   assert.match((await site.decide("confirm-unreviewed", { shown })).error, /review has changed/);
   shown = await site.look();
   assert.ok(shown.releases[0].reviewed && !shown.releases[0].ticked);
-  assert.match(shown.html, /1 finding.*didn't read 1 dependency|1 finding.*didn&#39;t read 1 dependency/s);
-  const page = await pageOf(shown.releases[0].key);
-  assert.match(page, /run 7<\/a>.*Look here.*run 8<\/a>/s);
+  assert.equal(shown.releases[0].review.findings.length, 1);
+  assert.equal(shown.releases[0].doubts.unread, 1);
+  const detail = await detailOf(shown.releases[0].key);
+  assert.deepEqual(detail.reviews.map((r) => r.from.run), [7, 8]);
+  assert.equal(detail.reviews[1].findings[0].text, "Look here");
   const { outcomes } = await site.decide("confirm", { shown });
   assert.deepEqual(outcomes[0].jobs.map(({ state }) => state), ["approved", "approved"]);
   assert.deepEqual(await site.test("sql", ["SELECT * FROM vetted"]), []);
   // The page of a confirmed release still shows what it was confirmed with.
-  assert.match(await pageOf(shown.releases[0].key), /run 7<\/a>.*Look here.*run 8<\/a>/s);
+  const after = await detailOf(shown.releases[0].key);
+  assert.deepEqual(after.reviews.map((r) => r.from.run), [7, 8]);
+  assert.equal(after.reviews[1].findings[0].text, "Look here");
 });
 
 test("a review of a run that began to wait after the page was shown stops the confirmation", async () => {
@@ -633,11 +659,11 @@ test("reports that an older version of the site has saved are still there", asyn
   await site.test("prepare");
   const [{ key, reviewed }] = (await site.look()).releases;
   assert.ok(reviewed);
-  assert.match(await pageOf(key), /From before/);
+  assert.equal((await detailOf(key)).reviews[0].summary, "From before");
   // Starting again doesn't bring it back once there is a newer one.
   await site.job("/api/v1/reports", review({ summary: "From now" }));
   await site.test("prepare");
-  assert.match(await pageOf(key), /From now/);
+  assert.equal((await detailOf(key)).reviews[0].summary, "From now");
   // One of another run doesn't count here either.
   await site.test("sql", ["DELETE FROM run_reports"]);
   await old(2000, 8, "From another run");
@@ -758,11 +784,12 @@ test("what can't be read completely can't be confirmed", async () => {
   await site.hub((hub) => { hub.repositories[0].truncated = true; });
   const shown = await site.look();
   assert.ok(shown.releases[0].problem && !shown.releases[0].ticked);
-  assert.match(shown.html, /It can't be confirmed: GitHub doesn&#39;t list all files/);
+  assert.match(shown.releases[0].problem, /GitHub doesn't list all files/);
   assert.match((await site.decide("confirm-unreviewed", { shown })).error, /can't be read completely/);
   assert.equal((await site.decide("reject", { shown })).status, 200);
   await site.hub((hub) => { hub.down = true; });
-  assert.match((await site.look()).html, /GitHub answered 503/);
+  const down = await site.look();
+  assert.match(down.data.error ?? down.data.failed.map((f) => f.why).join(" "), /GitHub answered 503/);
 });
 
 test("a job that GitHub doesn't list by environment is still found", async () => {
@@ -792,8 +819,18 @@ test("a confirmed review puts versions on the list, and the next one skips them"
   assert.deepEqual(next.packages.map(({ name }) => name), ["fresh"]);
   // Taken off, it has to be read again, and the page names the releases with it.
   await site.post("/vetted/take-off", { name: "alpha", version: "1.1.0", checksum: checksum("alpha", "1.1.0") });
-  assert.match((await site.look("/vetted?search=alp")).html, /Releases that you confirmed with it: <b>example\/widget 1\.2\.3/);
-  assert.match((await site.look()).html, /Contains <b>alpha 1\.1\.0<\/b>, which you took off/);
+  const vetted = (await site.look("/vetted?search=alp")).data;
+  assert.deepEqual(vetted.versions[0].releases, [{ repository: "example/widget", name: "1.2.3" }]);
+  assert.ok((await site.look()).releases[0].vetted.unknown.some((p) => p.name === "alpha" && p.version === "1.1.0" && p.removed));
+  // State filtering happens on the server before LIMIT 300.
+  for (let i = 0; i < 305; i++) {
+    const name = `aaa-${String(i).padStart(3, "0")}`;
+    await site.test("sql", ["INSERT INTO vetted VALUES (?, '1.0.0', ?, 'reviewed', 'example/widget 1.2.3', 1000)", name, checksum(name, "1.0.0")]);
+  }
+  await site.test("sql", ["INSERT INTO vetted VALUES ('zzz-removed', '0.1.0', ?, 'removed', 'example/widget 1.2.3', 1000)", checksum("zzz-removed", "0.1.0")]);
+  const removedOnly = (await site.look("/vetted?state=removed")).data;
+  assert.ok(removedOnly.versions.some((v) => v.name === "zzz-removed"));
+  assert.ok(removedOnly.versions.every((v) => v.state === "removed"));
 });
 
 test("a job learns that a lock file of the release wasn't read", async () => {
@@ -852,25 +889,30 @@ const listed = () => site.test("sql", ["SELECT name, state, origin FROM vetted"]
 const install = (id, name) => site.hub((hub) => { hub.repositories.push({ ...structuredClone(hub.repositories[1]), id, name }); });
 
 test("the newest release can be the starting point, with the passkey", async () => {
-  const { html } = await site.look("/vetted/start/example/widget");
-  assert.match(html, /Starting point for <a href="https:\/\/github\.com\/example\/widget">example\/widget<\/a>/);
-  assert.match(html, /Newest release: <b>1\.2\.2<\/b>.*This adds <b>1 version<\/b>/s);
-  const [, id, commit] = /data-start="(\d+)" .*data-commit="(\w+)"/.exec(html);
-  assert.deepEqual([id, commit], ["1", LAST]);
+  const { data } = await site.look("/vetted/start/example/widget");
+  assert.equal(data.repository.name, "example/widget");
+  assert.equal(data.release.name, "1.2.2");
+  assert.equal(data.versions.length, 1);
+  assert.deepEqual([data.repository.id, data.release.commit], [1, LAST]);
+  const commit = data.release.commit;
   // Neither the link nor the question changes anything.
   const question = await (await begin(commit)).json();
   assert.deepEqual(await listed(), []);
   const done = await site.post("/confirm/finish", { id: question.id, credential: credential(question.options) });
   assert.deepEqual(await done.json(), { added: 1 });
   assert.deepEqual(await listed(), [{ name: "alpha", state: "baseline", origin: "example/widget 1.2.2" }]);
-  assert.match((await site.look("/vetted")).html, /alpha 1\.0\.0.*starting point, not reviewed/s);
-  const again = (await site.look("/vetted/start/example/widget")).html;
-  assert.match(again, /There is nothing to add.*1 version is on your list already/s);
-  assert.doesNotMatch(again, /data-start/);
+  const vetted = (await site.look("/vetted")).data;
+  assert.equal(vetted.versions[0].name, "alpha");
+  assert.equal(vetted.versions[0].state, "baseline");
+  const again = (await site.look("/vetted/start/example/widget")).data;
+  assert.equal(again.versions.length, 0);
+  assert.equal(again.count, 1);
   assert.match((await (await begin(commit)).json()).error, /on the list already/);
   // What was taken off stays off.
   await site.post("/vetted/take-off", { name: "alpha", version: "1.0.0", checksum: checksum("alpha", "1.0.0") });
-  assert.match((await site.look("/vetted/start/example/widget")).html, /nothing to add.*You took off 1 version/s);
+  const afterRemove = (await site.look("/vetted/start/example/widget")).data;
+  assert.equal(afterRemove.versions.length, 0);
+  assert.equal(afterRemove.removed, 1);
 });
 
 test("a starting point is only about the release that the page showed", async () => {
@@ -885,46 +927,57 @@ test("a starting point is only about the release that the page showed", async ()
 
 test("a repository is found by its name, however the address says it", async () => {
   for (const path of ["/vetted/start/Example/WIDGET", "/vetted/start/example%2Fwidget", "/vetted/start?repository=+example/widget"]) {
-    assert.match((await site.look(path)).html, />example\/widget<\/a><\/h1>.*data-start="1"/s, path);
+    const { data } = await site.look(path);
+    assert.equal(data.repository?.name, "example/widget", path);
+    assert.equal(data.repository?.id, 1, path);
+    assert.equal(data.versions.length, 1, path);
   }
   for (const path of ["/vetted/start", "/vetted/start/"]) {
-    const { html } = await site.look(path);
-    assert.match(html, /<option value="example\/gadget"><\/option><option value="example\/widget">/);
-    assert.doesNotMatch(html, /stranger|There is no repository/);
+    const { data } = await site.look(path);
+    assert.deepEqual(data.names, ["example/gadget", "example/widget"]);
+    assert.equal(data.query, "");
   }
-  assert.match((await site.look("/vetted")).html, /href="\/vetted\/start".*<form/s);
+  assert.equal((await site.look("/vetted")).status, 200);
+  assert.equal((await fetch(origin + "/vetted/started")).status, 404);
   assert.equal((await site.look("/vetted/started")).status, 404);
 });
 
 test("a link to something that can't be a starting point says why, and has no button", async () => {
   const show = async (path) => {
-    const { html } = await site.look("/vetted/start/" + path);
-    assert.doesNotMatch(html, /data-start/, path);
-    return html;
+    const { data } = await site.look("/vetted/start/" + path);
+    assert.ok(!data.versions?.length, path);
+    return data;
   };
-  for (const name of ["example/nothing", "stranger/thing"]) assert.match(await show(name), new RegExp(`no repository “<bdi>${name}</bdi>” here`));
-  assert.match(await show("example/gadget"), /can't be one: this repository has no published release yet/);
-  assert.match(await show("%3Cscript%3E/%E2%80%AEx"), /“<bdi>&lt;script&gt;\/⟨U\+202E⟩x<\/bdi>”/);
-  assert.match(await show("%E0%A4%A"), /“<bdi>%E0%A4%A<\/bdi>”/);
+  for (const name of ["example/nothing", "stranger/thing"]) {
+    const res = await show(name);
+    assert.equal(res.repository, undefined);
+    assert.equal(res.query, name);
+  }
+  assert.match((await show("example/gadget")).problem, /this repository has no published release yet/);
+  assert.equal((await show("%3Cscript%3E/%E2%80%AEx")).query, "<script>/\u202ex");
+  assert.equal((await show("%E0%A4%A")).query, "%E0%A4%A");
   await site.hub((hub) => { hub.repositories[0].trees[LAST] = { "Cargo.lock": "version = 4\n" }; });
-  assert.match(await show("example/widget"), /has no dependencies in a Cargo\.lock/);
+  assert.match((await show("example/widget")).problem, /has no dependencies in a Cargo\.lock/);
   await site.hub((hub) => { hub.repositories[0].trees[LAST] = { "Cargo.lock": "?" }; });
-  assert.match(await show("example/widget"), /unexpected form/);
+  assert.match((await show("example/widget")).problem, /unexpected form/);
   assert.deepEqual(await listed(), []);
 });
 
 test("a waiting release links to the starting point until there is one, or a confirmed release", async () => {
   await state();
   const [{ key }] = (await site.look()).releases;
-  const link = async () => (await site.look("/release?key=" + encodeURIComponent(key))).html.includes('href="/vetted/start/example/widget"');
-  assert.ok(await link());
+  const canStart = async () => {
+    const rel = (await site.look("/release?key=" + encodeURIComponent(key))).releases[0];
+    return Boolean(rel.found?.base && !rel.begun && rel.vetted.unknown.some(({ checksum }) => checksum));
+  };
+  assert.ok(await canStart());
   const question = await (await begin(LAST)).json();
   await site.post("/confirm/finish", { id: question.id, credential: credential(question.options) });
-  assert.ok(!await link());
+  assert.ok(!await canStart());
   await site.test("sql", ["DELETE FROM vetted"]);
-  assert.ok(await link());
+  assert.ok(await canStart());
   await confirmed();
-  assert.ok(!await link());
+  assert.ok(!await canStart());
 });
 
 test("the list of repositories is kept, and one that was just added is still found", async () => {
@@ -937,22 +990,22 @@ test("the list of repositories is kept, and one that was just added is still fou
   await site.look("/vetted/start");
   assert.equal(await asked(), first);
   await site.test("ahead", 61_000);
-  assert.match((await site.look("/vetted/start/example/new")).html, />example\/new<\/a><\/h1>/);
+  assert.equal((await site.look("/vetted/start/example/new")).data.repository?.name, "example/new");
   // A new start of the site has only what is stored.
   await install(10, "example/newer");
   await site.test("ahead", 61_000);
   await site.test("forget");
   await site.hub((hub) => { hub.slow = 300; });
-  assert.match((await site.look("/vetted/start")).html, /example\/new"/);
+  assert.ok((await site.look("/vetted/start")).data.names.includes("example/new"));
   await site.hub((hub) => { hub.slow = 0; });
   await site.test("listed");
-  assert.match((await site.look("/vetted/start")).html, /example\/newer"/);
+  assert.ok((await site.look("/vetted/start")).data.names.includes("example/newer"));
   // With other settings, it doesn't count.
   await site.test("settings", { ACCOUNTS: "stranger" });
   try {
-    const { html } = await site.look("/vetted/start");
-    assert.match(html, /stranger\/thing/);
-    assert.doesNotMatch(html, /example\/widget/);
+    const { data } = await site.look("/vetted/start");
+    assert.ok(data.names.includes("stranger/thing"));
+    assert.ok(!data.names.includes("example/widget"));
   } finally {
     await site.test("settings", { ACCOUNTS: "example" });
   }
@@ -974,7 +1027,7 @@ test("a repository that GitHub's webhooks name is looked for once if it isn't th
     hub.repositories.at(-1).runs = [run(90, { event: "push" })];
   });
   await site.test("ahead", 61_000);
-  assert.match((await site.look()).html, /example\/new main/);
+  assert.ok((await site.look()).releases.some((r) => r.repository.name === "example/new" && r.about.name === "main"));
 });
 
 test("the waiting API identifies each run and replaces a previous attempt", async () => {
@@ -1026,13 +1079,25 @@ test("only the owner and this site itself can use the pages", async () => {
   assert.equal((await get("/", { "x-test": "signed-out" })).status, 403);
   assert.equal((await get("/", { "sec-fetch-site": "cross-site", "sec-fetch-dest": "iframe" })).status, 403);
   assert.equal((await get("/", { "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" })).status, 200);
+  // Owner JSON endpoints reject cross-site requests even with document dest, and reject signed-out requests.
+  assert.equal((await get("/app/releases", { "x-test": "signed-out" })).status, 403);
+  assert.equal((await get("/app/releases", { "sec-fetch-site": "cross-site", "sec-fetch-dest": "document" })).status, 403);
+  assert.equal((await get("/app/releases", { "sec-fetch-site": "same-origin" })).status, 200);
+  assert.equal((await get("/app/nothing", { "sec-fetch-site": "same-origin" })).status, 404);
   const page = await get("/", {});
   assert.match(page.headers.get("content-security-policy"), /default-src 'none'.*frame-ancestors 'none'/);
+  const shellHtml = await page.text();
+  assert.match(shellHtml, /src="\/app\.js"/);
+  assert.match(shellHtml, /href="\/app\.css"/);
+  assert.equal((await get("/app.js", { "sec-fetch-site": "same-origin" })).status, 200);
+  assert.equal((await get("/app.css", { "sec-fetch-site": "same-origin" })).status, 200);
+  assert.equal((await get("/app.js", { "x-test": "signed-out" })).status, 403);
   for (const headers of [{ origin: "https://other.example.org" }, { "sec-fetch-site": "cross-site" }, { "content-type": "text/plain" }, { "x-test": "signed-out" }]) {
     assert.equal((await site.post("/confirm/start", {}, headers)).status, 403, JSON.stringify(headers));
   }
   assert.equal((await site.post("/confirm/list", {})).status, 403);
   assert.equal((await get("/release?key=[1]", {})).status, 200);
+  assert.equal((await get("/app/release?key=[1]", { "sec-fetch-site": "same-origin" })).status, 400);
   assert.equal((await get("/nothing", {})).status, 404);
   assert.equal((await get("/vetted/start/example/widget", { "x-test": "signed-out" })).status, 403);
   assert.equal((await get("/vetted/start/example/widget", { "sec-fetch-site": "cross-site", "sec-fetch-dest": "iframe" })).status, 403);
@@ -1048,7 +1113,8 @@ test("a confirmed commit that is gone isn't compared with", async () => {
     hub.repositories[0].refs["heads/release/1.2.4"] = OTHER;
   });
   await state({ run_id: "8" }, { commit: OTHER, ref: "refs/heads/release/1.2.4" });
-  assert.match((await site.look()).html, /since 1\.2\.2, the newest release/);
+  const base = (await site.look()).releases[0].found.base;
+  assert.deepEqual({ name: base.name, kind: base.kind }, { name: "1.2.2", kind: "published" });
 });
 
 test("a webhook that is faster than GitHub's list is tried again", async () => {
@@ -1091,7 +1157,8 @@ test("a waiting job links to its page once, and goes on waiting", async () => {
   assert.deepEqual([report.run, report.environment], [7, "release"]);
   assert.deepEqual(await answers(), []);
   const shown = await site.look(linked(report));
-  assert.match(shown.html, /example\/widget 1\.2\.3/);
+  assert.equal(shown.releases[0].repository.name, "example/widget");
+  assert.equal(shown.releases[0].about.name, "1.2.3");
   await site.decide("confirm-unreviewed", { shown });
   assert.deepEqual(await answers(), ["7 approved"]);
   assert.equal((await reports()).length, 1);
@@ -1137,19 +1204,22 @@ test("the link still leads to the right page after the run is repeated", async (
   // Without an answer from GitHub, the page doesn't show an earlier attempt as if it was all.
   await repeated(3);
   await site.hub((hub) => { hub.repositories[0].runs[0].broken = "details"; });
-  assert.match((await site.look(linked(report))).html, /GitHub can&#39;t be read completely now/);
+  assert.match((await site.look(linked(report))).data.error, /GitHub can't be read completely now/);
   await site.hub((hub) => { hub.repositories[0].runs[0].broken = true; });
   await site.test("sql", ["DELETE FROM waits"]);
-  assert.match((await site.look(linked(report))).html, /GitHub answered 503 for run 7/);
+  assert.match((await site.look(linked(report))).data.error, /GitHub answered 503 for run 7/);
   await site.hub((hub) => { hub.repositories[0].runs[0].broken = false; });
   assert.equal(JSON.parse((await site.look(linked(report))).releases[0].key)[4], "7/3");
   // It says later what it publishes.
   await state({ run_attempt: "3" });
   const later = await site.look(linked(report));
-  assert.match(later.html, /example\/widget 1\.2\.3/);
+  assert.equal(later.releases[0].repository.name, "example/widget");
+  assert.equal(later.releases[0].about.name, "1.2.3");
   await site.decide("confirm-unreviewed", { shown: later });
   assert.deepEqual(await answers(), ["7 rejected", "7 approved"]);
-  assert.match((await site.look(linked(report))).html, /example\/widget 1\.2\.3.*You have confirmed this/s);
+  const afterConfirm = await site.look(linked(report));
+  assert.equal(afterConfirm.releases[0].about.name, "1.2.3");
+  assert.equal(afterConfirm.releases[0].active, true);
 });
 
 test("the link shows the confirmation that let a repeated run through", async () => {
@@ -1164,7 +1234,10 @@ test("the link shows the confirmation that let a repeated run through", async ()
   await state({ run_attempt: "2" });
   await site.webhook(site.asks(7));
   assert.deepEqual(await answers(), ["7 rejected", "9 approved", "7 approved"]);
-  assert.match((await site.look(linked(report))).html, /example\/widget 1\.2\.3.*You have confirmed this/s);
+  const shown = await site.look(linked(report));
+  assert.equal(shown.releases[0].repository.name, "example/widget");
+  assert.equal(shown.releases[0].about.name, "1.2.3");
+  assert.equal(shown.releases[0].active, true);
 });
 
 test("the link of a finished run works if another run can't be read, or it was deleted", async () => {
@@ -1178,9 +1251,11 @@ test("the link of a finished run works if another run can't be read, or it was d
     hub.repositories[0].runs[0].status = "completed";
     hub.repositories[0].runs[1].broken = true;
   });
-  assert.match((await site.look(linked(report))).html, /Something may be missing here.*GitHub answered 503.*You have confirmed this/s);
+  const partly = await site.look(linked(report));
+  assert.ok(partly.data.failed.some(({ why }) => /GitHub answered 503/.test(why)));
+  assert.equal(partly.releases[0].active, true);
   await site.hub((hub) => { hub.repositories[0].runs.shift(); });
-  assert.match((await site.look(linked(report))).html, /You have confirmed this/);
+  assert.equal((await site.look(linked(report))).releases[0].active, true);
 });
 
 test("the link also shows other runs of the release, whose webhook got lost", async () => {
@@ -1199,7 +1274,7 @@ test("the link also shows other runs of the release, whose webhook got lost", as
   await site.test("sql", ["DELETE FROM waits WHERE run = 9"]);
   await site.hub((hub) => { hub.repositories[0].runs[1].broken = true; });
   const partly = await site.look(linked(report));
-  assert.match(partly.html, /GitHub can&#39;t be read completely now/);
+  assert.match(partly.data.error, /GitHub can't be read completely now/);
   assert.deepEqual(partly.releases, []);
 });
 
@@ -1215,7 +1290,7 @@ test("the link follows a pushed run that states another name later", async () =>
   assert.equal((await state({ run_id: "8", event_name: "push" }, { commit: M, ref: "refs/tags/v1.3.0" })).status, 201);
   const { releases } = await site.look(linked(report));
   assert.equal(JSON.parse(releases[0].key)[2], "1.3.0");
-  assert.match((await site.look(linked(report).replace("run=8", "run=x"))).html, /This link isn&#39;t understood/);
+  assert.match((await site.look(linked(report).replace("run=8", "run=x"))).data.error, /This link isn't understood/);
 });
 
 test("a refused link is tried three times, and one without a clear answer once", async () => {
@@ -1261,7 +1336,9 @@ test("an email says once that a release waits, and again if the run is repeated"
   assert.equal(mail.subject, "example/widget 1.2.3 waits for you");
   assert.match(mail.text, new RegExp(`Commit: ${R}\nReview: finished`));
   const [link] = mail.text.match(/^http.*$/m);
-  assert.match((await site.look(link.replace(origin, ""))).html, /example\/widget 1\.2\.3/);
+  const linkedRelease = (await site.look(link.replace(origin, ""))).releases[0];
+  assert.equal(linkedRelease.repository.name, "example/widget");
+  assert.equal(linkedRelease.about.name, "1.2.3");
   // Neither another webhook, nor the page, nor the alarm sends one more.
   await site.webhook(site.asks(7));
   await site.look();
@@ -1315,8 +1392,8 @@ test("an email that fails is tried three times by the alarm, and the page says s
     await site.test("idle");
     assert.equal((await mails()).length, count);
   }
-  const { html, releases } = await site.look();
-  assert.match(html, /Email: Cloudflare didn&#39;t send one/);
+  const { data, releases } = await site.look();
+  assert.ok(data.failed.some(({ name, why }) => name === "Email" && /Cloudflare didn't send one/.test(why)));
   assert.equal(releases.length, 1);
 }));
 
@@ -1347,8 +1424,8 @@ test("the page doesn't call the last try a failure while it runs", () => mailing
   await site.webhook(site.asks(7));
   await site.test("sql", ["UPDATE mails SET sent = 0, tries = 2"]);
   await site.hub((hub) => { hub.slowMail = 1500; });
-  assert.doesNotMatch((await site.look()).html, /Email:/);
-  assert.doesNotMatch((await site.look()).html, /Email:/);
+  assert.ok(!(await site.look()).data.failed.some(({ name }) => name === "Email"));
+  assert.ok(!(await site.look()).data.failed.some(({ name }) => name === "Email"));
   await site.test("idle");
   assert.equal((await mails()).length, 2);
 }));
@@ -1363,7 +1440,7 @@ test("an email that failed once arrives later", () => mailing(async (mails) => {
   await site.test("alarm");
   await site.test("idle");
   assert.equal((await mails()).length, 2);
-  assert.doesNotMatch((await site.look()).html, /Email:/);
+  assert.ok(!(await site.look()).data.failed.some(({ name }) => name === "Email"));
 }));
 
 test("a slow email is sent once, and doesn't delay the decision", () => mailing(async (mails) => {

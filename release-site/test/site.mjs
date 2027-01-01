@@ -117,6 +117,12 @@ async function start(dir, remove, hub, settings, passkey) {
   return site;
 }
 
+function apiPathFor(path) {
+  if (path === "/") return "/app/releases";
+  if (path.startsWith("/app/")) return path;
+  return "/app" + path;
+}
+
 function client() {
   const post = (path, body, headers = {}) => fetch(origin + path, {
     method: "POST", body: typeof body === "string" ? body : JSON.stringify(body),
@@ -138,14 +144,21 @@ function client() {
     return now;
   }
 
+  /** Fetch the owner JSON data that the SPA loads for a page path. */
   async function look(path = "/") {
-    const response = await fetch(origin + path);
-    const html = await response.text();
+    const response = await fetch(origin + apiPathFor(path), {
+      headers: { "sec-fetch-site": "same-origin", accept: "application/json" },
+    });
+    const data = await response.json().catch(() => null);
+    const list = data?.releases ?? (data?.release ? [data.release] : []);
     return {
-      status: response.status, html, page: /data-page="([^"]+)"/.exec(html)?.[1],
-      releases: [...html.matchAll(/<input type="checkbox"[^>]* value="([^"]+)"([^>]*)>/g)].map(([, value, rest]) => ({
-        key: decodeURIComponent(value), reviewed: rest.includes('data-reviewed="true"'), ticked: rest.includes(" checked"),
-        problem: rest.includes("data-problem"),
+      status: response.status,
+      data,
+      page: data?.page,
+      releases: list.map((r) => ({
+        ...r,
+        reviewed: r.review?.state === "done",
+        ticked: !r.closely && !r.problem,
       })),
     };
   }

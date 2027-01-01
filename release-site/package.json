@@ -1,1 +1,14 @@
-{ "private": true, "type": "module" }
+{
+  "name": "communique-release-site",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "build": "vite build"
+  },
+  "dependencies": {
+    "preact": "^11.3.0"
+  },
+  "devDependencies": {
+    "vite": "^8.4.6"
+  }
+}

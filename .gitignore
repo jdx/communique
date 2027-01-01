@@ -8,6 +8,7 @@
 .claude/settings.local.json
 /release-site/target
 /release-site/build
+/release-site/node_modules
 /release-site/.wrangler
 /release-site/.dev.vars
 /release-site/wrangler.local.jsonc
