@@ -2,13 +2,11 @@
   <img src="docs/public/logo.svg" width="140" alt="communiqué logo">
 </p>
 
-# communique
+# communiqué
 
-AI-generated release notes for people who read release notes.
+A security-first release toolkit — cut release branches, enforce PR changelogs, review changes and dependencies for malware, confirm releases with a passkey, sign macOS binaries, and generate AI release notes.
 
-communique turns your git history, pull requests, and repository context into
-polished release notes. It can print notes locally, update `CHANGELOG.md`, or
-publish directly to a GitHub Release.
+Every piece works on its own. Use the whole pipeline or adopt only the parts you need; changelogs, release branches, macOS signing, and the passkey release site need no LLM at all.
 
 ## Sponsors
 
@@ -31,210 +29,135 @@ publish directly to a GitHub Release.
   <a href="https://jdx.dev/sponsors.html">View all sponsors</a>
 </p>
 
+## What it includes
+
+| Capability | What it does | Needs an LLM? | Guide |
+|------------|--------------|---------------|-------|
+| **Release branches & publishing** | Cut `release/<version>` from the newest passing commit on `main`, compile crates without publishing secrets, verify checksums & signed [packslips](https://packslip.dev), publish atomically, and merge back | No | [Release Branches](https://communique.jdx.dev/guide/release-branches) · [Shared Workflows](https://communique.jdx.dev/guide/shared-workflows) |
+| **Passkey release site** | Self-hosted Cloudflare Worker that holds GitHub Actions publishing jobs until you approve the exact commit, version, and workflow with a passkey | No | [Release Site](https://communique.jdx.dev/guide/release-site) |
+| **Pre-release malware review** | Inspect every changed file (workflows & release scripts first) and the source of new crates.io dependencies before shipping, without executing code or leaking findings | Claude | [Release Review](https://communique.jdx.dev/guide/review) |
+| **Structured PR changelogs** | Require user-facing `## Changelog` entries in PR descriptions, fix them post-merge with `changes/` files, and write `CHANGELOG.md` | No | [Changelog Entries](https://communique.jdx.dev/guide/changelog) |
+| **AI release notes** | Turn git history, pull requests, and source code into editorialized notes for GitHub Releases, GitLab Releases, editable drafts, or `CHANGELOG.md` | Claude / OpenAI | [AI Release Notes](https://communique.jdx.dev/guide/release-notes) |
+| **macOS signing & notarization** | Sign and notarize macOS binaries inside finished `.tar.gz` archives in a dedicated job isolated from your build | No | [Signing for macOS](https://communique.jdx.dev/guide/signing-macos) |
+| **Declarative release plans** | Declare builds, archives, signing, and publishing steps in `communique.toml` (`format = 0`, experimental) and diff against earlier releases | No | [Release Plan](https://communique.jdx.dev/guide/release-plan) |
+
 ## Install
 
-Install with [mise](https://mise.jdx.dev):
+Install with [mise](https://mise.jdx.dev) (recommended):
 
 ```sh
 mise use communique
 ```
 
-Or install with Cargo:
+Or with Cargo:
 
 ```sh
 cargo install communique
 ```
 
-Pre-built binaries for macOS, Linux, and Windows are available on the
-[GitHub releases page](https://github.com/jdx/communique/releases).
+Pre-built binaries for macOS, Linux, and Windows are on the [GitHub releases page](https://github.com/jdx/communique/releases). In GitHub Actions, communiqué also provides [pinned actions](https://communique.jdx.dev/guide/github-actions) and [shared workflows](https://communique.jdx.dev/guide/shared-workflows) that install verified release binaries directly.
 
-## Agent skill
+### Agent skills
 
-Packslip releases provide a [Communique skill](skills/communique/SKILL.md) for
-release ranges, draft review, changelogs, and publishing. Install a release that
-includes it and link the matching skill into your agent's directory:
+Packslip releases bundle two skills for coding agents — [`communique`](skills/communique/SKILL.md) (release ranges, drafts, changelogs, publishing) and [`communique-pr`](skills/communique-pr/SKILL.md) (PR titles, descriptions, and `## Changelog` entries). Link them into your agent's directory:
 
 ```sh
 mise use packslip:github.com/jdx/communique
 mise skills sync --dir .agents/skills
 ```
 
-The skill [communique-pr](skills/communique-pr/SKILL.md) is linked too. It explains how
-to write a pull request description with
-[changelog entries](https://communique.jdx.dev/guide/changelog).
+Keep the generated local links out of version control and re-run `mise skills sync` after upgrading communiqué.
 
-The generated links are local to your installation; keep them out of version control
-and run sync again after changing tool versions.
+## Quick tour
 
-## Setup
+### Release branches & isolated publishing
 
-communique needs an LLM API key. Claude models use Anthropic; other models use
-the OpenAI-compatible provider path.
+Cut a release on its own branch from the newest passing commit on `main` so later merges don't keep resetting release PR checks:
 
-```sh
-# Default Claude models
-export ANTHROPIC_API_KEY="sk-ant-..."
-
-# OpenAI-compatible models
-export OPENAI_API_KEY="sk-..."
+```toml
+# communique.toml
+[release]
+version = "cargo" # or "tag", or version_command = "./scripts/prepare-release"
+every = "7d"
+types = ["feat", "fix"]
 ```
 
-On your own machine, Claude models can also use your
-[Claude Console login](https://communique.jdx.dev/guide/getting-started#claude-console-login)
-instead of an API key, or your
-[Claude subscription](https://communique.jdx.dev/guide/getting-started#claude-subscription)
-with the API as a fallback, or the other way around. In CI, they can authenticate without a stored key through
-[Anthropic workload identity federation](https://communique.jdx.dev/guide/github-actions#anthropic-workload-identity-federation).
-
-To add custom headers to OpenAI-compatible requests, set `OPENAI_CUSTOM_HEADERS`
-to a JSON object with string values. For example, to send the Copilot integration header:
-
 ```sh
-export OPENAI_CUSTOM_HEADERS='{"copilot-integration-id":"copilot-developer-cli"}'
+communique release start --dry-run
+communique release start
+# After checks, staging, and publishing complete:
+communique release finish --wait
 ```
 
-You can also pass repeatable `--header` flags:
+In CI, `release-crates` compiles crates in an unprivileged job without secrets, `release-stage` verifies build checksums and signs a [packslip](https://packslip.dev), and `release-publish` re-checks every digest before publishing to crates.io and GitHub. Crate-only Rust repositories can wire the full pipeline in two short files using [Shared Workflows](https://communique.jdx.dev/guide/shared-workflows).
+
+### Structured PR changelogs
+
+Validate `## Changelog` sections on pull requests in CI with `jdx/communique/changelog-check` (no model or secrets needed), edit entries after merge, and generate `CHANGELOG.md`:
 
 ```sh
-communique generate v1.2.0 --provider openai --model gpt-4.1 \
-  --header 'copilot-integration-id: copilot-developer-cli'
+communique changelog check description.md --title "fix(proxy): keep connections open"
+communique changelog edit 123
+communique changelog preview
+communique changelog write 1.5.0
 ```
 
-CLI headers override `OPENAI_CUSTOM_HEADERS` values with the same name (case-insensitive);
-the last repeated header wins. Custom headers override default request headers, including `Authorization`.
-An unset or empty value adds no headers; invalid JSON or HTTP headers cause an error
-before the request is sent. This setting only applies to the OpenAI provider.
+See [Changelog Entries](https://communique.jdx.dev/guide/changelog) for entry kinds, `Upgrade:` and `Removal:` lines, and `changes/` files.
 
-For a custom OpenAI-compatible endpoint, set `OPENAI_BASE_URL`:
+### Pre-release malware review
+
+Run an AI smoke test over every changed file and every new crates.io dependency since the last confirmed release — reading everything as text, never running code, and never printing findings to public terminal logs:
 
 ```sh
-export OPENAI_BASE_URL="http://localhost:11434/v1"
-communique generate v1.2.0 --model llama3
+communique review v1.5.0 --dry-run
+communique review v1.5.0 --output review.md
 ```
 
-This sends OpenAI-compatible requests to the local endpoint. `--base-url` takes
-precedence over `defaults.base_url` in `communique.toml`, which takes precedence
-over `OPENAI_BASE_URL`. Empty environment values are ignored, and this variable
-does not affect the Anthropic provider.
+In GitHub Actions, `jdx/communique/release-review` sends the report privately to your [release site](https://communique.jdx.dev/guide/release-site). See [Release Review](https://communique.jdx.dev/guide/review).
 
-Requests to OpenAI itself (`https://api.openai.com/v1`) use the Responses API,
-which current reasoning models require for tool calls. Custom base URLs use the
-Chat Completions API unless you select Responses with `--openai-api responses`
-or `openai_api = "responses"` in `[defaults]`. For a deployment name that does
-not identify a reasoning model, add `--openai-reasoning always` so communique
-requests encrypted reasoning and replays it across tool calls:
+### Passkey-gated release site
+
+Deploy the Cloudflare Worker in [`release-site/`](release-site/) as a GitHub custom deployment protection rule. Publishing jobs wait until you confirm the exact repository, commit, version, and workflow commit with a passkey on your phone — showing changed workflows and release scripts, new `Cargo.lock` dependencies, direct commits, release notes, and malware review findings.
+
+See [Release Site](https://communique.jdx.dev/guide/release-site) for setup and security limits.
+
+### macOS signing & notarization
+
+Sign and notarize binaries inside finished `.tar.gz` archives in a dedicated macOS job so your build scripts and dependencies never see Apple signing keys:
 
 ```sh
-communique generate v1.2.0 \
-  --base-url https://gateway.example.com/openai/v1 \
-  --model prod-reasoner \
-  --openai-api responses \
-  --openai-reasoning always
+communique release sign dist/mytool-macos.tar.gz \
+  --bin mytool \
+  --identity "Developer ID Application: Your Name (TEAMID)" \
+  --identifier "com.example.{{ bin_name }}"
 ```
 
-If the endpoint rejects `/responses`, communique reports the error instead of
-falling back to Chat Completions.
+See [Signing for macOS](https://communique.jdx.dev/guide/signing-macos).
 
-GitHub context and GitHub Release publishing also need a token:
+### AI release notes
 
-```sh
-export GITHUB_TOKEN="$(gh auth token)"
-```
-
-Initialize a config file in your repository:
+Generate editorialized notes from git history, pull requests, and repository context — locally, as an editable draft with a coverage report and upgrade guide, in `CHANGELOG.md`, or directly on a GitHub or GitLab Release:
 
 ```sh
-communique init
-```
-
-This creates `communique.toml`, where you can set the default model, repository,
-style instructions, and project context.
-
-## Generate Release Notes
-
-Generate notes for a tag:
-
-```sh
-communique generate v1.2.0
-```
-
-communique automatically detects the previous tag. You can provide it explicitly
-when needed:
-
-```sh
-communique generate v1.2.0 v1.1.0
-```
-
-Preview without publishing or verifying links:
-
-```sh
-communique generate v1.2.0 --dry-run
-```
-
-Write the output to a file:
-
-```sh
-communique generate v1.2.0 --output RELEASE_NOTES.md
-```
-
-## Review Before Publishing
-
-Save an editable draft, a coverage report, and an upgrade guide:
-
-```sh
-communique generate v1.2.0 --draft release.json --review-report review.md --migration-guide upgrade.md
-# Edit release.json, then preview and publish the edited content.
+# Save an editable draft, coverage report, and migration guide
+communique generate v1.5.0 --draft release.json \
+  --review-report review.md --migration-guide upgrade.md
 communique publish release.json --dry-run
 communique publish release.json
+
+# Or update a GitHub Release, GitLab Release, or CHANGELOG.md directly
+communique generate v1.5.0 --github-release
+communique generate v1.5.0 --gitlab-release
+communique generate v1.5.0 --concise --changelog
 ```
 
-Publishing a saved draft does not invoke the model again. Use
-`--preserve-sections` when generating to keep hand-written release text outside
-communiqué's marked section. [Configuration](docs/guide/configuration.md) covers
-package scopes, tag patterns, release channels, and editorial label rules.
+Claude models (`claude-*`) authenticate via `ANTHROPIC_API_KEY`, [Anthropic workload identity federation](https://communique.jdx.dev/guide/github-actions#anthropic-workload-identity-federation) in CI, [Claude Console login](https://communique.jdx.dev/guide/getting-started#claude-console-login), or a [Claude subscription](https://communique.jdx.dev/guide/getting-started#claude-subscription) with automatic fallback. OpenAI-compatible endpoints (including GitHub Copilot and local gateways) use `OPENAI_API_KEY`, `OPENAI_BASE_URL`, and `--header` / `OPENAI_CUSTOM_HEADERS`.
 
-`communique review` is something else: before a release, it looks for
-[obvious malware](https://communique.jdx.dev/guide/review) in everything that changed since
-the last one.
-
-## Update GitHub Releases
-
-Publish generated notes to an existing GitHub Release:
-
-```sh
-communique generate v1.2.0 --github-release
-```
-
-communique reads commits and pull requests, lets the model inspect relevant
-files and diffs, verifies links, then replaces the GitHub Release body with the
-finished notes.
-
-## Update CHANGELOG.md
-
-Add or replace the version entry in `CHANGELOG.md`:
-
-```sh
-communique generate v1.2.0 --changelog
-```
-
-For release PRs, this keeps the `[Unreleased]` section in place and inserts the
-new version entry immediately below it.
-
-Use concise output when you do not want a full release narrative:
-
-```sh
-communique generate v1.2.0 --concise
-```
-
-You can combine concise output with changelog updates:
-
-```sh
-communique generate v1.2.0 --concise --changelog
-```
+See [AI Release Notes](https://communique.jdx.dev/guide/release-notes) and [GitLab](https://communique.jdx.dev/guide/gitlab).
 
 ## Configuration
 
-`communique.toml` supports project-level defaults and writing guidance:
+`communique init` creates `communique.toml` in your repository root. Configure only the sections you use:
 
 ```toml
 context = """
@@ -242,102 +165,29 @@ This is a Rust CLI used by platform engineers.
 Call out breaking changes and migration steps clearly.
 """
 
-system_extra = """
-Write in a direct, practical tone.
-Avoid marketing language.
-"""
+[release]
+version = "cargo"
+labels = ["release"]
+every = "7d"
+types = ["feat", "fix"]
+
+[review]
+model = "claude-opus-5-6"
+max_cost = 10
 
 [defaults]
 model = "claude-opus-5-6"
-repo = "owner/repo"
-max_tokens = 16384
 ```
 
-CLI flags override config defaults.
-
-The default model, `claude-opus-5-6`, needs an Anthropic account with
-[30-day data retention](https://platform.claude.com/docs/en/manage-claude/api-and-data-retention#model-specific-data-retention-requirements).
-If your organization uses zero data retention and hasn't been approved for this
-model, set `model = "claude-opus-5-5"`.
-
-## GitHub Actions
-
-Use `fetch-depth: 0` so communique can compare tags:
-
-```yaml
-name: Release Notes
-
-on:
-  push:
-    tags:
-      - v[0-9]+.*
-
-permissions:
-  contents: write
-
-jobs:
-  release-notes:
-    runs-on: ubuntu-latest
-    steps:
-      - uses: actions/checkout@v6
-        with:
-          fetch-depth: 0
-      - uses: jdx/mise-action@v3
-      - run: mise use communique
-      - name: Generate release notes
-        env:
-          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
-          ANTHROPIC_API_KEY: ${{ secrets.ANTHROPIC_API_KEY }}
-        run: communique generate "${{ github.ref_name }}" --github-release
-```
-
-See the [GitHub Actions guide](docs/guide/github-actions.md) for release-plz
-examples and release PR workflows.
-
-## GitLab
-
-communique also supports GitLab.com and self-managed GitLab. In GitLab CI the
-project is detected automatically; set `GITLAB_TOKEN` (an access token with the
-`api` scope) and publish with `--gitlab-release`:
-
-```sh
-communique generate v1.2.0 --gitlab-release
-```
-
-For a self-managed instance outside CI, set `forge = "gitlab"` and
-`forge_url = "https://gitlab.example.com"` under `[defaults]`. See the
-[GitLab guide](docs/guide/gitlab.md).
-
-## Common Options
-
-```sh
-communique generate v1.2.0 --repo owner/repo
-communique generate v1.2.0 --model claude-opus-5-6
-communique generate v1.2.0 --provider openai --base-url https://api.example.com/v1
-communique generate v1.2.0 --quiet
-communique generate v1.2.0 --verbose
-```
-
-## Troubleshooting
-
-If PR details are missing, confirm `GITHUB_TOKEN` is set and can read the
-repository.
-
-If generation fails because tags cannot be compared, fetch full history and
-tags:
-
-```sh
-git fetch --tags --unshallow
-```
-
-If `CHANGELOG.md` updates fail, make sure the file has an `## [Unreleased]` or
-`## Unreleased` section.
+See [Configuration](https://communique.jdx.dev/guide/configuration) for all options, monorepo `[packages.*]` scopes, and `[rules]` label filtering.
 
 ## Documentation
 
-- [Getting started](docs/guide/getting-started.md)
-- [Configuration](docs/guide/configuration.md)
-- [GitHub Actions](docs/guide/github-actions.md)
-- [GitLab](docs/guide/gitlab.md)
-- [Release site](docs/guide/release-site.md), which asks for your passkey before a release goes out
-- [CLI reference](docs/cli/index.md)
+Full docs live at [communique.jdx.dev](https://communique.jdx.dev):
+
+- **Start Here:** [Getting Started](https://communique.jdx.dev/guide/getting-started) · [Configuration](https://communique.jdx.dev/guide/configuration)
+- **Release Pipeline:** [Release Branches](https://communique.jdx.dev/guide/release-branches) · [Shared Workflows](https://communique.jdx.dev/guide/shared-workflows) · [Signing for macOS](https://communique.jdx.dev/guide/signing-macos) · [Release Plan (Experimental)](https://communique.jdx.dev/guide/release-plan)
+- **Security & Approval:** [Release Review](https://communique.jdx.dev/guide/review) · [Release Site](https://communique.jdx.dev/guide/release-site)
+- **Changelogs & Notes:** [Changelog Entries](https://communique.jdx.dev/guide/changelog) · [AI Release Notes](https://communique.jdx.dev/guide/release-notes)
+- **CI & Forges:** [GitHub Actions](https://communique.jdx.dev/guide/github-actions) · [GitLab](https://communique.jdx.dev/guide/gitlab)
+- **Reference:** [CLI Reference](https://communique.jdx.dev/cli/) · [Contributing](CONTRIBUTING.md)

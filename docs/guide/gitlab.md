@@ -1,8 +1,6 @@
 # GitLab
 
-communiqué works with projects on GitLab.com and on self-managed GitLab
-instances. It reads merge requests, merge request diffs, and issues through the
-GitLab REST API, and it can create or update the GitLab release for a tag.
+communiqué's [AI release notes](./release-notes.md) (`generate` and `publish`) work with projects on GitLab.com and on self-managed GitLab instances. It reads merge requests, merge request diffs, and issues through the GitLab REST API, and can create or update the GitLab release for a tag. (Release branches and the release site currently target GitHub.)
 
 ## Detection
 

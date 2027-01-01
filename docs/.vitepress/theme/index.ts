@@ -4,6 +4,7 @@ import { h } from "vue";
 import { initBanner } from "./banner";
 import EndevFooter from "./EndevFooter.vue";
 import EndevSponsors from "./EndevSponsors.vue";
+import QuickStartTabs from "./QuickStartTabs.vue";
 import "./custom.css";
 
 export default {
@@ -13,7 +14,8 @@ export default {
       "layout-bottom": () => [h(EndevSponsors), h(EndevFooter)],
     });
   },
-  enhanceApp() {
+  enhanceApp({ app }) {
+    app.component("QuickStartTabs", QuickStartTabs);
     initBanner();
   },
 } satisfies Theme;

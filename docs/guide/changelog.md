@@ -40,7 +40,7 @@ jobs:
           fetch-depth: 0
           filter: blob:none
           persist-credentials: false
-      - uses: jdx/communique/changelog-check@v1.16.0
+      - uses: jdx/communique/changelog-check@v1.19.0
         with:
           warn-only: true
 ```

@@ -11,7 +11,7 @@ interface Cmd {
 
 function getCommands(cmd: Cmd): string[][] {
   const commands: string[][] = [];
-  for (const [name, sub] of Object.entries(cmd.subcommands)) {
+  for (const [, sub] of Object.entries(cmd.subcommands)) {
     if (sub.hide) continue;
     commands.push(sub.full_cmd);
     commands.push(...getCommands(sub));
@@ -22,7 +22,7 @@ function getCommands(cmd: Cmd): string[][] {
 const commands = getCommands(spec.cmd);
 const siteUrl = "https://communique.jdx.dev";
 const siteDescription =
-  "Generate polished release notes from git history and pull requests with AI, producing concise changelogs and detailed narratives for GitHub Releases.";
+  "Security-first release toolkit: cut release branches, enforce PR changelogs, review changes and dependencies for malware, confirm releases with a passkey, sign macOS binaries, and generate AI release notes.";
 
 export default defineConfig({
   title: "communiqué",
@@ -75,7 +75,7 @@ export default defineConfig({
       "meta",
       {
         property: "og:title",
-        content: "communiqué — AI-powered release notes",
+        content: "communiqué — Security-first release toolkit",
       },
     ],
     [
@@ -98,7 +98,7 @@ export default defineConfig({
       "meta",
       {
         property: "og:image:alt",
-        content: "communiqué — AI-powered release notes",
+        content: "communiqué — Security-first release toolkit",
       },
     ],
     ["meta", { name: "twitter:card", content: "summary_large_image" }],
@@ -111,7 +111,7 @@ export default defineConfig({
       "meta",
       {
         name: "twitter:image:alt",
-        content: "communiqué — AI-powered release notes",
+        content: "communiqué — Security-first release toolkit",
       },
     ],
   ],
@@ -158,26 +158,53 @@ export default defineConfig({
 
     nav: [
       { text: "Guide", link: "/guide/getting-started" },
-      { text: "CLI Reference", link: "/cli/" },
+      { text: "Release Pipeline", link: "/guide/release-branches" },
+      { text: "Security & Site", link: "/guide/release-site" },
+      { text: "Release Notes", link: "/guide/release-notes" },
+      { text: "CLI", link: "/cli/" },
     ],
 
     sidebar: [
       {
-        text: "Guide",
+        text: "Start Here",
         items: [
           { text: "Getting Started", link: "/guide/getting-started" },
           { text: "Configuration", link: "/guide/configuration" },
-          { text: "GitHub Actions", link: "/guide/github-actions" },
-          { text: "Shared Workflows", link: "/guide/shared-workflows" },
-          { text: "GitLab", link: "/guide/gitlab" },
-          { text: "Changelog Entries", link: "/guide/changelog" },
-          { text: "Release Branches", link: "/guide/release-branches" },
-          { text: "Release Review", link: "/guide/review" },
-          { text: "Release Plan", link: "/guide/release-plan" },
-          { text: "Signing for macOS", link: "/guide/signing-macos" },
-          { text: "Release Site", link: "/guide/release-site" },
-          { text: "Contributing", link: "/contributing" },
         ],
+      },
+      {
+        text: "Release Pipeline",
+        items: [
+          { text: "Release Branches", link: "/guide/release-branches" },
+          { text: "Shared Workflows", link: "/guide/shared-workflows" },
+          { text: "Signing for macOS", link: "/guide/signing-macos" },
+          { text: "Release Plan (Experimental)", link: "/guide/release-plan" },
+        ],
+      },
+      {
+        text: "Security & Approval",
+        items: [
+          { text: "Release Review", link: "/guide/review" },
+          { text: "Release Site", link: "/guide/release-site" },
+        ],
+      },
+      {
+        text: "Changelogs & Notes",
+        items: [
+          { text: "Changelog Entries", link: "/guide/changelog" },
+          { text: "AI Release Notes", link: "/guide/release-notes" },
+        ],
+      },
+      {
+        text: "CI & Forges",
+        items: [
+          { text: "GitHub Actions", link: "/guide/github-actions" },
+          { text: "GitLab", link: "/guide/gitlab" },
+        ],
+      },
+      {
+        text: "Project",
+        items: [{ text: "Contributing", link: "/contributing" }],
       },
       {
         text: "CLI Reference",
