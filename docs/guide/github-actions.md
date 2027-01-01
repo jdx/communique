@@ -16,7 +16,7 @@ What each workflow needs depends on which actions you run:
 - **Release branch actions** (`release-start`, `release-commit`, `release-crates`, `release-stage`, `release-publish`, `release-finish`): GitHub permissions or a GitHub App token / PAT (detailed per action below); no LLM keys.
 - **`release-sign`**: Apple Developer ID certificate in a protected environment, plus App Store Connect notary credentials when notarization is enabled (not needed with `notarize: false`; see [Signing for macOS](./signing-macos.md)).
 - **`release-notes`**: LLM provider credentials (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY` as repository/environment secrets, or authenticate Claude without a stored key via [Anthropic workload identity federation](#anthropic-workload-identity-federation)).
-- **`release-review`**: Claude credentials only — `ANTHROPIC_API_KEY`, [Anthropic workload identity federation](#anthropic-workload-identity-federation), or a Claude subscription token (`CLAUDE_CODE_OAUTH_TOKEN`, which also requires setting the action input `claude: subscription` or `claude: api,subscription`, since `claude` defaults to `api`); `OPENAI_API_KEY` is not supported.
+- **`release-review`**: Claude credentials only — `ANTHROPIC_API_KEY`, [Anthropic workload identity federation](#anthropic-workload-identity-federation), or a Claude subscription token (`CLAUDE_CODE_OAUTH_TOKEN` with `claude: subscription`, since `claude` defaults to `api`; `claude: api,subscription` also requires API credentials and falls back to the subscription only when an API limit is reached). `OPENAI_API_KEY` is not supported.
 
 ## Actions overview
 
