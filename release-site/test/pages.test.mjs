@@ -105,7 +105,7 @@ test("initialSelection only ticks calm non-blocked releases and enforces the MOS
 
 test("reconcileSelection preserves unchanged selections and unticks newly risky or review-changed releases", () => {
   const before = [
-    { key: "calm-stays-calm", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
+    { key: "calm-stays-calm", closely: false, problem: null, review: { state: "done", done: 2, runs: 2 }, reviews: [{ run: 7, state: "done", at: 100 }, { run: 11, state: "done", at: 120 }] },
     { key: "calm-turns-risky", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
     { key: "calm-turns-blocked", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
     { key: "already-blocked", closely: true, problem: "truncated", review: { state: "none", done: 0, runs: 1 }, reviews: [{ run: 8, state: "none" }] },
@@ -115,7 +115,8 @@ test("reconcileSelection preserves unchanged selections and unticks newly risky 
   const prevSelected = new Set(before.map((r) => r.key));
   const snapshot = selectionSnapshot(before);
   const after = [
-    { key: "calm-stays-calm", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
+    // Reordered reviews for the same runs must not falsely untick the release.
+    { key: "calm-stays-calm", closely: false, problem: null, review: { state: "done", done: 2, runs: 2 }, reviews: [{ run: 11, state: "done", at: 120 }, { run: 7, state: "done", at: 100 }] },
     { key: "calm-turns-risky", closely: true, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
     { key: "calm-turns-blocked", closely: false, problem: "failed", review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
     { key: "already-blocked", closely: true, problem: "truncated", review: { state: "none", done: 0, runs: 1 }, reviews: [{ run: 8, state: "none" }] },

@@ -33,7 +33,9 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
 
     setLoading(true);
     if (!background) {
+      setData(null);
       setError(null);
+      setRefreshError(null);
       setAddedResult(null);
       setStatus(null);
     }
@@ -78,6 +80,7 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
       loading,
       onRefresh: () => {
         if (addedResult) {
+          setData(null);
           setAddedResult(null);
           load(false);
         } else {

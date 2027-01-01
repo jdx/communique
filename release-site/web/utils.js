@@ -253,7 +253,9 @@ function reviewSignature(release) {
     state: release.review?.state ?? "none",
     done: release.review?.done ?? 0,
     runs: release.review?.runs ?? 0,
-    reports: (release.reviews ?? []).map(({ run, state, at }) => [run, state, at ?? null]),
+    reports: (release.reviews ?? [])
+      .map(({ run, state, at }) => [run, state, at ?? null])
+      .sort((a, b) => a[0] - b[0]),
   });
 }
 

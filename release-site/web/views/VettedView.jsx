@@ -24,6 +24,8 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
 
   const reqIdRef = useRef(0);
   const abortRef = useRef(null);
+  const dataRef = useRef(null);
+  dataRef.current = data;
   const currentFilterRef = useRef({ search: submitted, state: stateFilter });
   currentFilterRef.current = { search: submitted, state: stateFilter };
 
@@ -105,7 +107,8 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
       await postJson("/vetted/take-off", { name: item.name, version: item.version, checksum: item.checksum });
       setStatus({ text: `Removed ${v(item.name)} ${v(item.version)} from vetted versions.`, bad: false });
       const { search, state } = currentFilterRef.current;
-      await load(search, state, true);
+      const hasMatched = dataRef.current?._filterKey === `${search}\0${state}`;
+      await load(search, state, hasMatched);
     } catch (err) {
       if (err.authExpired) return onAuthExpired();
       setStatus({ text: whyNot(err), bad: true });
@@ -201,7 +204,7 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
         <p class={`status-banner${status.bad ? " bad" : ""}`} role="status">{status.text}</p>
       )}
 
-      {loading && !matchedData ? (
+      {!matchedData && !error ? (
         <div class="card empty-card"><div class="spinner" aria-hidden="true" /><p>Reading vetted versions…</p></div>
       ) : error && !matchedData ? (
         <div class="card error-card">
