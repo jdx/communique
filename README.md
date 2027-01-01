@@ -33,7 +33,7 @@ Every piece works on its own. Use the whole pipeline or adopt only the parts you
 
 | Capability | What it does | Needs an LLM? | Guide |
 |------------|--------------|---------------|-------|
-| **Release branches & publishing** | Cut `release/<version>` from the newest passing commit on `main`, compile crates without publishing secrets, verify checksums & signed [packslips](https://packslip.dev), publish atomically, and merge back | No | [Release Branches](https://communique.jdx.dev/guide/release-branches) · [Shared Workflows](https://communique.jdx.dev/guide/shared-workflows) |
+| **Release branches & publishing** | Cut `release/<version>` from the newest passing commit on `main`, compile crates without publishing secrets, verify checksums & signed [packslips](https://packslip.dev), publish crates and GitHub Releases with resumable checks, and merge back | No | [Release Branches](https://communique.jdx.dev/guide/release-branches) · [Shared Workflows](https://communique.jdx.dev/guide/shared-workflows) |
 | **Passkey release site** | Self-hosted Cloudflare Worker that holds GitHub Actions publishing jobs until you approve the exact commit, version, and workflow with a passkey | No | [Release Site](https://communique.jdx.dev/guide/release-site) |
 | **Pre-release malware review** | Inspect every changed file (workflows & release scripts first) and the source of new crates.io dependencies before shipping, without executing code or leaking findings | Claude | [Release Review](https://communique.jdx.dev/guide/review) |
 | **Structured PR changelogs** | Require user-facing `## Changelog` entries in PR descriptions, fix them post-merge with `changes/` files, and write `CHANGELOG.md` | No | [Changelog Entries](https://communique.jdx.dev/guide/changelog) |

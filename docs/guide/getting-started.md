@@ -48,7 +48,7 @@ mise skills sync --dir .agents/skills
 
 The generated links are local to your installation; keep them out of version control and run `mise skills sync` again after upgrading communiqué.
 
-## Pick your starting point
+## Pick your starting point {#quick-start}
 
 ### Automate releases on GitHub
 
@@ -84,18 +84,18 @@ See [Changelog Entries](./changelog.md).
 
 ### Review changes & gate publishing with a passkey
 
-Run a pre-release malware smoke test against every changed file and new crates.io dependency:
+Run a pre-release malware smoke test over changed text files and new crates.io dependencies (binary, oversized, or unreadable material is skipped and listed under **Not read** in the report — always inspect that section):
 
 ```sh
 communique review v1.2.0 --dry-run
 communique review v1.2.0 --output review.md
 ```
 
-Deploy the self-hosted [Release Site](./release-site.md) on Cloudflare Workers to hold GitHub Actions publishing jobs until you confirm the exact commit, version, and workflow with a passkey on your phone.
+See [Release Review](./review.md) for coverage details and limits. Deploy the self-hosted [Release Site](./release-site.md) on Cloudflare Workers to hold GitHub Actions publishing jobs until you confirm the exact commit, version, and workflow with a passkey on your phone.
 
 ### Generate AI release notes
 
-Draft editorialized notes for a tag, inspect them locally, or publish straight to GitHub or GitLab:
+Draft editorialized notes for a tag, inspect them locally, or publish to GitHub or GitLab:
 
 ```sh
 communique init
@@ -103,6 +103,8 @@ communique generate v1.2.0 --draft release.json
 communique publish release.json --dry-run
 communique publish release.json
 ```
+
+On GitHub, `communique publish` updates an existing GitHub Release for the tag (create the release first — a plain `--dry-run` does not check whether one exists). On GitLab, `publish` updates an existing release or creates one for the tag.
 
 See [AI Release Notes](./release-notes.md) for drafts, coverage reports, migration guides, `--preserve-sections`, monorepos, and provider options.
 
@@ -114,7 +116,8 @@ What you need depends on which commands you run:
 - **`release start / stage / publish / finish`**: `GITHUB_TOKEN` (and git 2.38+). In CI, `release start` needs a GitHub App token or PAT so GitHub runs checks on the release branch.
 - **`release sign`**: macOS with Apple Developer ID certificate and App Store Connect notary credentials (see [Signing for macOS](./signing-macos.md)).
 - **`review`**: Claude credentials (API key, workload identity federation, Console login, or Claude subscription) and optionally `GITHUB_TOKEN`.
-- **`generate` and `publish`**: LLM credentials (Anthropic or OpenAI-compatible) plus `GITHUB_TOKEN` or `GITLAB_TOKEN` for PR/MR context and release publishing.
+- **`generate`**: LLM credentials (Anthropic or OpenAI-compatible), plus `GITHUB_TOKEN` or `GITLAB_TOKEN` for PR/MR context and release publishing.
+- **`publish`**: `GITHUB_TOKEN` or `GITLAB_TOKEN` to publish a saved draft — no LLM credentials. A plain `--dry-run` needs no credentials unless the draft uses `--preserve-sections`.
 
 ### GitHub & GitLab tokens
 
@@ -183,7 +186,7 @@ List both billing paths so the second takes over automatically when the first hi
 claude = ["subscription", "api"]  # or ["api", "subscription"]
 ```
 
-`api` is the default. To override per machine instead of in `communique.toml`, set `COMMUNIQUE_CLAUDE=subscription,api`.
+`api` is the default. To override per machine instead of in `communique.toml`, set `COMMUNIQUE_CLAUDE=subscription,api`. For `communique review`, config settings are read from the **baseline release** (not the current checkout), so adding `claude` to `communique.toml` takes effect starting with the next release; pass `--claude` for an immediate override.
 
 - **When it switches:** only at a lasting limit — a session, weekly, or model limit (or the start of paid extra usage) for the subscription, or exhausted credits / a spending limit for the API. Turn off automatic credit reloads or set a [spending limit](https://platform.claude.com/docs/en/api/rate-limits#setting-your-own-spend-limit) if you want the subscription to take over from the API. In `generate`, notes restart from scratch; in `review`, finished parts are not reread.
 - **When it doesn't:** transient rate limits are retried, and sign-in or other errors fail directly. Without `api` in the list, the API is never called.

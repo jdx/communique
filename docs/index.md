@@ -60,7 +60,7 @@ hero:
       <span class="cq-stage-num">05 · Ship</span>
       <span class="cq-stage-title">Publish &amp; Finish</span>
       <span class="cq-stage-cmd">stage · publish · finish</span>
-      <p class="cq-stage-desc">Signs a packslip, verifies asset and crate checksums, publishes atomically, and merges the branch back.</p>
+      <p class="cq-stage-desc">Signs a packslip, verifies asset and crate checksums, publishes crates and the GitHub Release (safely resumable), and merges the branch back.</p>
     </a>
   </div>
 </section>

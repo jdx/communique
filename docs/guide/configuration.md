@@ -62,7 +62,7 @@ max_cost = 10
 | `claude` | Billing order: `["api"]`, `["subscription"]`, or both | `[defaults].claude` (`["api"]`) |
 | `max_cost` | Approximate upper bound in USD (at API prices) | `10` |
 
-## Directives (`context` and `system_extra`)
+## Directives (`context` and `system_extra`) {#directives}
 
 Top-level strings that steer [`communique generate`](./release-notes.md):
 
@@ -148,4 +148,8 @@ Requires `GITHUB_TOKEN` (or `GITLAB_TOKEN`). See [Editorial label rules](./relea
 
 ## Review, edit, and publish {#review-edit-and-publish}
 
-Draft workflows (`--draft`, `--review-report`, `--migration-guide`, `communique publish`) and `--preserve-sections` are documented in the [AI Release Notes guide](./release-notes.md#review-edit-and-publish).
+Draft workflows (`--draft`, `--review-report`, `--migration-guide`, `communique publish`) are documented in the [AI Release Notes guide](./release-notes.md#review-edit-and-publish).
+
+### Preserve hand-written release text {#preserve-hand-written-release-text}
+
+Using `--preserve-sections` to manage only the `<!-- communique:start -->` / `<!-- communique:end -->` region of a release body is documented in [AI Release Notes — Preserve hand-written release text](./release-notes.md#preserve-hand-written-release-text).

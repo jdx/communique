@@ -8,6 +8,15 @@ Each action downloads one exact released communiqué binary and verifies it agai
 If your project only publishes Rust crates, [Shared Workflows](./shared-workflows.md) wire these actions together for you in two short workflow files.
 :::
 
+## Prerequisites {#prerequisites}
+
+What each workflow needs depends on which actions you run:
+
+- **`changelog-check`**: no secrets and no LLM keys.
+- **Release branch actions** (`release-start`, `release-commit`, `release-crates`, `release-stage`, `release-publish`, `release-finish`): GitHub permissions or a GitHub App token / PAT (detailed per action below); no LLM keys.
+- **`release-sign`**: Apple Developer ID certificate and App Store Connect notary credentials in a protected environment (see [Signing for macOS](./signing-macos.md)).
+- **`release-notes` and `release-review`**: LLM provider credentials (add `ANTHROPIC_API_KEY` or `OPENAI_API_KEY` as repository/environment secrets, or authenticate Claude without a stored key via [Anthropic workload identity federation](#anthropic-workload-identity-federation)).
+
 ## Actions overview
 
 | Action | Purpose | Needs an LLM? |
@@ -489,7 +498,9 @@ Choose a model available on your organization's Copilot plan. You can replace `-
 
 ### With release-plz
 
-If you use [release-plz](https://release-plz.ieni.dev/) for versioning and crate publishing, communiqué can replace its auto-generated release notes right after a release is created:
+If you use [release-plz](https://release-plz.ieni.dev/) for versioning and crate publishing, communiqué can replace its auto-generated release notes right after a release is created.
+
+#### Enhancing release notes {#enhancing-release-notes}
 
 ```yaml
 name: Release-plz
@@ -537,6 +548,8 @@ jobs:
 ::: info Note
 `git fetch --tags` is required because release-plz creates tags via the GitHub API rather than pushing them to the local checkout.
 :::
+
+#### Release PRs and CHANGELOG.md {#release-prs-and-changelog-md}
 
 Let release-plz manage the release PR description and `CHANGELOG.md` as commits land, and run communiqué only after release-plz creates the tag — avoiding regenerating notes on every push to the release PR.
 

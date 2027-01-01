@@ -129,7 +129,7 @@ changelog_path = "crates/cli/CHANGELOG.md"
 communique generate cli/v2.0.0 --package cli --changelog
 ```
 
-- `--path` replaces configured package paths and takes literal repository-relative files or directories (not globs). The model can still inspect other files for context, but only describes commits touching the scoped paths.
+- `--path` replaces configured package paths and takes literal repository-relative files or directories (not globs). It filters the commits sent to the model; the model can still inspect other files for context and is instructed (not guaranteed) to describe only changes within the selected paths, so review the generated output before publishing.
 - `--tag-pattern 'cli/v*'` filters baseline tags with Git glob syntax (candidates must be reachable from the target commit).
 - `--channel stable` excludes prerelease tags such as `v2.0.0-beta.1`; `--channel all` (default) includes them.
 - Explicit CLI flags override package defaults, and an explicit `PREV_TAG` overrides automatic baseline detection.
