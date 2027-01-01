@@ -181,6 +181,42 @@ that its first review doesn't read every dependency.
 Every job that publishes needs `environment: release`. A job without it isn't asked about.
 The rule doesn't work with `deployment: false`.
 
+## Get an email
+
+The site can email you when a release starts to wait, with its repository, version and commit, the
+state of its review, and the link to the page where you decide. Cloudflare sends it, so there is
+no key for a mail provider. Sending to your own verified address is free.
+
+1. In Cloudflare, set up a
+   [sending domain](https://developers.cloudflare.com/email-service/configuration/domains/), best a
+   subdomain only for this, and
+   [verify the address](https://developers.cloudflare.com/email-service/configuration/destination-addresses/)
+   that gets the emails.
+2. Add the sender and the binding to `wrangler.local.jsonc`, and deploy again:
+
+```jsonc
+{
+  // … what is already there
+  "vars": {
+    // … what is already there
+    "MAIL_FROM": "releases@mail.example.org"
+  },
+  "send_email": [{
+    "name": "EMAIL",
+    "destination_address": "you@example.org",
+    "allowed_sender_addresses": ["releases@mail.example.org"]
+  }]
+}
+```
+
+The emails go to `OWNER`. To get them somewhere else, set `MAIL_TO` and use the same address as
+`destination_address`.
+
+There is one email for each run that waits, and another one if it is repeated and waits again.
+Releases that you have already confirmed don't send any. If Cloudflare doesn't take an email, the
+site tries it up to three times and then says so on its first page. The release waits just the
+same.
+
 ## Say what a run publishes
 
 A workflow that runs on a push, a published release or a schedule needs nothing more: it
@@ -479,6 +515,8 @@ show reports.
 | `APP_ID` | The number of the GitHub App |
 | `ENVIRONMENTS` | Environments that wait for you, separated by commas. Default: `release` |
 | `REPORTERS` | Optional. Allows fewer workflows to state releases and send reports, as JSON: `{"example/widget":{"workflows":["release.yml"],"refs":["refs/heads/main"]}}`. Repositories that aren't in it can't send anything then, and `{}` stops all. If one workflow calls another, list both files. It can't allow more than [these rules](#which-workflows-can-send-something), so another branch than the default one has no effect |
+| `MAIL_FROM` | Optional sender of [emails](#get-an-email) about releases that wait. Without it, none are sent |
+| `MAIL_TO` | Optional address that gets them. Default: `OWNER` |
 | `BACK_URL` | Optional link to another page of yours |
 | `APP_KEY` | Secret. The private key of the App, as in step 3 |
 | `WEBHOOK_SECRET` | Secret. At least 32 characters |

@@ -11,6 +11,7 @@ import { visible } from "./html.js";
 import { CRATES_IO } from "./lockfile.js";
 import { sameRun } from "./oidc.js";
 import { Problem, must } from "./problem.js";
+import { mailAbout } from "./mail.js";
 import { closely, details, lockedAt, published } from "./release.js";
 import { packageId, report as readReport, statement, together } from "./reports.js";
 import { environments } from "./settings.js";
@@ -20,6 +21,8 @@ initSync({ module: wasm });
 const MINUTE = 60_000;
 /** How often the site tries to put its link next to a job, if GitHub refuses it. */
 const LINK_TRIES = 3;
+/** How often it tries to send the email about a run. */
+const MAIL_TRIES = 3;
 /** GitHub ends a run after this time, whatever it waits for. */
 const LONGEST_RUN = 35 * DAY;
 /** The largest value that a row can have is 2 MB. */
@@ -59,6 +62,8 @@ const TABLES = `
   CREATE INDEX IF NOT EXISTS answers_run ON answers (repository, run);
   CREATE TABLE IF NOT EXISTS links (repository INTEGER, run INTEGER, environment TEXT, tries INTEGER NOT NULL,
     refused INTEGER NOT NULL, PRIMARY KEY (repository, run, environment));
+  CREATE TABLE IF NOT EXISTS mails (repository INTEGER, run INTEGER, attempt INTEGER, tries INTEGER NOT NULL,
+    sent INTEGER NOT NULL, PRIMARY KEY (repository, run, attempt));
   CREATE TABLE IF NOT EXISTS vetted (name TEXT, version TEXT, checksum TEXT, state TEXT NOT NULL,
     origin TEXT NOT NULL, at INTEGER NOT NULL, PRIMARY KEY (name, version, checksum));
   CREATE TABLE IF NOT EXISTS contents (name TEXT, version TEXT, checksum TEXT, decision INTEGER,
@@ -103,6 +108,7 @@ export class ReleaseDesk extends DurableObject {
     });
     this.looks = new Map();
     this.reading = new Map();
+    this.mailing = new Set();
     this.refreshed = -Infinity;
     this.incomplete = false;
     this.begun = this.ended = 0;
@@ -209,6 +215,7 @@ export class ReleaseDesk extends DurableObject {
     if (!answer) {
       // Nothing waits for this, so that it can't delay a decision.
       this.ctx.waitUntil(this.link(repository, at, keyOf(repository.id, about)));
+      this.ctx.waitUntil(this.mail(repository, at, about));
       return null;
     }
     // GitHub can take a moment to notice. A new request always gets its answer, and this one
@@ -252,6 +259,43 @@ export class ReleaseDesk extends DurableObject {
           repository.id, run, environment);
       }
     }
+  }
+
+  /** Whether an email about this attempt of a run is still to be sent. */
+  owesMail({ repository, run, attempt }) {
+    if (!this.env.MAIL_FROM) return false;
+    const [row] = this.rows("SELECT tries, sent FROM mails WHERE repository = ? AND run = ? AND attempt = ?",
+      repository, run, attempt);
+    return !row || (!row.sent && row.tries < MAIL_TRIES);
+  }
+
+  /**
+   * Tell the owner that a release waits. This happens once for each attempt of a run, however
+   * many environments it waits for. If it isn't known whether an email went out, it is sent
+   * again: two are better than none.
+   */
+  async mail({ id: repository, name }, { run, attempt }, about) {
+    const id = `${repository}/${run}/${attempt}`;
+    if (this.mailing.has(id) || !this.owesMail({ repository, run, attempt })) return;
+    this.mailing.add(id);
+    try {
+      this.sql.exec("INSERT INTO mails VALUES (?, ?, ?, 1, 0) ON CONFLICT DO UPDATE SET tries = tries + 1",
+        repository, run, attempt);
+      const review = this.reviewState(repository, about.commit, [{ run }]);
+      await this.env.EMAIL.send(mailAbout(this.env, { repository: name, about, key: keyOf(repository, about), run, review }));
+      this.sql.exec("UPDATE mails SET sent = 1 WHERE repository = ? AND run = ? AND attempt = ?", repository, run, attempt);
+    } catch (error) {
+      // The alarm tries it again. Cloudflare's message can name the address.
+      console.error("failed: mail", error?.code ?? error?.name);
+    } finally {
+      this.mailing.delete(id);
+    }
+  }
+
+  /** Whether an email about something that still waits couldn't be sent. */
+  lacksMail() {
+    return this.rows("SELECT 1 FROM mails JOIN waits USING (repository, run, attempt) WHERE sent = 0 AND tries >= ? LIMIT 1",
+      MAIL_TRIES).length > 0;
   }
 
   /** Whether GitHub got this answer less than a minute ago. */
@@ -325,7 +369,8 @@ export class ReleaseDesk extends DurableObject {
   open() {
     const now = this.now();
     const decided = this.waits().filter(({ repository, run, attempt, environment, about }) =>
-      !about || answerFor(this.decisions(repository), about, { run, attempt, environment }, now));
+      !about || this.owesMail({ repository, run, attempt }) ||
+      answerFor(this.decisions(repository), about, { run, attempt, environment }, now));
     const confirmed = this.rows("SELECT DISTINCT repository FROM decisions WHERE state = 'confirmed' AND at > ?", now - DAY);
     return { decided, confirmed: new Set(confirmed.map(({ repository }) => repository)) };
   }
@@ -622,6 +667,7 @@ export class ReleaseDesk extends DurableObject {
 
   async list() {
     const failed = await this.refresh();
+    if (this.lacksMail()) failed.push({ name: "Email", why: "Cloudflare didn't send one. Look at MAIL_FROM and MAIL_TO" });
     const repositories = await this.github.listed();
     const releases = await Promise.all([...this.groups(repositories).values()].map(({ repository, about, waits }) =>
       this.view(repository, about, waits)));

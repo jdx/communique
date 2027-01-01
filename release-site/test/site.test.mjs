@@ -1221,6 +1221,112 @@ test("a link that was refused once arrives later", async () => {
   assert.equal((await reports()).length, 1);
 });
 
+/** Run something while the site sends emails. */
+async function mailing(work, settings = {}) {
+  await site.test("settings", { MAIL_FROM: "releases@mail.example.org", ...settings });
+  try {
+    await work(async () => (await site.hub()).mails ?? []);
+  } finally {
+    await site.test("settings", { MAIL_FROM: "", MAIL_TO: "" });
+  }
+}
+
+test("an email says once that a release waits, and again if the run is repeated", () => mailing(async (mails) => {
+  await state();
+  await site.job("/api/v1/reports", review());
+  await site.webhook(site.asks(7));
+  const [mail] = await mails();
+  assert.equal(mail.to, "owner@example.org");
+  assert.equal(mail.from.email, "releases@mail.example.org");
+  assert.equal(mail.subject, "example/widget 1.2.3 waits for you");
+  assert.match(mail.text, new RegExp(`Commit: ${R}\nReview: finished`));
+  const [link] = mail.text.match(/^http.*$/m);
+  assert.match((await site.look(link.replace(origin, ""))).html, /example\/widget 1\.2\.3/);
+  // Neither another webhook, nor the page, nor the alarm sends one more.
+  await site.webhook(site.asks(7));
+  await site.look();
+  await site.test("alarm");
+  await site.test("idle");
+  assert.equal((await mails()).length, 1);
+  await site.hub((hub) => { hub.repositories[0].runs[0].run_attempt = 2; });
+  await site.webhook(site.asks(7));
+  assert.equal((await mails()).length, 2);
+}));
+
+test("MAIL_TO gets the email instead of the owner", () => mailing(async (mails) => {
+  await state();
+  await site.webhook(site.asks(7));
+  assert.deepEqual((await mails()).map(({ to }) => to), ["phone@example.org"]);
+}, { MAIL_TO: "phone@example.org" }));
+
+test("a run with two environments sends one email", () => mailing(async (mails) => {
+  await site.test("settings", { ENVIRONMENTS: "release,docs" });
+  try {
+    await state();
+    await site.hub((hub) => { hub.repositories[0].runs[0].environments = ["release", "docs"]; });
+    await site.webhook(site.asks(7));
+    await site.webhook(site.asks(7, 1, "docs"));
+    assert.equal((await mails()).length, 1);
+  } finally {
+    await site.test("settings", { ENVIRONMENTS: "release" });
+  }
+}));
+
+test("nothing is sent without MAIL_FROM, or if a job is let through at once", async () => {
+  await state();
+  await site.webhook(site.asks(7));
+  assert.equal((await site.hub()).mails, undefined);
+  await site.decide();
+  await mailing(async (mails) => {
+    await site.hub((hub) => Object.assign(hub.repositories[0].runs[0], { status: "waiting", run_attempt: 2, environments: ["release"] }));
+    await site.webhook(site.asks(7));
+    assert.deepEqual(await answers(), ["7 approved", "7 approved"]);
+    assert.deepEqual(await mails(), []);
+  });
+});
+
+test("an email that fails is tried three times by the alarm, and the page says so", () => mailing(async (mails) => {
+  await state();
+  await site.hub((hub) => { hub.noMail = true; });
+  await site.webhook(site.asks(7));
+  assert.equal((await mails()).length, 1);
+  for (const count of [2, 3, 3]) {
+    await site.test("alarm");
+    await site.test("idle");
+    assert.equal((await mails()).length, count);
+  }
+  const { html, releases } = await site.look();
+  assert.match(html, /Email: Cloudflare didn&#39;t send one/);
+  assert.equal(releases.length, 1);
+}));
+
+test("an email that failed once arrives later", () => mailing(async (mails) => {
+  await state();
+  await site.hub((hub) => { hub.noMail = true; });
+  await site.webhook(site.asks(7));
+  await site.hub((hub) => { hub.noMail = false; });
+  await site.test("alarm");
+  await site.test("idle");
+  await site.test("alarm");
+  await site.test("idle");
+  assert.equal((await mails()).length, 2);
+  assert.doesNotMatch((await site.look()).html, /Email:/);
+}));
+
+test("a slow email is sent once, and doesn't delay the decision", () => mailing(async (mails) => {
+  await state();
+  await site.hub((hub) => { hub.slowMail = 1500; });
+  const waits = site.webhook(site.asks(7));
+  while (!(await mails()).length) await new Promise((resolve) => setTimeout(resolve, 20));
+  const begun = Date.now();
+  await site.look();
+  await site.decide();
+  assert.ok(Date.now() - begun < 1200);
+  assert.deepEqual(await answers(), ["7 approved"]);
+  await waits;
+  assert.equal((await mails()).length, 1);
+}));
+
 test("a slow link doesn't delay the decision", async () => {
   await state();
   await site.hub((hub) => { hub.late = 5000; });

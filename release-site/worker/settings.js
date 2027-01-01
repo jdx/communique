@@ -52,6 +52,12 @@ export function wrong(env) {
   need("WEBHOOK_SECRET", (secret) => secret.length >= 32, "It is the App's webhook secret, with at least 32 characters.");
   need("ACCOUNTS", () => accounts(env).length, "It names the GitHub accounts whose repositories count.");
   need("PASSKEY", (key) => typeof JSON.parse(key).cred.cred_id === "string", "It is the line that the enroll program prints.");
+  if (env.MAIL_FROM || env.MAIL_TO) {
+    const isAddress = (text) => /^[^\s@]+@[^\s@]+$/.test(text);
+    need("MAIL_FROM", isAddress, "It is the address that emails come from.");
+    if (env.MAIL_TO) need("MAIL_TO", isAddress, "It is the one address that gets the emails.");
+    need("EMAIL", (binding) => typeof binding.send === "function", "It is the binding in `send_email`.");
+  }
   try {
     reporters(env);
   } catch (error) {

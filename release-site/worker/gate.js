@@ -47,18 +47,22 @@ export const pathOf = (key) => "/release?key=" + encodeURIComponent(key);
 /** The most characters that GitHub takes for a status report. */
 const LONGEST_REPORT = 1024;
 
+const asLink = (address) => `[Confirm or reject this release](${address})`;
+
 /**
- * What GitHub shows next to a waiting job, as Markdown. The key contains the name of a branch,
- * and `encodeURIComponent` leaves some characters as they are that mean something there, such
- * as the bracket that ends a link. The number of the run stays the same if the key changes,
+ * The address of the page about a release, for a link in Markdown or in an email. The key
+ * contains the name of a branch, and `encodeURIComponent` leaves some characters as they are
+ * that mean something there, such as the bracket that ends a link. The number of the run stays the same if the key changes,
  * because the run is repeated or states later what it publishes.
  */
-export function linkText(origin, key, run) {
-  const path = pathOf(key).replace(/[!'()*_~]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()) + `&run=${run}`;
-  const text = (to) => `[Confirm or reject this release](${origin}${to})`;
+export function addressOf(origin, key, run) {
+  const address = origin + pathOf(key).replace(/[!'()*_~]/g, (c) => "%" + c.charCodeAt(0).toString(16).toUpperCase()) + `&run=${run}`;
   // The first page lists everything that waits.
-  return text(path).length <= LONGEST_REPORT ? text(path) : text("/");
+  return asLink(address).length <= LONGEST_REPORT ? address : origin + "/";
 }
+
+/** What GitHub shows next to a waiting job, as Markdown. */
+export const linkText = (origin, key, run) => asLink(addressOf(origin, key, run));
 
 /** Whether a confirmation is about this subject and still counts. */
 export function covers(decision, subject, now) {
