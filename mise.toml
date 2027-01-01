@@ -26,7 +26,13 @@ run = "hk fix --all"
 dir = "docs"
 run = "npm i && exec npm run docs:dev"
 
+[tasks.prepare-site-rust]
+# Install the pinned toolchain once before both Rust tasks start.
+hide = true
+run = "rustc --version"
+
 [tasks.build-site]
+depends = ["prepare-site-rust"]
 description = "Compile the passkey check of the release site"
 dir = "release-site"
 tools = { "github:wasm-bindgen/wasm-bindgen" = "0.2.131" }
@@ -42,6 +48,7 @@ description = "Test the release site"
 depends = ["test-site-*"]
 
 [tasks.test-site-passkey]
+depends = ["prepare-site-rust"]
 description = "Test the passkey check of the release site"
 dir = "release-site"
 run = "cargo test --locked"
