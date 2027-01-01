@@ -1300,6 +1300,39 @@ test("an email that fails is tried three times by the alarm, and the page says s
   assert.equal(releases.length, 1);
 }));
 
+test("an email about a release that was found without its webhook is tried again too", () => mailing(async (mails) => {
+  await site.test("unplan");
+  await state();
+  await site.hub((hub) => { hub.noMail = true; });
+  await site.look();
+  await site.test("idle");
+  assert.equal((await mails()).length, 1);
+  assert.ok(await site.test("planned") > Date.now());
+}));
+
+test("wrong settings use up no try", () => mailing(async (mails) => {
+  await state();
+  await site.webhook(site.asks(7));
+  for (let i = 0; i < 3; i++) await site.test("alarm");
+  await site.test("idle");
+  assert.deepEqual(await mails(), []);
+  await site.test("settings", { MAIL_TO: "" });
+  await site.look();
+  await site.test("idle");
+  assert.equal((await mails()).length, 1);
+}, { MAIL_TO: "nobody" }));
+
+test("the page doesn't call the last try a failure while it runs", () => mailing(async (mails) => {
+  await state();
+  await site.webhook(site.asks(7));
+  await site.test("sql", ["UPDATE mails SET sent = 0, tries = 2"]);
+  await site.hub((hub) => { hub.slowMail = 1500; });
+  assert.doesNotMatch((await site.look()).html, /Email:/);
+  assert.doesNotMatch((await site.look()).html, /Email:/);
+  await site.test("idle");
+  assert.equal((await mails()).length, 2);
+}));
+
 test("an email that failed once arrives later", () => mailing(async (mails) => {
   await state();
   await site.hub((hub) => { hub.noMail = true; });

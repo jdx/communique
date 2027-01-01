@@ -48,6 +48,8 @@ export class ReleaseDesk extends Desk {
       }
       case "ahead": this.ahead += value; return null;
       case "alarm": await this.alarm(); return this.ctx.storage.getAlarm();
+      case "planned": return this.ctx.storage.getAlarm();
+      case "unplan": await this.ctx.storage.deleteAlarm(); return null;
       // Two looks at once, of which the older one takes longer and still finds everything.
       case "overlap": {
         const { github } = this, { waitingRuns } = github;

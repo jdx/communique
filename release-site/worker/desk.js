@@ -14,7 +14,7 @@ import { Problem, must } from "./problem.js";
 import { mailAbout } from "./mail.js";
 import { closely, details, lockedAt, published } from "./release.js";
 import { packageId, report as readReport, statement, together } from "./reports.js";
-import { environments } from "./settings.js";
+import { environments, mails } from "./settings.js";
 
 initSync({ module: wasm });
 
@@ -263,7 +263,8 @@ export class ReleaseDesk extends DurableObject {
 
   /** Whether an email about this attempt of a run is still to be sent. */
   owesMail({ repository, run, attempt }) {
-    if (!this.env.MAIL_FROM) return false;
+    // Settings that are wrong use up no try.
+    if (!mails(this.env)) return false;
     const [row] = this.rows("SELECT tries, sent FROM mails WHERE repository = ? AND run = ? AND attempt = ?",
       repository, run, attempt);
     return !row || (!row.sent && row.tries < MAIL_TRIES);
@@ -281,6 +282,8 @@ export class ReleaseDesk extends DurableObject {
     try {
       this.sql.exec("INSERT INTO mails VALUES (?, ?, ?, 1, 0) ON CONFLICT DO UPDATE SET tries = tries + 1",
         repository, run, attempt);
+      // Not every look comes from a webhook or the alarm, and this object can be stopped meanwhile.
+      await this.wake(MINUTE);
       const review = this.reviewState(repository, about.commit, [{ run }]);
       await this.env.EMAIL.send(mailAbout(this.env, { repository: name, about, key: keyOf(repository, about), run, review }));
       this.sql.exec("UPDATE mails SET sent = 1 WHERE repository = ? AND run = ? AND attempt = ?", repository, run, attempt);
@@ -294,8 +297,9 @@ export class ReleaseDesk extends DurableObject {
 
   /** Whether an email about something that still waits couldn't be sent. */
   lacksMail() {
-    return this.rows("SELECT 1 FROM mails JOIN waits USING (repository, run, attempt) WHERE sent = 0 AND tries >= ? LIMIT 1",
-      MAIL_TRIES).length > 0;
+    return this.rows("SELECT repository, run, attempt FROM mails JOIN waits USING (repository, run, attempt) " +
+      "WHERE sent = 0 AND tries >= ?", MAIL_TRIES)
+      .some(({ repository, run, attempt }) => !this.mailing.has(`${repository}/${run}/${attempt}`));
   }
 
   /** Whether GitHub got this answer less than a minute ago. */
