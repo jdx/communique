@@ -4,7 +4,9 @@ For a project whose releases consist of crates only, two workflows of this repos
 nearly everything. They use the [actions](./github-actions.md) for
 [release branches](./release-branches.md), and you call them from two short files.
 
-They are new and haven't published a release yet. Watch the first one.
+::: warning Early workflows
+These shared workflows are new and haven't published a release yet. Watch the first run closely.
+:::
 
 ## Start a release
 

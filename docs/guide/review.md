@@ -91,7 +91,7 @@ confirms the release:
       contents: read
       id-token: write # signs in to the release site and to Claude
     steps:
-      - uses: jdx/communique/release-review@v1.17.0
+      - uses: jdx/communique/release-review@v1.19.0
         with:
           commit: ${{ needs.plan.outputs.commit }}
           site: https://releases.example.org

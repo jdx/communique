@@ -209,7 +209,7 @@ jobs:
     outputs:
       commit: ${{ steps.release.outputs.commit }}
     steps:
-      - uses: jdx/communique/release-commit@v1.18.0
+      - uses: jdx/communique/release-commit@v1.19.0
         id: release
         with:
           branch: ${{ inputs.branch }}

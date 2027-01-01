@@ -428,6 +428,8 @@ again.
 
 ## In GitHub Actions
 
+For production workflows, use the pinned [`release-start`, `release-commit`, `release-crates`, `release-stage`, `release-publish`, and `release-finish` actions](./github-actions.md#release-branches) — or [Shared Workflows](./shared-workflows.md) if your project only publishes crates. You can also call the CLI directly:
+
 ```yaml
 name: Release
 
