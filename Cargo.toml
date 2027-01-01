@@ -2,6 +2,7 @@
 name = "communique"
 version = "1.19.0"
 edition = "2024"
+rust-version = "1.97"
 resolver = "3"
 description = "Editorialized release notes powered by AI"
 repository = "https://github.com/jdx/communique"
