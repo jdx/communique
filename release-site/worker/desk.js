@@ -739,6 +739,7 @@ export class ReleaseDesk extends DurableObject {
     return [...this.groups(repositories)].map(([key, { repository, about, waits }]) => ({
       repository: repository.name, name: about.name, commit: about.commit,
       since: new Date(Math.min(...waits.map(({ at }) => at))).toISOString(), jobs: waits.length,
+      waits: waits.map(({ run, attempt, environment }) => ({ run, attempt, environment })),
       review: this.reviewState(repository.id, about.commit, waits),
       path: pathOf(key),
     }));

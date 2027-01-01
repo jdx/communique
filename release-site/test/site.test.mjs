@@ -977,13 +977,33 @@ test("a repository that GitHub's webhooks name is looked for once if it isn't th
   assert.match((await site.look()).html, /example\/new main/);
 });
 
+test("the waiting API identifies each run and replaces a previous attempt", async () => {
+  await state();
+  await add(run(8));
+  await state({ run_id: "8", check_run_id: "80" });
+  const read = async (attempt) => {
+    const response = await fetch(origin + "/api/v1/waiting", { headers: { authorization: `Bearer ${statusKey}` } });
+    const { waiting } = await response.json();
+    assert.equal(waiting.length, 1);
+    assert.equal(waiting[0].jobs, 2);
+    assert.deepEqual(waiting[0].waits.sort((a, b) => a.run - b.run), [
+      { run: 7, attempt, environment: "release" },
+      { run: 8, attempt: 1, environment: "release" },
+    ]);
+  };
+  await read(1);
+  await site.hub((hub) => { hub.repositories[0].runs[0].run_attempt = 2; });
+  await site.test("ahead", 61_000);
+  await read(2);
+});
+
 test("another page can read what waits, and nothing else", async () => {
   await state();
   await site.job("/api/v1/reports", review({ summary: "private finding" }));
   const ask = (key, path = "/api/v1/waiting", method = "GET") => fetch(origin + path, { method, headers: { authorization: `Bearer ${key}`, "x-test": "signed-out" } });
   const answer = await (await ask(statusKey)).json();
   const [{ url, since, ...one }] = answer.waiting;
-  assert.deepEqual(one, { repository: "example/widget", name: "1.2.3", commit: R, jobs: 1, review: "done" });
+  assert.deepEqual(one, { repository: "example/widget", name: "1.2.3", commit: R, jobs: 1, waits: [{ run: 7, attempt: 1, environment: "release" }], review: "done" });
   assert.ok(url.startsWith(origin + "/release?key=") && Date.parse(since));
   assert.doesNotMatch(JSON.stringify(answer), /private finding/);
   assert.equal((await ask("x".repeat(64))).status, 403);
