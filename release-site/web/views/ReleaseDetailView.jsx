@@ -21,12 +21,15 @@ export function ReleaseDetailView({ releaseKey, run, most, navigate, onTopBarSyn
 
   const reqIdRef = useRef(0);
   const abortRef = useRef(null);
+  const inFlightRef = useRef(false);
 
-  const load = useCallback(async (background = false) => {
+  const load = useCallback(async (background = false, { skipIfBusy = false } = {}) => {
+    if (skipIfBusy && inFlightRef.current) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const reqId = ++reqIdRef.current;
+    inFlightRef.current = true;
 
     if (background) setRefreshing(true);
     else setLoading(true);
@@ -48,6 +51,7 @@ export function ReleaseDetailView({ releaseKey, run, most, navigate, onTopBarSyn
       else setRefreshError(err.message || "Could not refresh this release");
     } finally {
       if (reqId === reqIdRef.current) {
+        inFlightRef.current = false;
         setLoading(false);
         setRefreshing(false);
       }
@@ -63,6 +67,7 @@ export function ReleaseDetailView({ releaseKey, run, most, navigate, onTopBarSyn
     load(false);
     return () => {
       abortRef.current?.abort();
+      inFlightRef.current = false;
       reqIdRef.current++;
     };
   }, [load]);
@@ -83,10 +88,10 @@ export function ReleaseDetailView({ releaseKey, run, most, navigate, onTopBarSyn
   useEffect(() => {
     if (!running || pollPaused || busy || outcome) return;
     const timer = setInterval(() => {
-      if (!document.hidden) load(true);
+      if (!document.hidden) load(true, { skipIfBusy: true });
     }, POLL_MS);
     const onVis = () => {
-      if (!document.hidden) load(true);
+      if (!document.hidden) load(true, { skipIfBusy: true });
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {

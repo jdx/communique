@@ -3,6 +3,7 @@ import { many } from "../utils.js";
 export function ActionDock({
   mode = "batch", // "batch" | "single"
   selectedReleases,
+  hiddenSelectedCount = 0,
   totalCount,
   readyCount,
   most,
@@ -10,6 +11,7 @@ export function ActionDock({
   status,
   onSelectReady,
   onClearSelection,
+  onClearFilter,
   onAction,
 }) {
   const count = selectedReleases.length;
@@ -35,6 +37,16 @@ export function ActionDock({
                   ? `${count} selected — choose at most ${most}`
                   : `${count} of ${totalCount} selected`}
               </span>
+              {hiddenSelectedCount > 0 && (
+                <span class="badge badge-warn">
+                  {hiddenSelectedCount} hidden by filter
+                  {onClearFilter && (
+                    <button type="button" class="link-btn" onClick={onClearFilter} disabled={busy}>
+                      Show all
+                    </button>
+                  )}
+                </span>
+              )}
               {totalCount > 1 && (
                 <span class="dock-quick-links">
                   {readyCount > 0 && (

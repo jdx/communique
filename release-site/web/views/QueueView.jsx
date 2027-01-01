@@ -106,12 +106,15 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const initializedRef = useRef(false);
   const reqIdRef = useRef(0);
   const abortRef = useRef(null);
+  const inFlightRef = useRef(false);
 
-  const load = useCallback(async (background = false) => {
+  const load = useCallback(async (background = false, { skipIfBusy = false } = {}) => {
+    if (skipIfBusy && inFlightRef.current) return;
     abortRef.current?.abort();
     const controller = new AbortController();
     abortRef.current = controller;
     const reqId = ++reqIdRef.current;
+    inFlightRef.current = true;
 
     if (background) setRefreshing(true);
     else setLoading(true);
@@ -142,6 +145,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
       else setRefreshError(err.message || "Could not refresh releases");
     } finally {
       if (reqId === reqIdRef.current) {
+        inFlightRef.current = false;
         setLoading(false);
         setRefreshing(false);
       }
@@ -152,6 +156,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
     load(false);
     return () => {
       abortRef.current?.abort();
+      inFlightRef.current = false;
       reqIdRef.current++;
     };
   }, [load]);
@@ -173,15 +178,15 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
     });
   }, [data, anyRunning, outcome, pollPaused, loading, refreshing, load, onTopBarSync]);
 
-  // Auto-poll while reviews or release notes are running (paused when tab is hidden or busy).
+  // Auto-poll while reviews or release notes are running (skips if a request is already in flight).
   useEffect(() => {
     if (!anyRunning || pollPaused || busy || outcome) return;
     const tick = () => {
-      if (!document.hidden) load(true);
+      if (!document.hidden) load(true, { skipIfBusy: true });
     };
     const timer = setInterval(tick, POLL_MS);
     const onVis = () => {
-      if (!document.hidden) load(true);
+      if (!document.hidden) load(true, { skipIfBusy: true });
     };
     document.addEventListener("visibilitychange", onVis);
     return () => {
@@ -219,7 +224,11 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
 
   const filteredLook = look.filter(matchesFilter);
   const filteredReady = ready.filter(matchesFilter);
+  const visibleKeys = new Set([...filteredLook, ...filteredReady].map((r) => r.key));
   const selectedReleases = releases.filter((r) => selected.has(r.key));
+  const hiddenSelectedCount = filterActive
+    ? selectedReleases.filter((r) => !visibleKeys.has(r.key)).length
+    : 0;
   const activeRelease = releases.find((r) => r.key === activeKey) ?? null;
 
   const selectReady = () => {
@@ -528,6 +537,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
         <ActionDock
           mode="batch"
           selectedReleases={selectedReleases}
+          hiddenSelectedCount={hiddenSelectedCount}
           totalCount={releases.length}
           readyCount={ready.filter((r) => !r.problem).length}
           most={most}
@@ -535,6 +545,10 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
           status={dockStatus}
           onSelectReady={selectReady}
           onClearSelection={clearSelection}
+          onClearFilter={() => {
+            setFilterText("");
+            setFilterMode("all");
+          }}
           onAction={handleAction}
         />
       )}

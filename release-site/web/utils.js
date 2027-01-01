@@ -248,16 +248,30 @@ export function initialSelection(releases, most) {
   return selected;
 }
 
-/** Snapshot of risk flags per release key used to detect regressions on refresh. */
+function reviewSignature(release) {
+  return JSON.stringify({
+    state: release.review?.state ?? "none",
+    done: release.review?.done ?? 0,
+    runs: release.review?.runs ?? 0,
+    reports: (release.reviews ?? []).map(({ run, state, at }) => [run, state, at ?? null]),
+  });
+}
+
+/** Snapshot of risk flags and review identities per release key used to detect changes on refresh. */
 export function selectionSnapshot(releases) {
-  return new Map(releases.map((r) => [r.key, { closely: Boolean(r.closely), problem: Boolean(r.problem) }]));
+  return new Map(releases.map((r) => [r.key, {
+    closely: Boolean(r.closely),
+    problem: Boolean(r.problem),
+    reviewSig: reviewSignature(r),
+  }]));
 }
 
 /**
  * Reconcile user selections after a queue refresh:
  * - Drops releases that are no longer waiting.
  * - Unticks a release if it newly became risky (`closely`) or blocked (`problem`).
- * - Preserves selections on releases that were already risky or blocked (e.g. ticked for rejection).
+ * - Unticks a release if its review state or reports changed (so new findings must be re-reviewed).
+ * - Preserves unchanged selections on releases that were already risky or blocked (e.g. ticked for rejection).
  */
 export function reconcileSelection(prevSelected, prevSnapshot, nextReleases) {
   const byKey = new Map(nextReleases.map((r) => [r.key, r]));
@@ -266,7 +280,11 @@ export function reconcileSelection(prevSelected, prevSnapshot, nextReleases) {
     const item = byKey.get(key);
     if (!item) continue;
     const prev = prevSnapshot.get(key);
-    if (prev && ((item.closely && !prev.closely) || (item.problem && !prev.problem))) continue;
+    if (prev && (
+      (item.closely && !prev.closely) ||
+      (item.problem && !prev.problem) ||
+      reviewSignature(item) !== prev.reviewSig
+    )) continue;
     kept.add(key);
   }
   return kept;

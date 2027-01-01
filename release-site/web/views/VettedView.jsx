@@ -24,8 +24,6 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
 
   const reqIdRef = useRef(0);
   const abortRef = useRef(null);
-  const hasDataRef = useRef(false);
-  hasDataRef.current = Boolean(data);
   const currentFilterRef = useRef({ search: submitted, state: stateFilter });
   currentFilterRef.current = { search: submitted, state: stateFilter };
 
@@ -42,7 +40,11 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
     const reqId = ++reqIdRef.current;
 
     setLoading(true);
-    if (!background) setError(null);
+    if (!background) {
+      setData(null);
+      setError(null);
+      setRefreshError(null);
+    }
     try {
       const params = new URLSearchParams();
       if (search) params.set("search", search);
@@ -50,7 +52,7 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
       const qs = params.toString();
       const next = await fetchJson(`/app/vetted${qs ? `?${qs}` : ""}`, { signal: controller.signal });
       if (reqId !== reqIdRef.current) return;
-      setData(next);
+      setData({ ...next, _filterKey: `${search}\0${state}` });
       setError(null);
       setRefreshError(null);
     } catch (err) {
@@ -64,12 +66,14 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
   }, [onAuthExpired]);
 
   useEffect(() => {
-    load(submitted, stateFilter, hasDataRef.current);
+    load(submitted, stateFilter, false);
     return () => {
       abortRef.current?.abort();
       reqIdRef.current++;
     };
   }, [submitted, stateFilter, load]);
+
+  const matchedData = data && data._filterKey === `${submitted}\0${stateFilter}` ? data : null;
 
   useEffect(() => {
     onTopBarSync({
@@ -77,9 +81,9 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
       polling: false,
       pollPaused: false,
       loading,
-      onRefresh: () => load(submitted, stateFilter, Boolean(data)),
+      onRefresh: () => load(submitted, stateFilter, Boolean(matchedData)),
     });
-  }, [data, loading, submitted, stateFilter, load, onTopBarSync]);
+  }, [matchedData, loading, submitted, stateFilter, load, onTopBarSync]);
 
   const handleSubmit = (event) => {
     event.preventDefault();
@@ -110,13 +114,13 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
     }
   };
 
-  const versions = data?.versions ?? [];
+  const versions = matchedData?.versions ?? [];
 
   return (
     <div class="page-medium">
       <div class="page-header">
         <div>
-          <h1>{data ? many(data.count, "vetted version") : "Vetted versions"}</h1>
+          <h1>{matchedData ? many(matchedData.count, "vetted version") : "Vetted versions"}</h1>
           <p class="muted">
             Reviews skip dependencies already on this list. A version is added when you confirm a release whose review read it, or via a starting point.
           </p>
@@ -197,9 +201,9 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
         <p class={`status-banner${status.bad ? " bad" : ""}`} role="status">{status.text}</p>
       )}
 
-      {loading && !data ? (
+      {loading && !matchedData ? (
         <div class="card empty-card"><div class="spinner" aria-hidden="true" /><p>Reading vetted versions…</p></div>
-      ) : error && !data ? (
+      ) : error && !matchedData ? (
         <div class="card error-card">
           <p>{v(error)}.</p>
           <button type="button" class="btn btn-primary btn-sm" onClick={() => load(submitted, stateFilter, false)}>Try again</button>
@@ -247,7 +251,7 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
         </ul>
       )}
 
-      {data && versions.length === 300 && (
+      {matchedData && versions.length === 300 && (
         <p class="muted small table-footnote">Showing the first 300 entries. Search for a crate name to narrow results.</p>
       )}
     </div>

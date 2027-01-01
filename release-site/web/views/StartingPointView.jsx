@@ -76,9 +76,16 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
       polling: false,
       pollPaused: false,
       loading,
-      onRefresh: () => load(Boolean(data)),
+      onRefresh: () => {
+        if (addedResult) {
+          setAddedResult(null);
+          load(false);
+        } else {
+          load(Boolean(data));
+        }
+      },
     });
-  }, [data, loading, load, onTopBarSync]);
+  }, [data, addedResult, loading, load, onTopBarSync]);
 
   const names = data?.names ?? [];
   const options = useMemo(() => {

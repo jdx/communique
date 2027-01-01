@@ -103,21 +103,23 @@ test("initialSelection only ticks calm non-blocked releases and enforces the MOS
   assert.equal(selected.has(`calm-${MOST}`), false);
 });
 
-test("reconcileSelection preserves rejection selections on blocked releases and unticks newly risky ones", () => {
+test("reconcileSelection preserves unchanged selections and unticks newly risky or review-changed releases", () => {
   const before = [
-    { key: "calm-stays-calm", closely: false, problem: null },
-    { key: "calm-turns-risky", closely: false, problem: null },
-    { key: "calm-turns-blocked", closely: false, problem: null },
-    { key: "already-blocked", closely: true, problem: "truncated" },
-    { key: "gone", closely: false, problem: null },
+    { key: "calm-stays-calm", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
+    { key: "calm-turns-risky", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
+    { key: "calm-turns-blocked", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
+    { key: "already-blocked", closely: true, problem: "truncated", review: { state: "none", done: 0, runs: 1 }, reviews: [{ run: 8, state: "none" }] },
+    { key: "risky-review-changed", closely: true, problem: null, review: { state: "running", done: 0, runs: 1 }, reviews: [{ run: 9, state: "running", at: 200 }] },
+    { key: "gone", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 10, state: "done", at: 100 }] },
   ];
   const prevSelected = new Set(before.map((r) => r.key));
   const snapshot = selectionSnapshot(before);
   const after = [
-    { key: "calm-stays-calm", closely: false, problem: null },
-    { key: "calm-turns-risky", closely: true, problem: null },
-    { key: "calm-turns-blocked", closely: false, problem: "failed" },
-    { key: "already-blocked", closely: true, problem: "truncated" },
+    { key: "calm-stays-calm", closely: false, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
+    { key: "calm-turns-risky", closely: true, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
+    { key: "calm-turns-blocked", closely: false, problem: "failed", review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 7, state: "done", at: 100 }] },
+    { key: "already-blocked", closely: true, problem: "truncated", review: { state: "none", done: 0, runs: 1 }, reviews: [{ run: 8, state: "none" }] },
+    { key: "risky-review-changed", closely: true, problem: null, review: { state: "done", done: 1, runs: 1 }, reviews: [{ run: 9, state: "done", at: 300 }] },
   ];
   const kept = reconcileSelection(prevSelected, snapshot, after);
   assert.deepEqual([...kept].sort(), ["already-blocked", "calm-stays-calm"]);
