@@ -13,6 +13,7 @@ import {
   queueSignals,
   reconcileSelection,
   relativeTime,
+  resolveActionTargets,
   selectionSnapshot,
   shortSha,
   splitRepo,
@@ -21,14 +22,14 @@ import {
 
 const POLL_MS = 15_000;
 
-function QueueItem({ release, active, checked, disabled, onToggleCheck, onInspect, navigate }) {
+function QueueItem({ release, active, checked, showCheckbox, isDesktop, disabled, onToggleCheck, onInspect, navigate }) {
   const { owner, repo } = splitRepo(release.repository.name);
   const signals = useMemo(() => queueSignals(release), [release]);
   const oldestWait = release.waits.length ? Math.min(...release.waits.map((w) => w.at)) : null;
 
   const handleCardClick = (event) => {
     if (event.target.closest("input, label.check-hit, a")) return;
-    if (window.matchMedia("(max-width: 1023px)").matches) {
+    if (!isDesktop) {
       navigate(linkToRelease(release.key));
     } else {
       onInspect(release.key);
@@ -37,17 +38,23 @@ function QueueItem({ release, active, checked, disabled, onToggleCheck, onInspec
 
   return (
     <li
-      class={`queue-item${active ? " active" : ""}${release.closely ? " closely" : " calm"}${release.problem ? " blocked" : ""}`}
+      class={`queue-item${showCheckbox ? "" : " no-check"}${active ? " active" : ""}${release.closely ? " closely" : " calm"}${release.problem ? " blocked" : ""}`}
       onClick={handleCardClick}
     >
-      <label class="check-hit" aria-label={`Select ${v(release.repository.name)} ${v(release.about.name)}`}>
-        <input
-          type="checkbox"
-          checked={checked}
-          disabled={disabled}
-          onChange={() => onToggleCheck(release.key)}
-        />
-      </label>
+      {showCheckbox && (
+        <label
+          class="check-hit"
+          title="Select for batch action"
+          aria-label={`Select ${v(release.repository.name)} ${v(release.about.name)} for batch action`}
+        >
+          <input
+            type="checkbox"
+            checked={checked}
+            disabled={disabled}
+            onChange={() => onToggleCheck(release.key)}
+          />
+        </label>
+      )}
       <div class="queue-item-body">
         <div class="queue-item-top">
           <a
@@ -56,7 +63,7 @@ function QueueItem({ release, active, checked, disabled, onToggleCheck, onInspec
             onClick={(e) => {
               if (e.metaKey || e.ctrlKey || e.shiftKey || e.altKey || e.button !== 0) return;
               e.preventDefault();
-              if (window.matchMedia("(max-width: 1023px)").matches) navigate(linkToRelease(release.key));
+              if (!isDesktop) navigate(linkToRelease(release.key));
               else onInspect(release.key);
             }}
           >
@@ -101,12 +108,25 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const [dockStatus, setDockStatus] = useState(null);
   const [outcome, setOutcome] = useState(null);
   const [pollPaused, setPollPaused] = useState(false);
+  const [isDesktop, setIsDesktop] = useState(() =>
+    typeof window !== "undefined" && typeof window.matchMedia === "function"
+      ? window.matchMedia("(min-width: 1024px)").matches
+      : true,
+  );
 
   const prevSnapshotRef = useRef(new Map());
-  const initializedRef = useRef(false);
   const reqIdRef = useRef(0);
   const abortRef = useRef(null);
   const inFlightRef = useRef(false);
+
+  useEffect(() => {
+    if (typeof window === "undefined" || typeof window.matchMedia !== "function") return;
+    const mq = window.matchMedia("(min-width: 1024px)");
+    const onChange = (e) => setIsDesktop(e.matches);
+    setIsDesktop(mq.matches);
+    mq.addEventListener("change", onChange);
+    return () => mq.removeEventListener("change", onChange);
+  }, []);
 
   const load = useCallback(async (background = false, { skipIfBusy = false } = {}) => {
     if (skipIfBusy && inFlightRef.current) return;
@@ -128,15 +148,13 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
       setRefreshError(null);
       setActiveKey((current) => {
         if (current && next.releases.some((r) => r.key === current)) return current;
-        return next.releases[0]?.key ?? null;
+        return (next.releases.find((r) => r.closely) ?? next.releases[0])?.key ?? null;
       });
-      setSelected((prev) => {
-        if (!initializedRef.current) {
-          initializedRef.current = true;
-          return initialSelection(next.releases, most);
-        }
-        return reconcileSelection(prev, prevSnapshotRef.current, next.releases);
-      });
+      setSelected((prev) =>
+        next.releases.length <= 1
+          ? new Set()
+          : reconcileSelection(prev, prevSnapshotRef.current, next.releases),
+      );
       prevSnapshotRef.current = selectionSnapshot(next.releases);
     } catch (err) {
       if (err.name === "AbortError" || reqId !== reqIdRef.current) return;
@@ -150,7 +168,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
         setRefreshing(false);
       }
     }
-  }, [most, onAuthExpired]);
+  }, [onAuthExpired]);
 
   useEffect(() => {
     load(false);
@@ -225,11 +243,18 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const filteredLook = look.filter(matchesFilter);
   const filteredReady = ready.filter(matchesFilter);
   const visibleKeys = new Set([...filteredLook, ...filteredReady].map((r) => r.key));
-  const selectedReleases = releases.filter((r) => selected.has(r.key));
-  const hiddenSelectedCount = filterActive
-    ? selectedReleases.filter((r) => !visibleKeys.has(r.key)).length
+  const allowBatch = releases.length > 1;
+  const target = resolveActionTargets(releases, selected, activeKey, { hasInspector: isDesktop });
+  const targetReleases = target.releases;
+  const hiddenSelectedCount = target.mode === "batch" && filterActive
+    ? targetReleases.filter((r) => !visibleKeys.has(r.key)).length
     : 0;
   const activeRelease = releases.find((r) => r.key === activeKey) ?? null;
+
+  const inspectRelease = (key) => {
+    setDockStatus(null);
+    setActiveKey(key);
+  };
 
   const selectReady = () => {
     if (busy) return;
@@ -244,12 +269,12 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   };
 
   const handleAction = async (action) => {
-    if (!data || busy || selectedReleases.length === 0) return;
+    if (!data || busy || targetReleases.length === 0) return;
     setBusy(true);
     setDockStatus({ text: "Preparing passkey request…", bad: false });
     try {
       const { outcomes } = await confirmWithPasskey(
-        { action, page: data.page, releases: selectedReleases.map((r) => r.key) },
+        { action, page: data.page, releases: targetReleases.map((r) => r.key) },
         (text) => setDockStatus({ text, bad: false }),
       );
       setOutcome({ action, outcomes });
@@ -270,7 +295,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
         outcomes={outcome.outcomes}
         onBack={() => {
           setOutcome(null);
-          initializedRef.current = false;
+          setSelected(new Set());
           load(false);
         }}
       />
@@ -403,18 +428,19 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
                 <section class="queue-group">
                   <div class="queue-group-head">
                     <span class="queue-group-title tone-text-warn">Look closely ({filteredLook.length})</span>
-                    <span class="muted xs">Unticked by default</span>
                   </div>
                   <ul class="queue-list">
                     {filteredLook.map((r) => (
                       <QueueItem
                         key={r.key}
                         release={r}
-                        active={r.key === activeKey}
+                        active={isDesktop && r.key === activeKey}
                         checked={selected.has(r.key)}
+                        showCheckbox={allowBatch}
+                        isDesktop={isDesktop}
                         disabled={busy}
                         onToggleCheck={toggleCheck}
-                        onInspect={setActiveKey}
+                        onInspect={inspectRelease}
                         navigate={navigate}
                       />
                     ))}
@@ -426,18 +452,19 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
                 <section class="queue-group">
                   <div class="queue-group-head">
                     <span class="queue-group-title tone-text-ok">Reviewed & calm ({filteredReady.length})</span>
-                    <span class="muted xs">Pre-selected</span>
                   </div>
                   <ul class="queue-list">
                     {filteredReady.map((r) => (
                       <QueueItem
                         key={r.key}
                         release={r}
-                        active={r.key === activeKey}
+                        active={isDesktop && r.key === activeKey}
                         checked={selected.has(r.key)}
+                        showCheckbox={allowBatch}
+                        isDesktop={isDesktop}
                         disabled={busy}
                         onToggleCheck={toggleCheck}
-                        onInspect={setActiveKey}
+                        onInspect={inspectRelease}
                         navigate={navigate}
                       />
                     ))}
@@ -535,8 +562,8 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
 
       {releases.length > 0 && (
         <ActionDock
-          mode="batch"
-          selectedReleases={selectedReleases}
+          mode={target.mode}
+          selectedReleases={targetReleases}
           hiddenSelectedCount={hiddenSelectedCount}
           totalCount={releases.length}
           readyCount={ready.filter((r) => !r.problem).length}

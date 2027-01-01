@@ -239,13 +239,35 @@ export function canBeginStartingPoint({ found, vetted, begun }) {
   return Boolean(found?.base && !begun && vetted?.unknown?.some(({ checksum }) => checksum));
 }
 
-/** Default queue selection: tick calm, non-blocked releases up to `most`. */
+/** Tick calm, non-blocked releases up to `most` (used by "Select ready"). */
 export function initialSelection(releases, most) {
   const selected = new Set();
   for (const r of releases) {
     if (!r.closely && !r.problem && selected.size < most) selected.add(r.key);
   }
   return selected;
+}
+
+/**
+ * Determine which releases the queue action dock acts on:
+ * - When multiple releases are waiting and one or more checkboxes are ticked, act on those checked releases (batch mode).
+ * - When only one release is waiting, act on it directly without requiring a checkbox.
+ * - When multiple releases are waiting with no checkboxes ticked and the inspector pane is visible, act on the currently inspected release.
+ * - On narrow viewports with multiple releases and no checkboxes ticked, wait until the user opens a release or ticks checkboxes.
+ */
+export function resolveActionTargets(releases, selected, activeKey, { hasInspector = true } = {}) {
+  if (releases.length > 1 && selected.size > 0) {
+    const checked = releases.filter((r) => selected.has(r.key));
+    if (checked.length > 0) return { mode: "batch", releases: checked };
+  }
+  if (releases.length === 1) {
+    return { mode: "active", releases: [releases[0]] };
+  }
+  if (hasInspector && activeKey) {
+    const active = releases.find((r) => r.key === activeKey);
+    if (active) return { mode: "active", releases: [active] };
+  }
+  return { mode: "none", releases: [] };
 }
 
 function reviewSignature(release) {

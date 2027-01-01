@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MOST } from "../worker/gate.js";
 import { enrollPage, setupPage, shellPage } from "../worker/pages.js";
 import { wrong } from "../worker/settings.js";
-import { collectWarnings, hasRunningWork, initialSelection, parsePatch, queueSignals, reconcileSelection, selectionSnapshot, v } from "../web/utils.js";
+import { collectWarnings, hasRunningWork, initialSelection, parsePatch, queueSignals, reconcileSelection, resolveActionTargets, selectionSnapshot, v } from "../web/utils.js";
 
 test("server-rendered shells escape untrusted content and use no inline scripts", () => {
   const setup = setupPage({}, wrong({}));
@@ -124,4 +124,32 @@ test("reconcileSelection preserves unchanged selections and unticks newly risky 
   ];
   const kept = reconcileSelection(prevSelected, snapshot, after);
   assert.deepEqual([...kept].sort(), ["already-blocked", "calm-stays-calm"]);
+});
+
+test("resolveActionTargets acts on the active or sole release without checkboxes, and uses checkboxes for batch actions", () => {
+  const one = { key: "a", closely: true };
+  const two = { key: "b", closely: false };
+  const three = { key: "c", closely: false };
+
+  // Sole waiting release: acts directly even with no checkbox ticked, on desktop and mobile.
+  assert.deepEqual(resolveActionTargets([one], new Set(), "a", { hasInspector: true }), { mode: "active", releases: [one] });
+  assert.deepEqual(resolveActionTargets([one], new Set(), "a", { hasInspector: false }), { mode: "active", releases: [one] });
+  assert.deepEqual(resolveActionTargets([one], new Set(["a"]), "a", { hasInspector: true }), { mode: "active", releases: [one] });
+
+  // Multiple waiting releases on desktop, no checkboxes ticked: acts on the currently inspected release.
+  assert.deepEqual(resolveActionTargets([one, two, three], new Set(), "a", { hasInspector: true }), { mode: "active", releases: [one] });
+  assert.deepEqual(resolveActionTargets([one, two, three], new Set(), "b", { hasInspector: true }), { mode: "active", releases: [two] });
+
+  // Multiple waiting releases on mobile, no checkboxes ticked: waits for drill-in or ticks.
+  assert.deepEqual(resolveActionTargets([one, two], new Set(), "a", { hasInspector: false }), { mode: "none", releases: [] });
+
+  // Multiple waiting releases with checkboxes ticked: batch mode acts on the checked releases.
+  assert.deepEqual(resolveActionTargets([one, two, three], new Set(["b", "c"]), "a", { hasInspector: true }), { mode: "batch", releases: [two, three] });
+  assert.deepEqual(resolveActionTargets([one, two, three], new Set(["b"]), "a", { hasInspector: false }), { mode: "batch", releases: [two] });
+
+  // Stale selected key falls back cleanly to active release on desktop.
+  assert.deepEqual(resolveActionTargets([one, two], new Set(["gone"]), "a", { hasInspector: true }), { mode: "active", releases: [one] });
+
+  // Empty queue: no targets.
+  assert.deepEqual(resolveActionTargets([], new Set(), null, { hasInspector: true }), { mode: "none", releases: [] });
 });
