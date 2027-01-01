@@ -300,8 +300,9 @@ export function reconcileQueueState(prev, prevSnapshot, nextReleases, { hasInspe
 
   const hadActiveTarget = hasInspector || prevSnapshot.size === 1;
   const batchCleared = prev.selected.size > 0 && nextSelected.size === 0;
-  const activeLost = prev.selected.size === 0 && hadActiveTarget && Boolean(prev.activeKey) && !hasKey(prev.activeKey);
-  const requirePick = nextReleases.length > 0 && (prev.requirePick || batchCleared || activeLost);
+  const activeChanged = prev.selected.size === 0 && hadActiveTarget && Boolean(prev.activeKey) &&
+    reconcileSelection(new Set([prev.activeKey]), prevSnapshot, nextReleases).size === 0;
+  const requirePick = nextReleases.length > 0 && (prev.requirePick || batchCleared || activeChanged);
   const nextActiveKey = hasKey(prev.activeKey)
     ? prev.activeKey
     : (!requirePick && nextReleases.length === 1 ? nextReleases[0].key : null);

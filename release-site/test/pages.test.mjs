@@ -255,4 +255,43 @@ test("reconcileQueueState never retargets actions when a refresh drops the activ
     }),
     { mode: "none", releases: [] },
   );
+
+  // Unticked active target whose review changes on refresh: keeps activeKey visible in the inspector,
+  // but pauses the dock until the user explicitly re-selects it (same safety rule as checked releases).
+  const activeRunning = mk("a", true, "running", 100);
+  const activeFinished = mk("a", false, "done", 200);
+  const activeState = { initialized: true, activeKey: "a", selected: new Set(), requirePick: false };
+  const afterActiveReviewChanged = reconcileQueueState(
+    activeState,
+    selectionSnapshot([activeRunning, b]),
+    [activeFinished, b],
+    { hasInspector: true },
+  );
+  assert.equal(afterActiveReviewChanged.activeKey, "a");
+  assert.equal(afterActiveReviewChanged.requirePick, true);
+  assert.deepEqual(
+    resolveActionTargets([activeFinished, b], afterActiveReviewChanged.selected, afterActiveReviewChanged.activeKey, {
+      hasInspector: true,
+      requirePick: afterActiveReviewChanged.requirePick,
+    }),
+    { mode: "none", releases: [] },
+  );
+
+  // Same check for a sole waiting release on mobile whose review changes during a poll.
+  const mobileSoleState = { initialized: true, activeKey: "a", selected: new Set(), requirePick: false };
+  const afterMobileReviewChanged = reconcileQueueState(
+    mobileSoleState,
+    selectionSnapshot([activeRunning]),
+    [activeFinished],
+    { hasInspector: false },
+  );
+  assert.equal(afterMobileReviewChanged.activeKey, "a");
+  assert.equal(afterMobileReviewChanged.requirePick, true);
+  assert.deepEqual(
+    resolveActionTargets([activeFinished], afterMobileReviewChanged.selected, afterMobileReviewChanged.activeKey, {
+      hasInspector: false,
+      requirePick: afterMobileReviewChanged.requirePick,
+    }),
+    { mode: "none", releases: [] },
+  );
 });
