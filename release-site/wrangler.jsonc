@@ -7,7 +7,7 @@
   "preview_urls": false,
   // Logs could name private repositories.
   "observability": { "enabled": false },
-  "rules": [{ "type": "Text", "globs": ["**/*.css", "**/*-script.js", "**/build/app.js"], "fallthrough": true }],
+  "rules": [{ "type": "Text", "globs": ["**/*.css", "**/*-script.js"], "fallthrough": true }],
   "durable_objects": { "bindings": [{ "name": "DESK", "class_name": "ReleaseDesk" }] },
   "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ReleaseDesk"] }]
 }

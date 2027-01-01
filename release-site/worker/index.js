@@ -6,7 +6,7 @@
 // - Another page may ask what waits, with a key of its own.
 
 import appCss from "../build/app.css" with { type: "text" };
-import appJs from "../build/app.js" with { type: "text" };
+import appJs from "../build/app-script.js" with { type: "text" };
 import enrollScript from "./enroll-script.js" with { type: "text" };
 import { isCommit } from "./gate.js";
 import { visible } from "./html.js";
