@@ -20,7 +20,7 @@ jobs:
   upgrade-fixup:
     permissions:
       contents: read
-    uses: jdx/workflows/.github/workflows/upgrade-fixup.yml@70c416727cc1ecd495dfc01330b7c7a120ea0e03 # v1.5.0
+    uses: jdx/workflows/.github/workflows/upgrade-fixup.yml@v1
     with:
       task: render
       paths: |

@@ -10,3 +10,9 @@ ignores:
   - rule: concurrency-limits
     file: .github/workflows/changelog.yml
     reason: bots edit a description several times in a row, and every cancelled run would look like a failed check; a run takes seconds
+
+rules:
+  unpinned-uses:
+    policies:
+      # Our own shared workflows follow `v1`, which moves with each release.
+      jdx/workflows: ref-pin
