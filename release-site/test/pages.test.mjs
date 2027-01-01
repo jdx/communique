@@ -3,7 +3,7 @@ import assert from "node:assert/strict";
 import { MOST } from "../worker/gate.js";
 import { enrollPage, setupPage, shellPage } from "../worker/pages.js";
 import { wrong } from "../worker/settings.js";
-import { collectWarnings, hasRunningWork, initialSelection, parsePatch, queueSignals, reconcileSelection, resolveActionTargets, selectionSnapshot, v } from "../web/utils.js";
+import { collectWarnings, hasRunningWork, initialSelection, parsePatch, queueSignals, reconcileQueueState, reconcileSelection, resolveActionTargets, selectionSnapshot, v } from "../web/utils.js";
 
 test("server-rendered shells escape untrusted content and use no inline scripts", () => {
   const setup = setupPage({}, wrong({}));
@@ -150,6 +150,86 @@ test("resolveActionTargets acts on the active or sole release without checkboxes
   // Stale selected key falls back cleanly to active release on desktop.
   assert.deepEqual(resolveActionTargets([one, two], new Set(["gone"]), "a", { hasInspector: true }), { mode: "active", releases: [one] });
 
+  // When requirePick is set after a refresh clears the active or checked target, disable actions even for a single release.
+  assert.deepEqual(resolveActionTargets([one], new Set(), null, { hasInspector: true, requirePick: true }), { mode: "none", releases: [] });
+  assert.deepEqual(resolveActionTargets([one, two], new Set(), "a", { hasInspector: true, requirePick: true }), { mode: "none", releases: [] });
+  assert.deepEqual(resolveActionTargets([one, two], new Set(["b"]), "a", { hasInspector: true, requirePick: true }), { mode: "batch", releases: [two] });
+
   // Empty queue: no targets.
   assert.deepEqual(resolveActionTargets([], new Set(), null, { hasInspector: true }), { mode: "none", releases: [] });
+});
+
+test("reconcileQueueState never retargets actions when a refresh drops the active release or clears batch selection", () => {
+  const mk = (key, closely = false, reviewState = "done", at = 100) => ({
+    key,
+    closely,
+    problem: null,
+    review: { state: reviewState, done: reviewState === "done" ? 1 : 0, runs: 1 },
+    reviews: [{ run: 1, state: reviewState, at }],
+  });
+
+  const a = mk("a", true);
+  const b = mk("b", false);
+  const c = mk("c", false);
+
+  // Initial load picks the topmost (closely-first) release with no checkboxes ticked.
+  const init = reconcileQueueState(
+    { initialized: false, activeKey: null, selected: new Set(), requirePick: false },
+    new Map(),
+    [b, a],
+  );
+  assert.equal(init.initialized, true);
+  assert.equal(init.activeKey, "a");
+  assert.equal(init.selected.size, 0);
+  assert.equal(init.requirePick, false);
+
+  // Refresh drops the inspected release `a`, leaving only `b`: dock must pause rather than retarget `b`.
+  const afterActiveLost = reconcileQueueState(init, selectionSnapshot([b, a]), [b]);
+  assert.equal(afterActiveLost.activeKey, null);
+  assert.equal(afterActiveLost.requirePick, true);
+  assert.deepEqual(
+    resolveActionTargets([b], afterActiveLost.selected, afterActiveLost.activeKey, {
+      hasInspector: true,
+      requirePick: afterActiveLost.requirePick,
+    }),
+    { mode: "none", releases: [] },
+  );
+
+  // A subsequent poll keeps requirePick set rather than auto-selecting `b`.
+  const afterSecondPoll = reconcileQueueState(afterActiveLost, selectionSnapshot([b]), [b]);
+  assert.equal(afterSecondPoll.activeKey, null);
+  assert.equal(afterSecondPoll.requirePick, true);
+
+  // Refresh invalidates every checked batch release (`b`'s review changed): must pause instead of retargeting inspected `a`.
+  const batchState = { initialized: true, activeKey: "a", selected: new Set(["b"]), requirePick: false };
+  const bChanged = mk("b", false, "done", 200);
+  const afterBatchCleared = reconcileQueueState(batchState, selectionSnapshot([a, b, c]), [a, bChanged, c]);
+  assert.equal(afterBatchCleared.selected.size, 0);
+  assert.equal(afterBatchCleared.requirePick, true);
+  assert.deepEqual(
+    resolveActionTargets([a, bChanged, c], afterBatchCleared.selected, afterBatchCleared.activeKey, {
+      hasInspector: true,
+      requirePick: afterBatchCleared.requirePick,
+    }),
+    { mode: "none", releases: [] },
+  );
+
+  // Refresh drops queue from 2 to 1 while `b` was checked: also pauses instead of retargeting remaining `a`.
+  const afterDropToOne = reconcileQueueState(batchState, selectionSnapshot([a, b]), [a]);
+  assert.equal(afterDropToOne.selected.size, 0);
+  assert.equal(afterDropToOne.requirePick, true);
+  assert.deepEqual(
+    resolveActionTargets([a], afterDropToOne.selected, afterDropToOne.activeKey, {
+      hasInspector: true,
+      requirePick: afterDropToOne.requirePick,
+    }),
+    { mode: "none", releases: [] },
+  );
+
+  // Refresh dropping `a` while `b` and `c` are checked keeps batch mode active on `b` and `c`.
+  const batchBC = { initialized: true, activeKey: "a", selected: new Set(["b", "c"]), requirePick: false };
+  const afterUnselectedActiveLost = reconcileQueueState(batchBC, selectionSnapshot([a, b, c]), [b, c]);
+  assert.equal(afterUnselectedActiveLost.activeKey, null);
+  assert.equal(afterUnselectedActiveLost.requirePick, false);
+  assert.deepEqual([...afterUnselectedActiveLost.selected].sort(), ["b", "c"]);
 });

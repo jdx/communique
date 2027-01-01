@@ -11,7 +11,7 @@ import {
   linkToRelease,
   many,
   queueSignals,
-  reconcileSelection,
+  reconcileQueueState,
   relativeTime,
   resolveActionTargets,
   selectionSnapshot,
@@ -97,8 +97,12 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const [refreshing, setRefreshing] = useState(false);
   const [error, setError] = useState(null);
   const [refreshError, setRefreshError] = useState(null);
-  const [activeKey, setActiveKey] = useState(null);
-  const [selected, setSelected] = useState(() => new Set());
+  const [queueState, setQueueState] = useState(() => ({
+    initialized: false,
+    activeKey: null,
+    selected: new Set(),
+    requirePick: false,
+  }));
   const [filterText, setFilterText] = useState("");
   const [filterMode, setFilterMode] = useState("all"); // all | closely | ready | running
   const [repoFilter, setRepoFilter] = useState("");
@@ -146,15 +150,8 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
       setData(next);
       setError(null);
       setRefreshError(null);
-      setActiveKey((current) => {
-        if (current && next.releases.some((r) => r.key === current)) return current;
-        return (next.releases.find((r) => r.closely) ?? next.releases[0])?.key ?? null;
-      });
-      setSelected((prev) =>
-        next.releases.length <= 1
-          ? new Set()
-          : reconcileSelection(prev, prevSnapshotRef.current, next.releases),
-      );
+      const prevSnapshot = prevSnapshotRef.current;
+      setQueueState((prev) => reconcileQueueState(prev, prevSnapshot, next.releases));
       prevSnapshotRef.current = selectionSnapshot(next.releases);
     } catch (err) {
       if (err.name === "AbortError" || reqId !== reqIdRef.current) return;
@@ -216,11 +213,11 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const toggleCheck = (key) => {
     if (busy) return;
     setDockStatus(null);
-    setSelected((prev) => {
-      const next = new Set(prev);
+    setQueueState((prev) => {
+      const next = new Set(prev.selected);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      return next;
+      return { ...prev, selected: next, requirePick: false };
     });
   };
 
@@ -240,11 +237,15 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
       r.about.commit.toLowerCase().startsWith(q);
   };
 
+  const { activeKey, selected, requirePick } = queueState;
   const filteredLook = look.filter(matchesFilter);
   const filteredReady = ready.filter(matchesFilter);
   const visibleKeys = new Set([...filteredLook, ...filteredReady].map((r) => r.key));
   const allowBatch = releases.length > 1;
-  const target = resolveActionTargets(releases, selected, activeKey, { hasInspector: isDesktop });
+  const target = resolveActionTargets(releases, selected, activeKey, {
+    hasInspector: isDesktop,
+    requirePick,
+  });
   const targetReleases = target.releases;
   const hiddenSelectedCount = target.mode === "batch" && filterActive
     ? targetReleases.filter((r) => !visibleKeys.has(r.key)).length
@@ -253,19 +254,23 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
 
   const inspectRelease = (key) => {
     setDockStatus(null);
-    setActiveKey(key);
+    setQueueState((prev) => ({ ...prev, activeKey: key, requirePick: false }));
   };
 
   const selectReady = () => {
     if (busy) return;
     setDockStatus(null);
-    setSelected(initialSelection(ready, most));
+    setQueueState((prev) => ({
+      ...prev,
+      selected: initialSelection(ready, most),
+      requirePick: false,
+    }));
   };
 
   const clearSelection = () => {
     if (busy) return;
     setDockStatus(null);
-    setSelected(new Set());
+    setQueueState((prev) => ({ ...prev, selected: new Set(), requirePick: false }));
   };
 
   const handleAction = async (action) => {
@@ -295,7 +300,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
         outcomes={outcome.outcomes}
         onBack={() => {
           setOutcome(null);
-          setSelected(new Set());
+          setQueueState({ initialized: false, activeKey: null, selected: new Set(), requirePick: false });
           load(false);
         }}
       />
@@ -434,7 +439,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
                       <QueueItem
                         key={r.key}
                         release={r}
-                        active={isDesktop && r.key === activeKey}
+                        active={isDesktop && !requirePick && r.key === activeKey}
                         checked={selected.has(r.key)}
                         showCheckbox={allowBatch}
                         isDesktop={isDesktop}
@@ -458,7 +463,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
                       <QueueItem
                         key={r.key}
                         release={r}
-                        active={isDesktop && r.key === activeKey}
+                        active={isDesktop && !requirePick && r.key === activeKey}
                         checked={selected.has(r.key)}
                         showCheckbox={allowBatch}
                         isDesktop={isDesktop}
@@ -567,6 +572,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
           hiddenSelectedCount={hiddenSelectedCount}
           totalCount={releases.length}
           readyCount={ready.filter((r) => !r.problem).length}
+          requirePick={requirePick}
           most={most}
           busy={busy}
           status={dockStatus}

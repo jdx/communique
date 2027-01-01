@@ -6,6 +6,7 @@ export function ActionDock({
   hiddenSelectedCount = 0,
   totalCount,
   readyCount,
+  requirePick = false,
   most,
   busy,
   status,
@@ -92,7 +93,11 @@ export function ActionDock({
           ) : mode === "none" ? (
             <div class="dock-selection">
               <span class="dock-note">
-                Open a release to confirm, or tick checkboxes for multiple
+                {requirePick
+                  ? totalCount === 1
+                    ? "Queue updated — select the release to act on it"
+                    : "Queue updated — select a release or tick checkboxes to act"
+                  : "Open a release to confirm, or tick checkboxes for multiple"}
               </span>
               {readyCount > 1 && (
                 <span class="dock-quick-links">
