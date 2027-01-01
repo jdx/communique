@@ -2,7 +2,7 @@
 
 communiqué ships pinned GitHub Actions for every stage of a release pipeline — from checking PR changelogs to cutting release branches, running pre-release malware reviews, signing macOS binaries, staging packslips, publishing crates and releases, and merging back.
 
-Each action downloads one exact released communiqué binary and verifies it against GitHub's signed release attestation rather than compiling from source. The actions run on Linux and Apple silicon macOS.
+Actions that run communiqué download one exact released binary and verify it against GitHub's signed release attestation rather than compiling communiqué from source (`release-commit` and `release-crates` don't install communiqué; `release-crates` compiles and packages your crates in a secret-free job). The actions run on Linux and Apple silicon macOS.
 
 ::: tip Crate-only Rust repositories
 If your project only publishes Rust crates, [Shared Workflows](./shared-workflows.md) wire these actions together for you in two short workflow files.
@@ -16,7 +16,7 @@ What each workflow needs depends on which actions you run:
 - **Release branch actions** (`release-start`, `release-commit`, `release-crates`, `release-stage`, `release-publish`, `release-finish`): GitHub permissions or a GitHub App token / PAT (detailed per action below); no LLM keys.
 - **`release-sign`**: Apple Developer ID certificate in a protected environment, plus App Store Connect notary credentials when notarization is enabled (not needed with `notarize: false`; see [Signing for macOS](./signing-macos.md)).
 - **`release-notes`**: LLM provider credentials (`ANTHROPIC_API_KEY` or `OPENAI_API_KEY` as repository/environment secrets, or authenticate Claude without a stored key via [Anthropic workload identity federation](#anthropic-workload-identity-federation)).
-- **`release-review`**: Claude credentials only — `ANTHROPIC_API_KEY`, [Anthropic workload identity federation](#anthropic-workload-identity-federation), or a Claude subscription token (`CLAUDE_CODE_OAUTH_TOKEN`); `OPENAI_API_KEY` is not supported.
+- **`release-review`**: Claude credentials only — `ANTHROPIC_API_KEY`, [Anthropic workload identity federation](#anthropic-workload-identity-federation), or a Claude subscription token (`CLAUDE_CODE_OAUTH_TOKEN`, which also requires setting the action input `claude: subscription` or `claude: api,subscription`, since `claude` defaults to `api`); `OPENAI_API_KEY` is not supported.
 
 ## Actions overview
 
