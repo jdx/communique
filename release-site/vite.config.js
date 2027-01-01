@@ -18,7 +18,7 @@ export default defineConfig({
       input: "web/main.jsx",
       output: {
         format: "es",
-        entryFileNames: "app.js",
+        entryFileNames: "app-script.js",
         assetFileNames: (asset) => (asset.names?.some((name) => name.endsWith(".css")) ? "app.css" : "[name][extname]"),
         codeSplitting: false,
       },
