@@ -226,12 +226,20 @@ test("reconcileQueueState never retargets actions when a refresh drops the activ
     { mode: "none", releases: [] },
   );
 
-  // Refresh dropping `a` while `b` and `c` are checked keeps batch mode active on `b` and `c`.
+  // Refresh dropping `a` while `b` and `c` are checked keeps batch mode active on `b` and `c`,
+  // and marks requirePick so clearing batch selection does not silently target another release.
   const batchBC = { initialized: true, activeKey: "a", selected: new Set(["b", "c"]), requirePick: false };
   const afterUnselectedActiveLost = reconcileQueueState(batchBC, selectionSnapshot([a, b, c]), [b, c]);
   assert.equal(afterUnselectedActiveLost.activeKey, null);
-  assert.equal(afterUnselectedActiveLost.requirePick, false);
+  assert.equal(afterUnselectedActiveLost.requirePick, true);
   assert.deepEqual([...afterUnselectedActiveLost.selected].sort(), ["b", "c"]);
+  assert.deepEqual(
+    resolveActionTargets([b, c], afterUnselectedActiveLost.selected, afterUnselectedActiveLost.activeKey, {
+      hasInspector: true,
+      requirePick: afterUnselectedActiveLost.requirePick,
+    }),
+    { mode: "batch", releases: [b, c] },
+  );
 
   // Mobile: when multiple releases wait with nothing checked, activeKey is hidden and not the dock target;
   // dropping `a` to leave sole release `b` enables `b` directly, while later replacing `b` with `c` pauses.
@@ -287,10 +295,27 @@ test("reconcileQueueState never retargets actions when a refresh drops the activ
   );
   assert.equal(afterMobileReviewChanged.activeKey, "a");
   assert.equal(afterMobileReviewChanged.requirePick, true);
+  // Active release review changes while batch checkboxes are selected: batch stays active on `b`,
+  // and clearing checkboxes afterward pauses the dock instead of re-enabling changed `a`.
+  const batchWhileActiveChanged = reconcileQueueState(
+    { initialized: true, activeKey: "a", selected: new Set(["b"]), requirePick: false },
+    selectionSnapshot([activeRunning, b]),
+    [activeFinished, b],
+    { hasInspector: true },
+  );
+  assert.equal(batchWhileActiveChanged.activeKey, "a");
+  assert.equal(batchWhileActiveChanged.requirePick, true);
   assert.deepEqual(
-    resolveActionTargets([activeFinished], afterMobileReviewChanged.selected, afterMobileReviewChanged.activeKey, {
-      hasInspector: false,
-      requirePick: afterMobileReviewChanged.requirePick,
+    resolveActionTargets([activeFinished, b], batchWhileActiveChanged.selected, batchWhileActiveChanged.activeKey, {
+      hasInspector: true,
+      requirePick: batchWhileActiveChanged.requirePick,
+    }),
+    { mode: "batch", releases: [b] },
+  );
+  assert.deepEqual(
+    resolveActionTargets([activeFinished, b], new Set(), batchWhileActiveChanged.activeKey, {
+      hasInspector: true,
+      requirePick: batchWhileActiveChanged.requirePick,
     }),
     { mode: "none", releases: [] },
   );

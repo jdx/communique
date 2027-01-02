@@ -221,7 +221,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
       const next = new Set(prev.selected);
       if (next.has(key)) next.delete(key);
       else next.add(key);
-      return { ...prev, selected: next, requirePick: false };
+      return { ...prev, selected: next };
     });
   };
 
@@ -268,14 +268,13 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
     setQueueState((prev) => ({
       ...prev,
       selected: initialSelection(ready, most),
-      requirePick: false,
     }));
   };
 
   const clearSelection = () => {
     if (busy) return;
     setDockStatus(null);
-    setQueueState((prev) => ({ ...prev, selected: new Set(), requirePick: false }));
+    setQueueState((prev) => ({ ...prev, selected: new Set() }));
   };
 
   const handleAction = async (action) => {
