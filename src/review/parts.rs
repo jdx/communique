@@ -337,6 +337,33 @@ mod tests {
     }
 
     #[test]
+    fn severity_ignores_case_but_rejects_unknown_values() {
+        let items = [item("a.rs", Group::Code, "a")];
+        let parts = parts(&items);
+        let answer = |severity: &str| {
+            json!({
+                "files": ["F1"],
+                "findings": [
+                    {"file":"F1", "severity":"low", "text":"first", "line":null},
+                    {"file":"F1", "severity":severity, "text":"second", "line":1}
+                ]
+            })
+        };
+        for (input, expected) in [
+            ("High", Severity::High),
+            ("MEDIUM", Severity::Medium),
+            ("lOw", Severity::Low),
+        ] {
+            let outcome = parts[0].outcome(&items, answer(input)).unwrap();
+            assert_eq!(outcome.read, [0]);
+            assert_eq!(outcome.findings.len(), 2);
+            assert_eq!(outcome.findings[1].severity, expected);
+            assert_eq!(json!(expected), input.to_ascii_lowercase());
+        }
+        assert!(parts[0].outcome(&items, answer("urgent")).is_err());
+    }
+
+    #[test]
     fn a_file_is_only_read_with_all_of_its_pieces() {
         let items = [item("a.rs", Group::Code, &"0123456789\n".repeat(20))];
         let piece = |number| Piece {
