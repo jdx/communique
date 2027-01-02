@@ -15,6 +15,7 @@ mod site;
 #[cfg(test)]
 mod tests;
 mod text;
+mod verdict;
 
 use std::path::{Path, PathBuf};
 use std::sync::Mutex;
@@ -34,6 +35,7 @@ use parts::Part;
 use payment::Payment;
 use report::{Finding, Report, State};
 use site::Site;
+use verdict::Verdict;
 
 const DEFAULT_MODEL: &str = "claude-opus-5-6";
 const DEFAULT_MAX_COST: f64 = 10.0;
@@ -518,7 +520,17 @@ async fn review(
     } = Tally::new(&material, &missing);
 
     let failure = failure.into_inner().expect("no panics");
-    let spent = budget.into_inner().expect("no panics").spent;
+    let mut spent = budget.into_inner().expect("no panics").spent;
+    let verdict = match &failure {
+        None => {
+            let left = max_cost - spent;
+            let (verdict, cost) = ask_verdict(&findings, &unread, model, payment, left).await;
+            spent += cost;
+            verdict
+        }
+        // Whatever wasn't read could be the worst of it.
+        Some(_) => None,
+    };
     let mut summary = String::new();
     if let Some(err) = &failure {
         summary.push_str(&format!(
@@ -565,6 +577,7 @@ async fn review(
             State::Done
         },
         summary,
+        verdict,
         findings,
         read,
         unread,
@@ -614,15 +627,66 @@ impl Tally {
     }
 }
 
+/// The light for the whole release, and what it cost. The review is done
+/// without one too, so an error isn't a reason to lose its report.
+async fn ask_verdict(
+    findings: &[Finding],
+    unread: &[String],
+    model: &str,
+    payment: &Payment,
+    left: f64,
+) -> (Option<Verdict>, f64) {
+    let none = |reason: &str| log::warn!("the review has no verdict: {reason}");
+    let text = match marker() {
+        Ok(marker) => verdict::question(findings, unread, &marker),
+        Err(err) => {
+            none(&err.to_string());
+            return (None, 0.0);
+        }
+    };
+    let (_, most) = payment::estimate(model, verdict::SYSTEM.len() + text.len());
+    if most > left {
+        none("over the cost limit");
+        return (None, 0.0);
+    }
+    let question = Question {
+        system: verdict::SYSTEM,
+        text: &text,
+        schema: &verdict::SCHEMA,
+        effort: EFFORT,
+    };
+    let answer = match payment.ask(&question).await {
+        Ok(answer) => answer,
+        Err(err) => {
+            none(&err.to_string());
+            return (None, 0.0);
+        }
+    };
+    let cost = payment::cost(model, &answer.usage);
+    let given = answer.value.map_err(Error::Llm);
+    match given.and_then(|value| verdict::verdict(value, findings, model)) {
+        Ok(verdict) => (Some(verdict), cost),
+        Err(err) => {
+            none(&err.to_string());
+            (None, cost)
+        }
+    }
+}
+
+/// Separates the material from the question. Nobody can know it before.
+fn marker() -> Result<String> {
+    let mut bytes = [0u8; parts::MARKER / 2];
+    getrandom::fill(&mut bytes).map_err(|e| Error::Llm(format!("no random numbers: {e}")))?;
+    Ok(bytes.iter().map(|byte| format!("{byte:02x}")).collect())
+}
+
 async fn ask_part(
     part: &Part<'_>,
     material: &Material,
     overview: &str,
     payment: &Payment,
 ) -> Result<crate::llm::Answer> {
-    let mut bytes = [0u8; parts::MARKER / 2];
-    getrandom::fill(&mut bytes).map_err(|e| Error::Llm(format!("no random numbers: {e}")))?;
-    let marker: String = bytes.iter().map(|byte| format!("{byte:02x}")).collect();
+    let marker = marker()?;
     payment
         .ask(&Question {
             system: parts::SYSTEM,

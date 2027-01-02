@@ -20,8 +20,7 @@ function repository(id, name, { version, last, packages, before, change = {}, ma
       [release]: { ...base, "src/main.rs": "two\n", "src/cache.rs": "new\n", "Cargo.lock": lock(packages), ...change },
       [program]: { ...base, "Cargo.lock": lock(before), ...main },
     },
-    compare: { [`${old}...${release}`]: { commits: [...commits, release], patches: Object.fromEntries(
-      Object.keys(change).map((path) => [path, "@@ -1 +1,2 @@\n-one\n+two\n+three"])) } },
+    compare: { [`${old}...${release}`]: { commits: [...commits, release] } },
     pulls: Object.fromEntries(pulls.map(([number, title]) => [sha(name + number), title ? [{ number, title }] : []])),
     runs: [{ id: id * 100, head_sha: program, environments: ["release"], display_title: "Publish release" }],
     demo: { release, program, version, last, old, packages },
@@ -57,6 +56,23 @@ export function demo() {
   ], jobs: { 270: "in_progress" } };
 }
 
+const notes = `\`widget run\` now says which task failed first, and keeps its cache when the clock goes backwards.
+
+## Added
+
+- **First failure on top** ([#2230](https://github.com/example/widget/pull/2230)): the summary starts with the task that failed first.
+  \`\`\`sh
+  widget run --all
+  \`\`\`
+
+## Fixed
+
+- **The cache keeps its entries** ([#2234](https://github.com/example/widget/pull/2234)): they were lost when the clock went backwards.
+- Files that aren't used anymore are closed.
+
+**Full Changelog**: https://github.com/example/widget/compare/v3.7.2...v3.8.0
+`;
+
 /** What the jobs of these runs have sent. */
 export async function report(site, hub) {
   const [widget, gadget, sprocket] = hub.repositories;
@@ -71,16 +87,17 @@ export async function report(site, hub) {
     await site.test("sql", ["INSERT INTO decisions (confirmation, state, repository, repository_name, sha, name, program, only, reviewed, waits, at) " +
       "VALUES ('', 'confirmed', ?, ?, ?, ?, ?, NULL, 1, '[]', ?)", one.id, one.name, old, last, old, Date.now() - 9 * 24 * 60 * 60 * 1000]);
     await send(one, "/api/v1/releases", { commit, ref: `refs/heads/release/${version}` });
-    await send(one, "/api/v1/reports", { kind: "notes", commit, state: "done", title: `${version}: smaller fixes`,
-      text: "### Fixed\n\n- Say which file couldn't be read\n- Close files that aren't used anymore" });
+    await send(one, "/api/v1/reports", { kind: "notes", commit, state: "done", title: `v${version}: smaller fixes`, text: notes });
   }
   const versions = (all) => Object.entries(all).map(([name, version]) => ({ name, version, checksum: checksum(name, version) }));
   const review = (one, more) => send(one, "/api/v1/reports", { kind: "review", commit: one.demo.release, state: "done",
     summary: "Read all changed files. No sign of malware.", read: ["src/", ".github/", "scripts/"],
     packages: versions(one.demo.packages), ...more });
-  await review(widget, { summary: "Read all changed files. One thing deserves a look.", unread: ["tests/fixtures/archive.bin (not text)"],
+  const model = "claude-haiku-5-5";
+  await review(widget, { summary: "Read all changed files. One thing deserves a look.",
+    verdict: { light: "red", model, text: "The publish script downloads a file and runs it without checking its checksum, next to the key for publishing." }, unread: ["tests/fixtures/archive.bin (not text)"],
     findings: [{ severity: "medium", path: "scripts/publish.sh", line: 12, text: "The script now downloads a file from downloads.example.net and doesn't check its checksum." }], });
-  await review(sprocket);
+  await review(sprocket, { verdict: { light: "green", model, text: "Only an error message changed. Nothing has to be looked up first." } });
   await send(gadget, "/api/v1/reports", { kind: "review", commit: gadget.demo.release, state: "running" });
 }
 

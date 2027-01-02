@@ -2,6 +2,7 @@
 //! the release. `docs/guide/release-site.md` describes the requests.
 
 use std::collections::BTreeSet;
+use std::sync::atomic::{AtomicBool, Ordering};
 use std::time::Duration;
 
 use reqwest::{Method, Url};
@@ -26,6 +27,8 @@ pub struct Site {
     origin: String,
     token_url: Url,
     token: String,
+    /// Whether the site has said that it takes a verdict.
+    takes_verdict: AtomicBool,
 }
 
 /// What the site knows about a commit.
@@ -38,6 +41,9 @@ pub struct Release {
     /// missing in the list is vetted.
     #[serde(default)]
     pub complete: bool,
+    /// Whether a report can have a verdict. Older sites refuse the whole report then.
+    #[serde(default)]
+    verdict: bool,
 }
 
 #[derive(Debug, Deserialize)]
@@ -82,6 +88,7 @@ impl Site {
             origin,
             token_url,
             token,
+            takes_verdict: AtomicBool::new(false),
         })
     }
 
@@ -121,8 +128,10 @@ impl Site {
         let answer = self
             .request(Method::GET, &format!("releases/{commit}"), None)
             .await?;
-        serde_json::from_value(answer)
-            .map_err(|_| Error::Site("it answered something unexpected".into()))
+        let release: Release = serde_json::from_value(answer)
+            .map_err(|_| Error::Site("it answered something unexpected".into()))?;
+        self.takes_verdict.store(release.verdict, Ordering::Relaxed);
+        Ok(release)
     }
 
     /// Says that the review has begun.
@@ -144,7 +153,11 @@ impl Site {
     }
 
     pub async fn send(&self, report: &Report) -> Result<()> {
-        self.report(fit(report, MAX_BODY)?).await
+        let mut report = report.clone();
+        if !self.takes_verdict.load(Ordering::Relaxed) {
+            report.verdict = None;
+        }
+        self.report(fit(&report, MAX_BODY)?).await
     }
 
     async fn report(&self, body: Vec<u8>) -> Result<()> {
@@ -233,6 +246,7 @@ mod tests {
             commit: "1".repeat(40),
             state: State::Done,
             summary: "Read one file.".into(),
+            verdict: None,
             findings: vec![],
             read: vec![],
             unread: vec![],

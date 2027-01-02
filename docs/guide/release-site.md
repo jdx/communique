@@ -13,15 +13,14 @@ otherwise.
 
 For each release that waits, the site shows:
 
-- the repository, version, exact commit and the last release that you confirmed
-- changed workflows and release scripts, first
-- new and updated dependencies from every `Cargo.lock`, and other changed dependency files
-- the pull requests, and commits that came without one
-- release notes and a review, if your workflow sends them
+- **a light**: red, yellow or green, with the reason in a sentence or two. The
+  [review](./review.md#the-verdict) gives it after it has read the changes
+- **a prompt** that you copy into an agent of your choice, which then tells you GO or NO-GO
+- the release notes
 
 You can confirm or reject several at once.
 
-<img src="./release-site.png" alt="The list on a phone, with made-up data. Three releases wait. example/widget 3.8.0 changes a workflow and a release script, has a new dependency, a commit without a pull request and a finding, so it isn't ticked." width="390">
+<img src="./release-site.png" alt="The page of a release on a phone, with made-up data. The light of example/widget 3.8.0 is red, because its publish script runs a download without checking its checksum. Below it are the button that copies the prompt, the release notes, and the buttons to reject and to confirm." width="390">
 
 ## What you need
 
@@ -56,12 +55,35 @@ run and environment, and it still works if the run is repeated. Everybody who ca
 can see the link, but only you can open it. If GitHub doesn't take it, the job waits just the
 same, and you find it on the first page of the site.
 
-A release is only ticked for you if it has a finished review without findings and nothing
-in it stands out. The first release of a repository never is.
-
 **Confirm** is only there for releases with a finished review. For all others, the button
 says **Confirm without review**. The review has to come from the run that waits. If several
 runs wait for the same release, each needs one of its own.
+
+## The light and the prompt
+
+| Light | |
+|-------|---|
+| Red | Don't release this yet |
+| Yellow | Check something first |
+| Green | Nothing has to be checked first |
+| Gray | There is no finished review |
+
+**The light is the opinion of a model, and not a decision.** It changes nothing about what you
+can confirm. If several runs wait for the same release, the worst of their lights counts.
+
+A review from an older version of communiqué has no verdict of its own. Then the worst finding
+counts: high is red, and medium is yellow. It is also yellow if the review skipped changed files, or
+if there are dependencies that nobody has vetted and the review hasn't read. A green verdict
+next to a high finding doesn't count either.
+
+**Copy prompt** copies everything that an agent needs to look into the release: the commits and
+links, what to check, the findings, what the review hasn't read, and what the site itself noticed.
+That is, for example, changed workflows and release scripts, new dependencies, commits without a
+pull request and an earlier release that you never confirmed. **Show prompt** shows it on the page.
+Paste it into an agent that can read the repository.
+
+The prompt quotes findings, file names and release notes, and an attacker can have written some of
+that. It says so to the agent, but use one that can't confirm or publish anything.
 
 ## Set it up
 
@@ -342,6 +364,7 @@ versions:
   "commit": "1111111111111111111111111111111111111111",
   "base": { "name": "1.2.2", "commit": "2222222222222222222222222222222222222222", "kind": "confirmed" },
   "complete": true,
+  "verdict": true,
   "packages": [
     { "name": "left-padding", "version": "0.1.0", "checksum": "<SHA-256 from Cargo.lock>" }
   ]
@@ -379,6 +402,7 @@ versions, and they aren't in this answer either. A review has to look for them i
   "commit": "1111111111111111111111111111111111111111",
   "state": "done",
   "summary": "Read all changed files. One thing deserves a look.",
+  "verdict": { "light": "yellow", "text": "A download isn't checked.", "model": "claude-haiku-5-5" },
   "findings": [
     {
       "severity": "medium",
@@ -399,6 +423,7 @@ versions, and they aren't in this answer either. A review has to look for them i
 |-------|---|
 | `state` | `running`, `done` or `failed`. Send `running` first, so that the page can say so |
 | `text`, `summary` | Required if `state` is `done`. Up to 200,000 characters |
+| `verdict` | Optional: a `light` that is `red`, `yellow` or `green`, and the reason as `text` with up to 2,000 characters. `model` says who gave it. Only send it if the answer about the release has `"verdict": true`, because older sites refuse it |
 | `findings` | Up to 500. `severity` is `high`, `medium` or `low`, and `text` is required |
 | `read`, `unread` | What the review has read, and what it couldn't. Up to 5,000 entries each |
 | `packages` | The dependencies that the review has read. Up to 10,000 |
@@ -419,12 +444,12 @@ For each request, the site checks that:
 4. the run has stated this commit, or runs on it
 
 So a report can't be for another commit than the one that its run publishes. The page only
-shows reports of the runs that wait, and which run, workflow and commit sent each. If another
+counts reports of the runs that wait. If another
 run states the same commit, its reports don't appear there. After your decision, the page
 keeps showing the reports of the runs that waited then.
 
-If several runs wait for one release, one confirmation lets all of them through. So the page
-shows the findings of all their reviews, and a dependency only counts as read if each review has
+If several runs wait for one release, one confirmation lets all of them through. So the prompt
+has the findings of all their reviews, and a dependency only counts as read if each review has
 read it.
 
 A report is still only as honest as its workflow: whoever can change that can also change what
@@ -534,8 +559,8 @@ show reports.
 - **It trusts your Cloudflare account and the App's key.** Whoever can change the Worker,
   its secrets or its Access application can let jobs through.
 - **It can't see what a workflow does.** A changed workflow can state one commit and publish
-  something else. The site shows changed workflows and release scripts first and doesn't
-  tick that release for you, but you have to read them.
+  something else. The prompt names changed workflows and release scripts, but you or your
+  agent have to read them.
 - **Every workflow of your default branch can speak for its own run,** if one of its jobs has
   `id-token: write`. If it also has a job that waits for you, it can say what that run publishes
   and send a review for it. After a confirmation, any such workflow of the same commit can state

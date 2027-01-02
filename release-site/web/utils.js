@@ -2,6 +2,9 @@ import { visible } from "../worker/html.js";
 
 export const v = (text) => (text === null || text === undefined ? "" : visible(String(text)));
 
+/** Text of others on one line, so that it can't look like more than it is. */
+export const line = (text) => v(text).replace(/\s+/g, " ").trim();
+
 export const GITHUB = "https://github.com/";
 
 export const many = (n, one, more = one + "s") => `${n.toLocaleString("en")} ${n === 1 ? one : more}`;
@@ -12,13 +15,11 @@ export const linkToRelease = (key) => "/release?key=" + encodeURIComponent(key);
 
 export const linkToStart = (name) => "/vetted/start/" + name.split("/").map(encodeURIComponent).join("/");
 
-export const ownWorkflow = ({ about }) => about.program === about.commit;
-
-export const splitRepo = (fullName) => {
-  const safe = v(fullName);
-  const slash = safe.indexOf("/");
-  if (slash < 0) return { owner: "", repo: safe };
-  return { owner: safe.slice(0, slash + 1), repo: safe.slice(slash + 1) };
+/** Opens a link inside the app, unless the browser should open it somewhere else. */
+export const follow = (navigate, path) => (event) => {
+  if (event.metaKey || event.ctrlKey || event.shiftKey || event.altKey || event.button !== 0) return;
+  event.preventDefault();
+  navigate(path);
 };
 
 export function formatTime(at) {
@@ -38,282 +39,133 @@ export function relativeTime(at, now = Date.now()) {
   return `${days}d ago`;
 }
 
-const READ_LOCK = new Set(["cargo.lock", "cargo.toml"]);
-export const unlistedDeps = (found) =>
-  (found?.files?.dependencies ?? []).filter(({ path, unlocked }) => unlocked || !READ_LOCK.has(path.toLowerCase().split("/").at(-1)));
-
-export const someList = (items, limit = 6) =>
-  items.slice(0, limit).map(v).join(", ") + (items.length > limit ? ` and ${items.length - limit} more` : "");
-
-export const REVIEW_LABELS = {
-  done: "Reviewed",
-  running: "Review running",
-  failed: "Review failed",
-  stopped: "Review stopped",
-  none: "No review",
-};
-
-export const NOTES_LABELS = {
-  running: "Release notes are being written",
-  failed: "Writing release notes failed",
-  stopped: "The job stopped without sending release notes",
-};
-
 export const VETTED_STATES = {
   reviewed: { label: "Reviewed", tone: "ok" },
   baseline: { label: "Starting point", tone: "neutral" },
   removed: { label: "Taken off", tone: "warn" },
 };
 
-export function reviewStatusText(review) {
-  if (!review) return REVIEW_LABELS.none;
-  if (review.state === "done") {
-    const n = review.findings?.length ?? 0;
-    return n ? `${many(n, "finding")}` : "Clean review";
-  }
-  if (review.done > 0) return `${review.done} of ${review.runs} runs reviewed`;
-  return REVIEW_LABELS[review.state] ?? "No review";
+const LIGHTS = {
+  red: "Don't release this yet",
+  yellow: "Check this first",
+  green: "Looks fine",
+};
+
+const WITHOUT = {
+  running: "The review is still running",
+  failed: "The review failed",
+  stopped: "The review stopped",
+  none: "No review",
+};
+
+/** `claude-haiku-5-5` as "Claude Haiku 5.5". */
+export function modelName(model) {
+  const [, kind, version] = /^claude-([a-z]+)-(\d+(?:-\d{1,2})?)(?:-\d{8})?$/.exec(model ?? "") ?? [];
+  return kind ? `Claude ${kind[0].toUpperCase()}${kind.slice(1)} ${version.replace("-", ".")}` : line(model);
 }
 
-export function reviewTone(review, doubts) {
-  if (!review) return "warn";
-  if (review.state === "failed" || review.state === "stopped") return "bad";
-  if (review.state === "running") return "info";
-  if (review.state !== "done") return "warn";
-  if (review.findings?.some((f) => f.severity === "high")) return "bad";
-  if (review.findings?.length > 0 || review.unread?.length > 0 || (doubts?.unread ?? 0) > 0) return "warn";
-  return "ok";
+/** What the light of a release says: its color, a heading, the reason and where it comes from. */
+export function lightOf({ verdict, review, doubts }) {
+  if (!verdict) {
+    const state = review?.state ?? "none";
+    return {
+      color: state === "running" ? "running" : "none",
+      title: WITHOUT[state] ?? WITHOUT.none,
+      text: review?.runs > 1 && review.done > 0 ? `${review.done} of ${review.runs} waiting runs have a finished review.` : "",
+      source: "",
+    };
+  }
+  const color = Object.hasOwn(LIGHTS, verdict.light) ? verdict.light : "yellow";
+  if (verdict.text) {
+    return { color, title: LIGHTS[color], text: v(verdict.text), source: `${modelName(verdict.model) || "The model"}, after a smoke test of the changes` };
+  }
+  const worst = ["high", "medium", "low"].find((severity) => review.findings.some((one) => one.severity === severity));
+  const found = worst ? `The worst finding of the review is ${worst}.` : "The review found nothing.";
+  const serious = worst === "high" || worst === "medium";
+  const unread = doubts ? doubts.unread : 1;
+  const skipped = review.unread?.length ?? 0;
+  return {
+    color,
+    title: LIGHTS[color],
+    text: serious || color === "green" ? found
+      : unread > 0 ? `The review didn't read ${doubts ? many(unread, "dependency", "dependencies") : "some dependencies"} that nobody has vetted.`
+        : skipped > 0 ? `The review didn't read ${many(skipped, "changed file or folder", "changed files or folders")}.`
+          : found,
+    source: "The light goes by the findings, because this review gave no usable verdict",
+  };
 }
 
 export function hasRunningWork(release) {
   if (!release) return false;
-  if (release.review?.state === "running") return true;
-  if (release.reviews?.some((r) => r.state === "running")) return true;
-  if (release.notes?.some((n) => n.state === "running")) return true;
-  return false;
+  return [release.review, ...(release.reviews ?? []), ...(release.notes ?? [])].some((one) => one?.state === "running");
 }
 
-export function sizeSummary(release) {
-  const { found } = release;
-  if (!found) return "";
-  if (!found.base) return many(found.files.count, "file");
-  const baseLabel = found.base.kind === "confirmed" ? "last confirmed" : "newest published";
-  return `${many(found.commits, "commit")} · ${many(found.pulls.length, "PR")} since ${v(found.base.name)} (${baseLabel})`;
-}
-
-/** Structured list of risk/attention items for a release, with target tab for quick navigation. */
-export function collectWarnings(one) {
-  const { found, about, vetted, problem, earlier, active, doubts, review } = one;
-  if (problem) {
-    return [{ id: "problem", level: "bad", title: "Cannot be confirmed", detail: `${v(problem)}.`, tab: "overview" }];
-  }
-  const items = [];
-  const push = (id, level, title, detail, tab = "overview") => items.push({ id, level, title, detail, tab });
-
+/** What matters about confirming itself, apart from what is in the release. */
+export function notices({ problem, about, active, earlier }) {
+  const found = [];
+  if (problem) found.push({ tone: "bad", text: `This can't be confirmed: ${v(problem)}.` });
+  if (active) found.push({ tone: "ok", text: "You confirmed this release. Its jobs go on by themselves for 24 hours." });
   if (about.only) {
-    push("only", "warn", "Unstated release target",
-      "It isn't known what this run publishes. It can have inputs GitHub doesn't show, so a confirmation only covers this single attempt.", "notes");
+    found.push({ tone: "warn", text: "It isn't known what this run publishes, so confirming only counts for this one attempt." });
   }
-  if (earlier?.state === "rejected") {
-    push("rejected", "warn", "Previously rejected", `You rejected this release on ${formatTime(earlier.at)}.`, "overview");
-  }
+  if (earlier?.state === "rejected") found.push({ tone: "warn", text: `You rejected this release on ${formatTime(earlier.at)}.` });
   if (earlier?.state === "confirmed" && !active) {
-    push("expired", "warn", "Earlier confirmation no longer covers this job",
-      `Your confirmation from ${formatTime(earlier.at)} has expired or does not match this workflow.`, "overview");
+    found.push({ tone: "warn", text: `You confirmed this on ${formatTime(earlier.at)}, but that doesn't cover the jobs that wait now.` });
   }
-  if (found) {
-    if (!found.base) {
-      push("no-base", "warn", "First release in repository", "There is no earlier release to compare with, so every file is treated as new.", "diffs");
-    } else if (found.base.kind !== "confirmed") {
-      push("unconfirmed-base", "warn", "Comparing against unconfirmed release",
-        `You haven't confirmed a release here yet. Changes are shown relative to published ${v(found.base.name)}.`, "diffs");
-    }
-    if (found.base && !found.ahead) {
-      push("not-ahead", "warn", `Not built on top of ${v(found.base.name)}`,
-        "Commits from the previous release may be missing in this branch.", "prs");
-    }
-    const { files, setup, packages } = found;
-    const wfCount = files.workflows.length;
-    const relCount = files.release.length;
-    if (wfCount || relCount) {
-      const parts = [
-        wfCount && many(wfCount, "workflow file"),
-        relCount && many(relCount, "release file"),
-      ].filter(Boolean);
-      push("sensitive-files", "warn", `Changes ${parts.join(" and ")}`,
-        [...files.workflows, ...files.release].map((f) => v(f.path)).slice(0, 6).join(", "), "diffs");
-    }
-    if (setup?.files.length) {
-      push("setup-files", "warn",
-        `Workflow commit changed ${many(setup.files.length, "file")}`,
-        `Runs from ${ownWorkflow({ about }) ? "the release commit" : "another commit"}: ${someList(setup.files.map((f) => f.path))}`, "diffs");
-    }
-    if (packages.added.length) {
-      push("new-deps", "warn", `${many(packages.added.length, "new dependency", "new dependencies")}`,
-        someList(packages.added.map((p) => p.name)), "deps");
-    }
-    const moved = packages.updated.filter((p) => p.moved);
-    if (moved.length) {
-      push("moved-deps", "bad", "Dependencies changed source or checksum",
-        someList(moved.map((p) => p.name)), "deps");
-    }
-    const more = unlistedDeps(found);
-    if (more.length) {
-      push("unlisted-deps", "warn", "Other dependency files changed",
-        `May change dependencies not parsed from Cargo.lock: ${someList(more.map((f) => f.path))}`, "diffs");
-    }
-    if (doubts?.calls?.length) {
-      push("moving-calls", "warn", "Unpinned reusable workflow calls",
-        `Calls ${someList(doubts.calls)} by branch or tag instead of a commit SHA.`, "notes");
-    }
-    const removed = (vetted?.unknown ?? []).filter((p) => p.removed);
-    if (removed.length) {
-      push("removed-vetted", "bad", "Contains previously removed vetted versions",
-        removed.map((p) => `${v(p.name)} ${v(p.version)}`).join(", "), "deps");
-    }
-    if (found.without.length) {
-      push("without-pr", "warn", `${many(found.without.length, "commit")} without a merged PR`,
-        "Commits pushed directly or from unmerged history are included in this release.", "prs");
-    }
-    found.gaps.forEach((gap, i) => {
-      push(`gap-${i}`, "warn", "Incomplete comparison", v(gap), "overview");
-    });
-  }
-  if (review && review.state !== "done") {
-    const level = review.state === "failed" || review.state === "stopped" ? "bad" : review.state === "running" ? "info" : "warn";
-    push("review-state", level, reviewStatusText(review),
-      review.findings?.length ? `${many(review.findings.length, "finding")} reported so far.` : "A complete review from every waiting run is needed before standard confirmation.", "review");
-  } else if (review) {
-    if (review.findings?.length) {
-      const high = review.findings.some((f) => f.severity === "high");
-      push("review-findings", high ? "bad" : "warn", `Review reported ${many(review.findings.length, "finding")}`,
-        "Inspect findings in the Review tab before confirming.", "review");
-    }
-    const missing = [
-      review.unread?.length && many(review.unread.length, "file or folder", "files or folders"),
-      doubts?.unread && many(doubts.unread, "unvetted dependency", "unvetted dependencies"),
-    ].filter(Boolean);
-    if (missing.length) {
-      push("review-unread", "warn", `Review skipped ${missing.join(" and ")}`,
-        "Some changed files or unvetted crates were not read by the review.", "review");
-    }
-  }
+  return found;
+}
+
+const READ_LOCK = new Set(["cargo.lock", "cargo.toml"]);
+const unlisted = (found) => found.files.dependencies
+  .filter(({ path, unlocked }) => unlocked || !READ_LOCK.has(path.toLowerCase().split("/").at(-1)));
+
+const MOST_NAMED = 60;
+const names = (items) => items.slice(0, MOST_NAMED).map(line).join(", ") +
+  (items.length > MOST_NAMED ? ` and ${items.length - MOST_NAMED} more` : "");
+
+/** What the site itself finds unusual about a release. It goes by file names, commits and lock files. */
+export function siteChecks({ found, doubts, vetted, problem }) {
+  if (!found) return [{ title: "The site couldn't read this release, so it checked nothing", detail: line(problem) }];
+  const { files, setup, packages, base } = found;
+  const items = [];
+  const check = (any, title, detail = "") => any && items.push({ title, detail });
+
+  check(!base, "There is no earlier release", "Every file is new.");
+  check(base && base.kind !== "confirmed", "The release it is compared with was never confirmed",
+    "It is only known from its tag, which somebody could have moved in order to hide changes.");
+  check(base && !found.ahead, "It isn't built on top of the release before it", "Commits of that release may be missing.");
+  check(files.workflows.length, `Changes ${many(files.workflows.length, "workflow file")}`, names(files.workflows.map(({ path }) => path)));
+  check(files.release.length, `Changes ${many(files.release.length, "file")} for releases`, names(files.release.map(({ path }) => path)));
+  check(setup?.files.length, `${many(setup?.files.length ?? 0, "file")} changed where the workflow comes from`,
+    names((setup?.files ?? []).map(({ path }) => path)));
+  check(packages.added.length, many(packages.added.length, "new dependency", "new dependencies"),
+    names(packages.added.map(({ name, version }) => `${name} ${version}`)));
+  const moved = packages.updated.filter((one) => one.moved);
+  check(moved.length, "Dependencies come from another source, or have another checksum", names(moved.map(({ name }) => name)));
+  check(unlisted(found).length, "Other files that can bring dependencies changed", names(unlisted(found).map(({ path }) => path)));
+  const removed = (vetted?.unknown ?? []).filter((one) => one.removed);
+  check(removed.length, "Has versions that were taken off the vetted list", names(removed.map(({ name, version }) => `${name} ${version}`)));
+  check(doubts?.calls?.length, "Calls workflows by a branch or a tag", names(doubts?.calls ?? []));
+  check(found.without.length, `${many(found.without.length, "commit")} without a merged pull request`, names(found.without));
+  for (const gap of found.gaps) check(true, "The comparison is incomplete", line(gap));
   return items;
 }
 
-/** Compact badges for the sidebar queue item. */
-export function queueSignals(one) {
-  const pills = [];
-  if (one.problem) {
-    pills.push({ label: "Blocked", tone: "bad" });
-    return pills;
-  }
-  const { found, review, doubts, about, vetted } = one;
-  if (review.state === "running") pills.push({ label: "Reviewing…", tone: "info" });
-  else if (review.state === "failed" || review.state === "stopped") pills.push({ label: REVIEW_LABELS[review.state], tone: "bad" });
-  else if (review.state !== "done") pills.push({ label: reviewStatusText(review), tone: "warn" });
-  else if (review.findings.length > 0) {
-    const high = review.findings.some((f) => f.severity === "high");
-    pills.push({ label: many(review.findings.length, "finding"), tone: high ? "bad" : "warn" });
-  } else if (review.unread.length > 0 || (doubts?.unread ?? 0) > 0) {
-    pills.push({ label: "Partial review", tone: "warn" });
-  } else {
-    pills.push({ label: "Reviewed", tone: "ok" });
-  }
-
-  if (about.only) pills.push({ label: "Unstated", tone: "warn" });
-  if (found) {
-    const sensitive = found.files.workflows.length + found.files.release.length + (found.setup?.files.length ?? 0);
-    if (sensitive > 0) pills.push({ label: sensitive === 1 ? "Workflow/script" : `${sensitive} CI/release files`, tone: "warn" });
-    if (found.packages.added.length > 0) pills.push({ label: `+${found.packages.added.length} dep${found.packages.added.length === 1 ? "" : "s"}`, tone: "warn" });
-    if (found.packages.updated.some((p) => p.moved)) pills.push({ label: "Source changed", tone: "bad" });
-    if ((vetted?.unknown ?? []).some((p) => p.removed)) pills.push({ label: "Removed crate", tone: "bad" });
-    if (found.without.length > 0) pills.push({ label: `${found.without.length} no-PR`, tone: "warn" });
-    if (doubts?.calls?.length > 0) pills.push({ label: "Unpinned call", tone: "warn" });
-    if (!found.base || found.base.kind !== "confirmed") pills.push({ label: !found.base ? "First release" : "Unconfirmed base", tone: "neutral" });
-  }
-  return pills;
+/** Dependencies that are neither on the vetted list nor read by the review. */
+export function unreadPackages({ vetted, review }) {
+  const id = ({ name, version, checksum }) => JSON.stringify([name, version, checksum]);
+  const read = new Set((review?.packages ?? []).map(id));
+  return (vetted?.unknown ?? []).filter((one) => !read.has(id(one)));
 }
 
 export function canBeginStartingPoint({ found, vetted, begun }) {
   return Boolean(found?.base && !begun && vetted?.unknown?.some(({ checksum }) => checksum));
 }
 
-/** Tick calm, non-blocked releases up to `most` (used by "Select ready"). */
-export function initialSelection(releases, most) {
-  const selected = new Set();
-  for (const r of releases) {
-    if (!r.closely && !r.problem && selected.size < most) selected.add(r.key);
-  }
-  return selected;
-}
+const RANK = { red: 0, yellow: 1, none: 2, running: 3, green: 4 };
 
-/**
- * Determine which releases the queue action dock acts on:
- * - When multiple releases are waiting and one or more checkboxes are ticked, act on those checked releases (batch mode).
- * - When a refresh cleared the active release or batch selection (`requirePick`), disable actions until the user picks again.
- * - When only one release is waiting, act on it directly without requiring a checkbox.
- * - When multiple releases are waiting with no checkboxes ticked and the inspector pane is visible, act on the currently inspected release.
- * - On narrow viewports with multiple releases and no checkboxes ticked, wait until the user opens a release or ticks checkboxes.
- */
-export function resolveActionTargets(releases, selected, activeKey, { hasInspector = true, requirePick = false } = {}) {
-  if (releases.length > 1 && selected.size > 0) {
-    const checked = releases.filter((r) => selected.has(r.key));
-    if (checked.length > 0) return { mode: "batch", releases: checked };
-  }
-  if (requirePick) {
-    return { mode: "none", releases: [] };
-  }
-  if (releases.length === 1) {
-    return { mode: "active", releases: [releases[0]] };
-  }
-  if (hasInspector && activeKey) {
-    const active = releases.find((r) => r.key === activeKey);
-    if (active) return { mode: "active", releases: [active] };
-  }
-  return { mode: "none", releases: [] };
-}
-
-/**
- * Reconcile active release and checkbox selection after a queue load or refresh:
- * - On the first non-empty load (or after returning from an outcome), open the topmost release with no checkboxes ticked.
- * - On subsequent refreshes, never silently retarget Confirm/Reject onto another release:
- *   - If all previously checked releases are dropped (or the queue drops to <= 1 release while batch items were checked), clear `selected` and set `requirePick = true`.
- *   - If the previously inspected release disappears while nothing is checked, clear `activeKey` and set `requirePick = true`.
- *   - While `requirePick` is true, keep actions paused across further refreshes until the user explicitly inspects or ticks a release.
- */
-export function reconcileQueueState(prev, prevSnapshot, nextReleases, { hasInspector = true } = {}) {
-  if (!prev.initialized) {
-    const first = (nextReleases.find((r) => r.closely) ?? nextReleases[0])?.key ?? null;
-    return {
-      initialized: nextReleases.length > 0,
-      activeKey: first,
-      selected: new Set(),
-      requirePick: false,
-    };
-  }
-
-  const hasKey = (key) => Boolean(key) && nextReleases.some((r) => r.key === key);
-  const nextSelected = nextReleases.length <= 1
-    ? new Set()
-    : reconcileSelection(prev.selected, prevSnapshot, nextReleases);
-
-  const hadActiveTarget = hasInspector || prevSnapshot.size === 1;
-  const batchCleared = prev.selected.size > 0 && nextSelected.size === 0;
-  const activeChanged = hadActiveTarget && Boolean(prev.activeKey) &&
-    reconcileSelection(new Set([prev.activeKey]), prevSnapshot, nextReleases).size === 0;
-  const requirePick = nextReleases.length > 0 && (prev.requirePick || batchCleared || activeChanged);
-  const nextActiveKey = hasKey(prev.activeKey)
-    ? prev.activeKey
-    : (!requirePick && nextReleases.length === 1 ? nextReleases[0].key : null);
-
-  return {
-    initialized: nextReleases.length > 0,
-    activeKey: nextActiveKey,
-    selected: nextSelected,
-    requirePick,
-  };
-}
+/** What needs the owner most comes first. */
+export const byLight = (releases) => [...releases].sort((a, b) => RANK[lightOf(a).color] - RANK[lightOf(b).color]);
 
 function reviewSignature(release) {
   return JSON.stringify({
@@ -339,7 +191,7 @@ export function selectionSnapshot(releases) {
  * Reconcile user selections after a queue refresh:
  * - Drops releases that are no longer waiting.
  * - Unticks a release if it newly became risky (`closely`) or blocked (`problem`).
- * - Unticks a release if its review state or reports changed (so new findings must be re-reviewed).
+ * - Unticks a release if its review state or reports changed (so the new light has to be seen first).
  * - Preserves unchanged selections on releases that were already risky or blocked (e.g. ticked for rejection).
  */
 export function reconcileSelection(prevSelected, prevSnapshot, nextReleases) {
@@ -357,29 +209,4 @@ export function reconcileSelection(prevSelected, prevSnapshot, nextReleases) {
     kept.add(key);
   }
   return kept;
-}
-
-/** Parse a unified diff patch into structured lines with old/new line numbers. */
-export function parsePatch(patch) {
-  const lines = v(patch).split("\n");
-  const out = [];
-  let oldLine = 0;
-  let newLine = 0;
-  for (const raw of lines) {
-    const hunk = /^@@ -(\d+)(?:,\d+)? \+(\d+)(?:,\d+)? @@/.exec(raw);
-    if (hunk) {
-      oldLine = Number(hunk[1]);
-      newLine = Number(hunk[2]);
-      out.push({ kind: "hunk", oldNum: "", newNum: "", text: raw });
-    } else if (raw.startsWith("+")) {
-      out.push({ kind: "add", oldNum: "", newNum: newLine++, text: raw });
-    } else if (raw.startsWith("-")) {
-      out.push({ kind: "del", oldNum: oldLine++, newNum: "", text: raw });
-    } else if (raw.startsWith("\\")) {
-      out.push({ kind: "meta", oldNum: "", newNum: "", text: raw });
-    } else {
-      out.push({ kind: "ctx", oldNum: oldLine ? oldLine++ : "", newNum: newLine ? newLine++ : "", text: raw });
-    }
-  }
-  return out;
 }

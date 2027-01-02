@@ -6,6 +6,7 @@
     "build": "vite build"
   },
   "dependencies": {
+    "marked": "^18.4.0",
     "preact": "^11.3.0"
   },
   "devDependencies": {

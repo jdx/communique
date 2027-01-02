@@ -54,6 +54,10 @@ export function statement(body) {
   }, "the body");
 }
 
+const LIGHTS = ["red", "yellow", "green"];
+const verdict = (value, what) => value === undefined ? null :
+  read(value, { light: one(...LIGHTS), text: text(2000, true), model: text(200) }, what);
+
 const STATE = one("running", "done", "failed");
 
 export function report(body) {
@@ -61,7 +65,7 @@ export function report(body) {
   const found = kind === "notes" ? read(body, {
     kind: () => kind, commit, state: STATE, title: text(500), text: text(MAX_TEXT),
   }, "the body") : read(body, {
-    kind: () => kind, commit, state: STATE, summary: text(MAX_TEXT),
+    kind: () => kind, commit, state: STATE, summary: text(MAX_TEXT), verdict,
     findings: many(500, {
       severity: one("high", "medium", "low"), text: text(10_000, true), path: text(1000), line,
     }),
@@ -93,4 +97,25 @@ export function together(reviews) {
     unread: [...new Set(done.flatMap(({ unread }) => unread))],
     packages: (first ?? []).filter((one) => others.every((packages) => packages.has(packageId(one)))),
   };
+}
+
+/**
+ * What a review says. Its findings count if it came without a verdict, such as from an older version
+ * of communiqué, or if it says green next to a high finding.
+ */
+function light({ findings, verdict, unread: skipped }, unread) {
+  const has = (severity) => findings.some((one) => one.severity === severity);
+  if (verdict && !(verdict.light === "green" && has("high"))) return verdict;
+  // Nobody has looked at some files or dependencies, so this can't be green.
+  return { light: has("high") ? "red" : has("medium") || unread > 0 || skipped.length > 0 ? "yellow" : "green", text: null, model: null };
+}
+
+/**
+ * The light of a release, or null until every waiting run has a finished review. The worst one
+ * counts. `unread` is how many dependencies are neither vetted nor read.
+ */
+export function overall(reviews, unread) {
+  if (together(reviews).state !== "done") return null;
+  return reviews.map((one) => light(one, unread))
+    .sort((a, b) => LIGHTS.indexOf(a.light) - LIGHTS.indexOf(b.light))[0];
 }

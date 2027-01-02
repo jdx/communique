@@ -1,6 +1,7 @@
 // The real Worker and its database, with a software passkey. Only GitHub is made up.
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { addressOf, parsed, plain } from "../web/markdown.js";
 import { DAY } from "../worker/gate.js";
 import { LAST, M, M2, OTHER, R, checksum, example, review, statement } from "./data.mjs";
 import { credential, enroll, origin, serve, statusKey } from "./site.mjs";
@@ -28,6 +29,15 @@ const state = (change, body = statement) => site.job("/api/v1/releases", body, c
 const confirmed = (id = 1, name = "example/widget", sha = LAST, version = "1.2.2") => site.test("sql", ["INSERT INTO decisions " +
   "(confirmation, state, repository, repository_name, sha, name, program, only, reviewed, waits, at) VALUES ('', 'confirmed', ?, ?, ?, ?, ?, NULL, 1, '[]', ?)",
 id, name, sha, version, M, Date.now() - 2 * DAY]);
+
+test("release notes are read without trusting them", () => {
+  assert.equal(addressOf("https://example.org/?x=1&amp;y=2&#38;z=3"), "https://example.org/?x=1&y=2&z=3");
+  for (const href of ["javascript:alert(1)", "java&#115;cript:alert(1)", "data:text/html,x", "/release"]) assert.equal(addressOf(href), null, href);
+  assert.equal(plain("a &amp; b &#8238;c &#x202e;d &#0;"), "a & b \u27e8U+202E\u27e9c \u27e8U+202E\u27e9d &#0;");
+  assert.equal(parsed("# Notes\n\n- one\n  - two").length, 3);
+  assert.equal(parsed("| a | b |\n|---|---|\n| `x` | **y** |\n\n- [x] done\n\n> quote").length, 5);
+  for (const text of [">".repeat(5000) + "a", ">".repeat(60) + "a"]) assert.equal(parsed(text), null);
+});
 
 test("a job waits until its release is confirmed", async () => {
   assert.equal((await state()).status, 201);
@@ -264,6 +274,8 @@ test("only a calm release with a complete review is ticked", async () => {
     assert.equal(is, false);
     check(one);
   }
+  const verdict = { light: "yellow", text: "Look at the script.", model: "claude-haiku-5-5" };
+  assert.deepEqual((await ticked({ verdict }))[1].verdict, verdict);
   await ticked();
   await site.hub((hub) => { hub.repositories[0].runs[0].referenced_workflows = [
     { path: "example/widget/.github/workflows/publish.yml@refs/heads/main", sha: M },
@@ -365,23 +377,6 @@ test("a tag with hidden characters can be rejected", async () => {
   const { status, outcomes } = await site.decide("reject", { shown });
   assert.equal(status, 200);
   assert.equal(outcomes[0].name, "1.2.3⟨U+200B⟩");
-});
-
-// The second one is only too long in bytes.
-for (const [kind, patch] of [["long", "+".repeat(19_000)], ["wide", "字".repeat(10_000)]]) test(`${kind} changes that are too long are left out, and the packages stay`, async () => {
-  await state();
-  await site.hub((hub) => {
-    const [widget] = hub.repositories;
-    const many = Object.fromEntries(Array.from({ length: 120 }, (_, i) => [`.github/workflows/${i}.yml`, `${i}`]));
-    Object.assign(widget.trees[R], many);
-    widget.compare[`${LAST}...${R}`].patches = Object.fromEntries(Object.keys(many).map((path) => [path, patch]));
-  });
-  await site.job("/api/v1/reports", review());
-  assert.equal((await site.decide("confirm")).status, 200);
-  assert.equal((await site.test("sql", ["SELECT * FROM vetted"])).length, 1);
-  // The local database would take more than the 2 MB of the real one.
-  const [{ size }] = await site.test("sql", ["SELECT MAX(LENGTH(CAST(text AS BLOB))) AS size FROM details"]);
-  assert.ok(size < 2_000_000, `${size} bytes`);
 });
 
 test("a review has to be finished for a confirmation with one", async () => {
@@ -597,6 +592,7 @@ test("if several runs wait for a release, each needs a review of its own", async
   assert.ok(shown.releases[0].reviewed && !shown.releases[0].ticked);
   assert.equal(shown.releases[0].review.findings.length, 1);
   assert.equal(shown.releases[0].doubts.unread, 1);
+  assert.equal(shown.releases[0].verdict.light, "red");
   const detail = await detailOf(shown.releases[0].key);
   assert.deepEqual(detail.reviews.map((r) => r.from.run), [7, 8]);
   assert.equal(detail.reviews[1].findings[0].text, "Look here");
@@ -803,7 +799,7 @@ test("a confirmed review puts versions on the list, and the next one skips them"
   await state();
   const before = await site.job(`/api/v1/releases/${R}`);
   assert.deepEqual(before, { status: 200, name: "1.2.3", commit: R, base: { name: "1.2.2", commit: LAST, kind: "published" },
-    complete: true, packages: [{ name: "alpha", version: "1.1.0", checksum: checksum("alpha", "1.1.0") }] });
+    complete: true, verdict: true, packages: [{ name: "alpha", version: "1.1.0", checksum: checksum("alpha", "1.1.0") }] });
   assert.equal((await site.job(`/api/v1/releases/${OTHER}`)).status, 403);
   // A version that isn't in the release doesn't get on the list, whatever the report says.
   const more = [{ name: "evil", version: "6.6.6", checksum: "0".repeat(64) }, { name: "alpha", version: "1.1.0", checksum: "f".repeat(64) }];

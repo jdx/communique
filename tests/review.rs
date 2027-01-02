@@ -171,8 +171,20 @@ fn respond(value: Value, stop_reason: &str) -> ResponseTemplate {
     }))
 }
 
+/// The question about everything together, which comes last.
+fn is_last(prompt: &str) -> bool {
+    prompt.ends_with("Which light does this release get?")
+}
+
 /// Has read everything, and finds something in the first file.
 fn answer(_: usize, prompt: &str) -> ResponseTemplate {
+    if is_last(prompt) {
+        assert!(prompt.contains(SECRET));
+        return respond(
+            json!({ "light": "red", "text": format!("It {SECRET}.") }),
+            "end_turn",
+        );
+    }
     let labels: Vec<&str> = prompt
         .lines()
         .filter_map(|line| line.strip_prefix("--- ")?.split(' ').nth(1))
@@ -206,6 +218,10 @@ async fn the_report_has_the_findings_and_the_terminal_does_not() {
     assert_eq!(report["unread"], json!(["archive.bin (not text)"]));
     assert_eq!(report["findings"][0]["path"], "scripts/publish");
     assert_eq!(report["findings"][1]["text"], SECRET);
+    assert_eq!(
+        report["verdict"],
+        json!({ "light": "red", "text": format!("It {SECRET}."), "model": "claude-sonnet-5-6" })
+    );
     let summary = report["summary"].as_str().unwrap();
     assert!(
         summary.contains("claude-sonnet-5-6, paid with the Claude API"),
@@ -219,7 +235,7 @@ async fn the_model_gets_text_and_no_tools() {
     let setup = Setup::new(answer).await;
     setup.review("api", &[]).await;
     let requests = setup.requests().await;
-    assert_eq!(requests.len(), 2);
+    assert_eq!(requests.len(), 3);
     let markers: Vec<String> = requests
         .iter()
         .map(|request| {
@@ -230,6 +246,26 @@ async fn the_model_gets_text_and_no_tools() {
         })
         .collect();
     assert_ne!(markers[0], markers[1]);
+    assert_ne!(markers[1], markers[2]);
+}
+
+#[tokio::test]
+async fn a_review_without_a_verdict_is_still_done() {
+    for broken in ["error", "refusal", "form"] {
+        let setup = Setup::new(move |count, prompt| match broken {
+            _ if !is_last(prompt) => answer(count, prompt),
+            "error" => api_error(401, "invalid x-api-key"),
+            "refusal" => respond(json!({}), "refusal"),
+            _ => respond(json!({ "light": "blue", "text": SECRET }), "end_turn"),
+        })
+        .await;
+        let (output, report) = setup.review("api", &[]).await;
+        assert!(output.status.success(), "{}", shown(&output));
+        assert!(shown(&output).contains("the review has no verdict"));
+        assert_eq!(report["state"], "done");
+        assert_eq!(report["findings"].as_array().unwrap().len(), 2);
+        assert_eq!(report.get("verdict"), None);
+    }
 }
 
 #[tokio::test]
@@ -499,7 +535,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
     let base = String::from_utf8(base.stdout).unwrap().trim().to_string();
     // Is there when a review starts and gone when it ends.
     let folder = setup.repo().join("lost");
-    let run = async |base: String, kind: &str, args: &[&str]| {
+    let run = async |base: String, kind: &str, takes_verdict: bool, args: &[&str]| {
         let site = MockServer::start().await;
         Mock::given(path("/token"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({ "value": "job" })))
@@ -508,7 +544,7 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         Mock::given(method("GET"))
             .respond_with(ResponseTemplate::new(200).set_body_json(json!({
                 "name": "2", "commit": "x", "packages": [],
-                "base": { "name": "1", "commit": base, "kind": kind },
+                "base": { "name": "1", "commit": base, "kind": kind }, "verdict": takes_verdict,
             })))
             .mount(&site)
             .await;
@@ -547,13 +583,14 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
         (output, reports)
     };
 
-    let (output, reports) = run(base.clone(), "confirmed", &[]).await;
+    let (output, reports) = run(base.clone(), "confirmed", true, &[]).await;
     assert!(output.status.success(), "{}", shown(&output));
     assert!(shown(&output).contains("The report is on the release site"));
     assert_eq!(reports.len(), 2);
     assert_eq!(reports[0]["state"], "running");
     assert_eq!(reports[1]["state"], "done");
     assert_eq!(reports[1]["findings"][0]["text"], SECRET);
+    assert_eq!(reports[1]["verdict"]["light"], "red");
     assert_eq!(
         reports[1]["read"],
         json!(["scripts/publish", "src/main.rs"])
@@ -566,23 +603,25 @@ async fn the_site_says_where_to_start_and_gets_the_report() {
     };
     assert!(!warns(&reports[1]));
 
-    let (_, reports) = run(base.clone(), "published", &[]).await;
+    let (_, reports) = run(base.clone(), "published", false, &[]).await;
     assert!(warns(&reports[1]));
+    // An older site would refuse all of it.
+    assert_eq!(reports[1].get("verdict"), None);
 
     // The site gets the report, even if the file can't be written.
     std::fs::create_dir(&folder).unwrap();
     let args = ["--output", "lost/report.json"];
-    let (output, reports) = run(base.clone(), "confirmed", &args).await;
+    let (output, reports) = run(base.clone(), "confirmed", true, &args).await;
     assert!(!output.status.success());
     assert_eq!(reports[1]["state"], "done");
     assert!(shown(&output).contains("could not write lost/report.json"));
 
-    let (output, reports) = run(base, "confirmed", &["--dry-run"]).await;
+    let (output, reports) = run(base, "confirmed", true, &["--dry-run"]).await;
     assert!(shown(&output).contains("since 1\n"), "{}", shown(&output));
     assert!(shown(&output).contains("Would read 2 files"));
     assert!(reports.is_empty());
 
-    let (output, reports) = run("1".repeat(40), "confirmed", &[]).await;
+    let (output, reports) = run("1".repeat(40), "confirmed", true, &[]).await;
     assert!(!output.status.success());
     assert_eq!(reports[1]["state"], "failed");
     let summary = reports[1]["summary"].as_str().unwrap();

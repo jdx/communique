@@ -43,14 +43,7 @@ export function App({ config }) {
   const [route, setRoute] = useState(() => parseRoute(location.pathname, location.search));
   const [theme, setTheme] = useState(initialTheme);
   const [authBanner, setAuthBanner] = useState(false);
-  const [topBar, setTopBar] = useState({
-    waitingCount: null,
-    polling: false,
-    pollPaused: false,
-    onTogglePoll: null,
-    loading: false,
-    onRefresh: null,
-  });
+  const [topBar, setTopBar] = useState({ waitingCount: null, loading: false, onRefresh: null });
 
   useEffect(() => {
     document.documentElement.dataset.theme = theme;
@@ -88,10 +81,6 @@ export function App({ config }) {
     setTimeout(() => location.reload(), 600);
   }, []);
 
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  }, []);
-
   return (
     <div class="app-shell">
       <TopBar
@@ -99,18 +88,15 @@ export function App({ config }) {
         navigate={navigate}
         backUrl={config.backUrl}
         waitingCount={topBar.waitingCount}
-        polling={topBar.polling}
-        pollPaused={topBar.pollPaused}
-        onTogglePoll={topBar.onTogglePoll}
         loading={topBar.loading}
         onRefresh={topBar.onRefresh}
         theme={theme}
-        onToggleTheme={toggleTheme}
+        onToggleTheme={() => setTheme((now) => (now === "dark" ? "light" : "dark"))}
       />
 
       {authBanner && (
         <div class="auth-banner" role="alert">
-          Session expired — reloading to re-authenticate with Cloudflare Access…
+          You were signed out. Loading the page again…
         </div>
       )}
 

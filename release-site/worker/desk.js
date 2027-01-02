@@ -13,7 +13,7 @@ import { sameRun } from "./oidc.js";
 import { Problem, must } from "./problem.js";
 import { mailAbout } from "./mail.js";
 import { closely, details, lockedAt, published } from "./release.js";
-import { packageId, report as readReport, statement, together } from "./reports.js";
+import { overall, packageId, report as readReport, statement, together } from "./reports.js";
 import { environments, mails } from "./settings.js";
 
 initSync({ module: wasm });
@@ -460,6 +460,8 @@ export class ReleaseDesk extends DurableObject {
       name: about.name, commit, base: found.base && { name: found.base.name, commit: found.base.commit, kind: found.base.kind },
       // What was saved by an older version of this site doesn't say it.
       complete: found.packages.complete === true,
+      // An older version of this site refuses a report with a verdict.
+      verdict: true,
       packages: unknown.filter(({ checksum }) => checksum).map(({ name, version, checksum }) => ({ name, version, checksum })),
     };
   }
@@ -544,10 +546,6 @@ export class ReleaseDesk extends DurableObject {
       this.reading.set(id, details(this.github, repository, about, base).finally(() => this.reading.delete(id)));
     }
     const found = await this.reading.get(id);
-    // A confirmation needs this again. GitHub shows the changes of each file too.
-    if (!fits(JSON.stringify(found))) {
-      for (const file of [found.files.workflows, found.files.release, found.files.dependencies].flat()) file.patch = null;
-    }
     const text = JSON.stringify(found);
     must(fits(text), "it is too large");
     this.sql.exec("INSERT OR REPLACE INTO details VALUES (?, ?, ?)", id, this.now(), text);
@@ -627,12 +625,14 @@ export class ReleaseDesk extends DurableObject {
       };
       return {
         ...one, id, found, vetted: { known, unknown }, doubts, begun: this.hasBegun(repository),
+        verdict: overall(reviews, doubts.unread),
         closely: closely(found) || about.only !== null || review.state !== "done" ||
           review.findings.length > 0 || review.unread.length > 0 || unknown.some(({ removed }) => removed) ||
           doubts.calls.length > 0 || doubts.unread > 0,
       };
     } catch (error) {
-      return { ...one, closely: true, problem: error instanceof Problem ? error.message : "it can't be read" };
+      // It isn't known how many dependencies weren't read.
+      return { ...one, closely: true, verdict: overall(reviews, 1), problem: error instanceof Problem ? error.message : "it can't be read" };
     }
   }
 
