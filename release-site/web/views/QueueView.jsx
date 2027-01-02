@@ -185,7 +185,8 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
 
   const toggle = (key) => {
     setDockStatus(null);
-    const next = new Set(selected);
+    // A refresh can have dropped some that are still ticked on the page.
+    const next = new Set(selectedRef.current);
     if (!next.delete(key)) next.add(key);
     select(next);
   };

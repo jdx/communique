@@ -87,7 +87,7 @@ export function lightOf({ verdict, review, doubts }) {
   return {
     color,
     title: LIGHTS[color],
-    text: serious ? found
+    text: serious || color === "green" ? found
       : unread > 0 ? `The review didn't read ${doubts ? many(unread, "dependency", "dependencies") : "some dependencies"} that nobody has vetted.`
         : skipped > 0 ? `The review didn't read ${many(skipped, "changed file or folder", "changed files or folders")}.`
           : found,

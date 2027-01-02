@@ -74,6 +74,8 @@ test("the light says what the model thinks, or why there is none", () => {
   assert.match(old("yellow", [{ severity: "high" }]).text, /worst finding of the review is high/);
   assert.match(light({ verdict: { light: "yellow", text: null }, doubts: { unread: 0 },
     review: { state: "done", findings: [], unread: ["src/main.rs"] } }).text, /didn't read 1 changed file or folder\./);
+  assert.equal(light({ verdict: { light: "green", text: null }, review: { state: "done", findings: [], unread: ["src/main.rs"] } }).text,
+    "The review found nothing.");
   for (const [state, color, title] of [["running", "running", /still running/], ["failed", "none", /failed/], ["none", "none", /No review/]]) {
     const found = light({ verdict: null, review: { state } });
     assert.equal(found.color, color);
