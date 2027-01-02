@@ -168,6 +168,7 @@ jobs:
     steps:
       - uses: $/release-review
         with:
+          model: claude-haiku-5-5
           commit: ${{ needs.plan.outputs.commit }}
           site: ${{ env.RELEASE_SITE }}
           max-cost: "5"
