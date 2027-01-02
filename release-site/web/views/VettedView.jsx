@@ -79,9 +79,6 @@ export function VettedView({ initialSearch, initialState = "all", navigate, onTo
 
   useEffect(() => {
     onTopBarSync({
-      waitingCount: null,
-      polling: false,
-      pollPaused: false,
       loading,
       onRefresh: () => load(submitted, stateFilter, Boolean(matchedData)),
     });

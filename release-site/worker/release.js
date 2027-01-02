@@ -9,8 +9,6 @@ import { must } from "./problem.js";
 const MAX_COMMITS = 2000;
 const MAX_LOCK_FILES = 30;
 const MAX_RELEASE_PAGES = 10;
-/** Longest change of one file that the page shows itself. */
-const MAX_PATCH = 20_000;
 const MAX_NAMES = 500;
 
 /** Every file at a commit, with what is in it. */
@@ -74,21 +72,19 @@ export async function published(github, repository, subject) {
 
 async function history(github, repository, base, commit) {
   const commits = [];
-  let status, patches, total;
+  let status, total;
   for (let page = 1; ; page++) {
     const found = await github.read(repository,
       `compare/${base}...${commit}?per_page=100&page=${page}`, "the commits");
     if (page === 1) {
       ({ status, total_commits: total } = found);
-      // Only the first page has files, and only some of them in a large release.
-      patches = new Map((found.files ?? []).map(({ filename, patch }) => [filename, patch]));
     }
     commits.push(...found.commits.map(({ sha }) => sha));
     if (commits.length >= Math.min(total, MAX_COMMITS)) break;
     must(found.commits.length, "GitHub doesn't list all commits");
   }
   must(commits.every(isCommit), "GitHub's list of commits has an unexpected form");
-  return { commits, total, patches, ahead: status === "ahead" || status === "identical" };
+  return { commits, total, ahead: status === "ahead" || status === "identical" };
 }
 
 /** The pull requests that brought these commits. */
@@ -167,10 +163,8 @@ export async function details(github, repository, subject, base) {
   }
 
   const list = difference(before, after);
-  const of = (kind) => list.filter(({ path }) => care(path).includes(kind)).map((file) => {
-    const patch = past?.patches.get(file.path);
-    return { ...file, patch: patch && patch.length <= MAX_PATCH ? patch : null, unlocked: isUnlocked(file, after) };
-  });
+  const of = (kind) => list.filter(({ path }) => care(path).includes(kind))
+    .map((file) => ({ ...file, unlocked: isUnlocked(file, after) }));
   const [workflows, release, dependencies] = ["workflows", "release", "dependencies"].map(of);
   const other = list.filter(({ path }) => !care(path).length);
 

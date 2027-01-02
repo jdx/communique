@@ -133,9 +133,8 @@ export async function answer(hub, address, options = {}) {
   }
   if ((found = /^compare\/([0-9a-f]{40})\.\.\.([0-9a-f]{40})$/.exec(rest))) {
     const [, base, head] = found;
-    const { commits = [head], status = "ahead", patches = {} } = repository.compare[`${base}...${head}`] ?? {};
-    return page(commits, (part) => ({ status, total_commits: commits.length, commits: part.map((sha) => ({ sha })),
-      files: Object.entries(patches).map(([filename, patch]) => ({ filename, patch })) }));
+    const { commits = [head], status = "ahead" } = repository.compare[`${base}...${head}`] ?? {};
+    return page(commits, (part) => ({ status, total_commits: commits.length, commits: part.map((sha) => ({ sha })) }));
   }
   if (rest === "releases") return page(repository.releases.map((tag) => ({ tag_name: tag, draft: false, prerelease: false })));
   throw new Error("unexpected request for " + rest);

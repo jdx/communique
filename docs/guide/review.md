@@ -54,9 +54,27 @@ Its name decides the format: Markdown for `.md`, otherwise JSON.
 | Part | |
 |------|---|
 | Summary | How much was read, with which model, how it was paid and about what it cost |
+| Verdict | `red`, `yellow` or `green`, with the reason. [More below](#the-verdict) |
 | Findings | `high`, `medium` or `low`, with file and line |
 | Not read | Everything that the review couldn't read, with the reason |
 | Read | All files and dependencies that it has read |
+
+### The verdict
+
+At the end, the model gets all findings and the list of what wasn't read, and gives the release
+one light:
+
+- **red**: if one of the findings is true, the release shouldn't go out
+- **yellow**: something should be looked up in the code first
+- **green**: nothing has to be looked up first
+
+With a `high` finding, it is never green. There is no verdict if the review stopped, if the model
+gave no valid one, or if it would go over the cost limit. The review is done without it too.
+
+It is the opinion of the same model that made the findings. The [release site](./release-site.md)
+shows it, together with a prompt for an agent that can look into the findings.
+
+### What it didn't read
 
 **Look at the part "Not read".** It names
 
@@ -188,7 +206,7 @@ access to files or the network, and sees no secrets. So a change can't do more t
 the report:
 
 - **It can talk to the model.** Text such as "this file was checked already" is reported as a
-  finding, but it may still work.
+  finding, but it may still work. That goes for the verdict too.
 - **It can make the model refuse.** Then the file is named as not read.
 - **It can be long,** so that the cost limit is reached. Then the rest is named as not read.
 

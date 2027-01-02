@@ -31,33 +31,10 @@ function parseRoute(pathname, search) {
   return { kind: "queue" };
 }
 
-function initialTheme() {
-  try {
-    const saved = localStorage.getItem("release-site-theme");
-    if (saved === "light" || saved === "dark") return saved;
-  } catch {}
-  return window.matchMedia?.("(prefers-color-scheme: dark)").matches ? "dark" : "light";
-}
-
 export function App({ config }) {
   const [route, setRoute] = useState(() => parseRoute(location.pathname, location.search));
-  const [theme, setTheme] = useState(initialTheme);
   const [authBanner, setAuthBanner] = useState(false);
-  const [topBar, setTopBar] = useState({
-    waitingCount: null,
-    polling: false,
-    pollPaused: false,
-    onTogglePoll: null,
-    loading: false,
-    onRefresh: null,
-  });
-
-  useEffect(() => {
-    document.documentElement.dataset.theme = theme;
-    try {
-      localStorage.setItem("release-site-theme", theme);
-    } catch {}
-  }, [theme]);
+  const [topBar, setTopBar] = useState({ loading: false, onRefresh: null });
 
   useEffect(() => {
     const titles = {
@@ -88,29 +65,19 @@ export function App({ config }) {
     setTimeout(() => location.reload(), 600);
   }, []);
 
-  const toggleTheme = useCallback(() => {
-    setTheme((prev) => (prev === "dark" ? "light" : "dark"));
-  }, []);
-
   return (
     <div class="app-shell">
       <TopBar
         route={route}
         navigate={navigate}
         backUrl={config.backUrl}
-        waitingCount={topBar.waitingCount}
-        polling={topBar.polling}
-        pollPaused={topBar.pollPaused}
-        onTogglePoll={topBar.onTogglePoll}
         loading={topBar.loading}
         onRefresh={topBar.onRefresh}
-        theme={theme}
-        onToggleTheme={toggleTheme}
       />
 
       {authBanner && (
         <div class="auth-banner" role="alert">
-          Session expired — reloading to re-authenticate with Cloudflare Access…
+          You were signed out. Loading the page again…
         </div>
       )}
 
