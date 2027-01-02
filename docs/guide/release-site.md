@@ -73,7 +73,7 @@ can confirm. If several runs wait for the same release, the worst of their light
 
 A review from an older version of communiqué has no verdict of its own. Then the worst finding
 counts: high is red, and medium is yellow. It is also yellow if there are dependencies that nobody
-has vetted and the review hasn't read.
+has vetted and the review hasn't read. A green verdict next to a high finding doesn't count either.
 
 **Copy prompt** copies everything that an agent needs to look into the release: the commits and
 links, what to check, the findings, what the review hasn't read, and what the site itself noticed.

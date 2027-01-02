@@ -13,8 +13,8 @@ export function Notes({ notes }) {
   const shown = [...new Map((notes ?? []).map((one) => [JSON.stringify([one.state, one.title, one.text]), one])).values()];
   if (!shown.length) return null;
   return (
-    <section class="notes" aria-label="Release notes">
-      <p class="eyebrow">Release notes</p>
+    <section class="notes card" aria-label="Release notes">
+      <p class="metric-label">Release notes</p>
       {shown.map((one, i) => (
         <article key={i}>
           {one.state !== "done" && <p class="muted">{MISSING[one.state] ?? MISSING.none}</p>}

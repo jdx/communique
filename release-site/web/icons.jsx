@@ -4,6 +4,14 @@ const Svg = ({ size = 16, children, class: className = "" }) => (
   </svg>
 );
 
+export const ShieldKeyIcon = ({ size = 18 }) => (
+  <Svg size={size}>
+    <path d="M8 1.5L2.5 3.8v4.1c0 3.3 2.3 5.5 5.5 6.6 3.2-1.1 5.5-3.3 5.5-6.6V3.8L8 1.5z" />
+    <circle cx="8" cy="7.2" r="1.4" />
+    <path d="M8 8.6v2.3" />
+  </Svg>
+);
+
 export const CheckCircleIcon = ({ size = 15 }) => (
   <Svg size={size}>
     <circle cx="8" cy="8" r="6.25" />
@@ -65,5 +73,18 @@ export const ArrowLeftIcon = ({ size = 15 }) => (
   <Svg size={size}>
     <path d="M13 8H3.5" />
     <path d="M7.5 4L3.5 8l4 4" />
+  </Svg>
+);
+
+export const SunIcon = ({ size = 15 }) => (
+  <Svg size={size}>
+    <circle cx="8" cy="8" r="3" />
+    <path d="M8 1.5v1.6M8 12.9v1.6M1.5 8h1.6M12.9 8h1.6M3.4 3.4l1.1 1.1M11.5 11.5l1.1 1.1M12.6 3.4l-1.1 1.1M4.5 11.5l-1.1 1.1" />
+  </Svg>
+);
+
+export const MoonIcon = ({ size = 15 }) => (
+  <Svg size={size}>
+    <path d="M13.2 9.8A5.5 5.5 0 016.2 2.8a5.5 5.5 0 107 7z" />
   </Svg>
 );

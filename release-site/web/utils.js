@@ -87,7 +87,7 @@ export function lightOf({ verdict, review, doubts }) {
     text: color === "yellow" && worst !== "medium"
       ? `The review didn't read ${unread ? many(unread, "dependency", "dependencies") : "some dependencies"} that nobody has vetted.`
       : worst ? `The worst finding of the review is ${worst}.` : "The review found nothing.",
-    source: "This review gave no overall verdict, so the light goes by its findings",
+    source: "The light goes by the findings, because this review gave no usable verdict",
   };
 }
 
@@ -120,8 +120,8 @@ const names = (items) => items.slice(0, MOST_NAMED).map(line).join(", ") +
   (items.length > MOST_NAMED ? ` and ${items.length - MOST_NAMED} more` : "");
 
 /** What the site itself finds unusual about a release. It goes by file names, commits and lock files. */
-export function siteChecks({ found, doubts, vetted }) {
-  if (!found) return [];
+export function siteChecks({ found, doubts, vetted, problem }) {
+  if (!found) return [{ title: "The site couldn't read this release, so it checked nothing", detail: line(problem) }];
   const { files, setup, packages, base } = found;
   const items = [];
   const check = (any, title, detail = "") => any && items.push({ title, detail });

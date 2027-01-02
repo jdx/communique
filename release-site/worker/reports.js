@@ -99,9 +99,13 @@ export function together(reviews) {
   };
 }
 
-/** What a review says that came without a verdict, such as one from an older version of communiqué. */
-function byFindings({ findings }, unread) {
+/**
+ * What a review says. Its findings count if it came without a verdict, such as from an older version
+ * of communiqué, or if it says green next to a high finding.
+ */
+function light({ findings, verdict }, unread) {
   const has = (severity) => findings.some((one) => one.severity === severity);
+  if (verdict && !(verdict.light === "green" && has("high"))) return verdict;
   // Nobody has looked at some dependencies, so this can't be green.
   return { light: has("high") ? "red" : has("medium") || unread > 0 ? "yellow" : "green", text: null, model: null };
 }
@@ -112,6 +116,6 @@ function byFindings({ findings }, unread) {
  */
 export function overall(reviews, unread) {
   if (together(reviews).state !== "done") return null;
-  return reviews.map((one) => one.verdict ?? byFindings(one, unread))
+  return reviews.map((one) => light(one, unread))
     .sort((a, b) => LIGHTS.indexOf(a.light) - LIGHTS.indexOf(b.light))[0];
 }

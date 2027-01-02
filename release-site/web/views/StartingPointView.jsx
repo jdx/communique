@@ -74,6 +74,7 @@ export function StartingPointView({ repoName, navigate, onTopBarSync, onAuthExpi
 
   useEffect(() => {
     onTopBarSync({
+      waitingCount: null,
       loading,
       onRefresh: () => {
         if (addedResult) {

@@ -5,13 +5,7 @@
 
 import { GITHUB, lightOf, line, many, modelName, siteChecks, unreadPackages, v } from "./utils.js";
 
-const MOST = 300;
 const SEVERITIES = ["high", "medium", "low"];
-
-const list = (items, show) => [
-  ...items.slice(0, MOST).map(show),
-  ...(items.length > MOST ? [`and ${items.length - MOST} more`] : []),
-];
 
 function facts({ repository, about, found, waits, review }) {
   const repo = GITHUB + line(repository.name);
@@ -57,13 +51,13 @@ export function promptFor(release) {
   const checks = siteChecks(release);
   const notes = quotedNotes(release.notes);
   const { color, text } = lightOf(release);
-  const who = modelName(verdict?.model) || "a small model";
 
   const steps = [
-    serious > 0 && `Check each high and medium finding against the code at that commit. They are claims by ${who}, ` +
+    !release.found && "The release site couldn't read this release, so its own checks are missing. Compare the commits yourself.",
+    serious > 0 && "Check each high and medium finding against the code at that commit. They are claims by a small model, " +
       "which read the changes in parts and couldn't look anything up. Many are wrong, or about changes that are intended. " +
       "Skim the low ones, and only mention one if it changes your answer.",
-    findings.length > 0 && !serious && `Skim the findings. They are claims by ${who}, which read the changes in parts and couldn't look anything up.`,
+    findings.length > 0 && !serious && "Skim the findings. They are claims by a small model, which read the changes in parts and couldn't look anything up.",
     "Look yourself at what matters most: workflows and release scripts, secrets and signing keys that more code can reach now, " +
       "new dependencies, and what the review didn't read.",
     "Check that CI passed for this commit, and that no open issue or pull request names a serious regression in these changes.",
@@ -102,12 +96,13 @@ export function promptFor(release) {
     "### The smoke test",
     "",
     verdict ? `- Light: ${color}` : "- Light: none",
+    ...(verdict?.model ? [`- Model: ${line(modelName(verdict.model))}`] : []),
     ...(text ? [`- Why: ${line(text)}`] : []),
     ...(release.reviews ?? []).filter(({ summary }) => summary).map(({ summary }) => `- Summary: ${line(summary)}`),
     "",
     `### Findings (${findings.length})`,
     "",
-    ...(findings.length ? list(findings, ({ severity, path, line: at, text: said }) =>
+    ...(findings.length ? findings.map(({ severity, path, line: at, text: said }) =>
       JSON.stringify({ severity, file: path ? line(path) + (at ? `:${at}` : "") : undefined, text: line(said) })) : ["none"]),
     "",
     `### What the release site noticed (${checks.length})`,
@@ -116,11 +111,11 @@ export function promptFor(release) {
     "",
     `### Not read by the smoke test (${unread.length})`,
     "",
-    ...(unread.length ? list(unread, (name) => `- ${line(name)}`) : ["none"]),
+    ...(unread.length ? unread.map((name) => `- ${line(name)}`) : ["none"]),
     "",
-    `### Dependencies that nobody vetted or read (${packages.length})`,
+    `### Dependencies that nobody vetted or read (${release.vetted ? packages.length : "unknown"})`,
     "",
-    packages.length ? list(packages, ({ name, version }) => `${line(name)} ${line(version)}`).join(", ") : "none",
+    packages.length ? packages.map(({ name, version }) => `${line(name)} ${line(version)}`).join(", ") : release.vetted ? "none" : "the site couldn't read them",
     "",
     "### Release notes",
     "",

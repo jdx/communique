@@ -1,39 +1,60 @@
 import { useCallback, useEffect, useRef, useState } from "preact/hooks";
 import { confirmWithPasskey, fetchJson, whyNot } from "../api.js";
 import { ActionDock } from "../components/ActionDock.jsx";
-import { CopyPrompt } from "../components/CopyPrompt.jsx";
 import { OutcomeView } from "../components/OutcomeView.jsx";
+import { ReleaseCard, RepoName } from "../components/ReleaseCard.jsx";
+import { CheckCircleIcon } from "../icons.jsx";
 import { byLight, follow, hasRunningWork, lightOf, linkToRelease, many, reconcileSelection, relativeTime, selectionSnapshot, v } from "../utils.js";
 
 const POLL_MS = 15_000;
+const WIDE = "(min-width: 1024px)";
 
-function Row({ release, checked, disabled, onToggle, navigate }) {
+/** Whether there is room for a release next to the list. */
+function useWide() {
+  const [wide, setWide] = useState(() => window.matchMedia(WIDE).matches);
+  useEffect(() => {
+    const query = window.matchMedia(WIDE);
+    const look = () => setWide(query.matches);
+    query.addEventListener("change", look);
+    return () => query.removeEventListener("change", look);
+  }, []);
+  return wide;
+}
+
+function QueueItem({ release, open, checked, disabled, onToggle, onOpen }) {
   const { key, repository, about, waits, problem } = release;
   const light = lightOf(release);
-  const path = linkToRelease(key);
-  const name = `${v(repository.name)} ${v(about.name)}`;
+  const why = problem ? `This can't be confirmed: ${v(problem)}.` : light.text;
   return (
-    <li class={`row light-${light.color}`}>
+    <li class={`queue-item light-${light.color}${open ? " active" : ""}${onToggle ? "" : " no-check"}`}>
       {onToggle && (
-        <label class="row-check">
-          <input type="checkbox" checked={checked} disabled={disabled} onChange={onToggle} aria-label={`Select ${name}`} />
+        <label class="check-hit">
+          <input
+            type="checkbox"
+            checked={checked}
+            disabled={disabled}
+            onChange={onToggle}
+            aria-label={`Select ${v(repository.name)} ${v(about.name)}`}
+          />
         </label>
       )}
-      <a class="row-main" href={path} onClick={follow(navigate, path)}>
-        <span class="lamp" aria-hidden="true" />
-        <span class="row-text">
-          <span class="row-name">{v(repository.name)} <span class="version">{v(about.name)}</span></span>
-          <span class="row-title">{light.title}<span class="muted"> · {relativeTime(Math.min(...waits.map(({ at }) => at)))}</span></span>
-          {problem ? <span class="row-why">This can't be confirmed: {v(problem)}.</span> : light.text && <span class="row-why">{light.text}</span>}
+      <a class="queue-item-body" href={linkToRelease(key)} aria-current={open ? "true" : undefined} onClick={onOpen}>
+        <span class="queue-item-top">
+          <RepoName name={repository.name} class="queue-item-name" />
+          <span class="version-chip version-chip-sm">{v(about.name)}</span>
         </span>
+        <span class="queue-item-light"><span class="lamp" aria-hidden="true" />{light.title}</span>
+        {why && <span class="queue-item-why">{why}</span>}
+        <span class="queue-item-meta">Started waiting {relativeTime(Math.min(...waits.map(({ at }) => at)))}</span>
       </a>
-      <CopyPrompt release={release} class="btn row-copy" onFail={() => navigate(path)} />
     </li>
   );
 }
 
 export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
+  const wide = useWide();
   const [data, setData] = useState(null);
+  const [openKey, setOpenKey] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState(null);
   const [selected, setSelected] = useState(() => new Set());
@@ -61,6 +82,8 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
       setSelected((prev) => reconcileSelection(prev, before, next.releases));
       snapshotRef.current = selectionSnapshot(next.releases);
       setData(next);
+      // Stays with this release, so that a refresh never puts another one above the buttons.
+      setOpenKey((key) => key ?? byLight(next.releases)[0]?.key ?? null);
       setError(null);
     } catch (err) {
       if (err.name === "AbortError" || reqId !== reqIdRef.current) return;
@@ -83,7 +106,8 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
     };
   }, [load]);
 
-  useEffect(() => onTopBarSync({ loading, onRefresh: () => load() }), [loading, load, onTopBarSync]);
+  const waitingCount = data?.releases.length ?? null;
+  useEffect(() => onTopBarSync({ waitingCount, loading, onRefresh: () => load() }), [waitingCount, loading, load, onTopBarSync]);
 
   const running = Boolean(data?.releases.some(hasRunningWork));
   useEffect(() => {
@@ -107,6 +131,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
         onBack={() => {
           setOutcome(null);
           setData(null);
+          setOpenKey(null);
           load();
         }}
       />
@@ -115,26 +140,38 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
 
   if (!data) {
     return (
-      <div class="page page-empty">
-        {error ? (
-          <>
-            <h1>The releases can't be shown now</h1>
-            <p class="muted">{v(error)}.</p>
-            <div class="action-row"><button type="button" class="btn btn-strong" onClick={() => load()}>Try again</button></div>
-          </>
-        ) : (
-          <>
-            <div class="spinner" aria-hidden="true" />
-            <p class="muted">Reading waiting releases from GitHub…</p>
-          </>
-        )}
+      <div class="boot-shell">
+        <div class="boot-card">
+          {error ? (
+            <>
+              <p class="boot-title">The releases can't be shown now</p>
+              <p class="boot-note">{v(error)}.</p>
+              <button type="button" class="btn btn-primary" onClick={() => load()}>Try again</button>
+            </>
+          ) : (
+            <>
+              <div class="spinner" aria-hidden="true" />
+              <p class="boot-title">Reading waiting releases from GitHub…</p>
+            </>
+          )}
+        </div>
       </div>
     );
   }
 
   const releases = byLight(data.releases);
   const several = releases.length > 1;
-  const targets = several ? releases.filter(({ key }) => selected.has(key)) : [];
+  const shown = wide ? releases.find(({ key }) => key === openKey) ?? null : null;
+  const picked = several ? releases.filter(({ key }) => selected.has(key)) : [];
+  const targets = picked.length ? picked : shown ? [shown] : [];
+
+  const open = (key) => (event) => {
+    if (!wide) return follow(navigate, linkToRelease(key))(event);
+    follow(() => {
+      setDockStatus(null);
+      setOpenKey(key);
+    })(event);
+  };
 
   const toggle = (key) => {
     setDockStatus(null);
@@ -168,49 +205,79 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
 
   return (
     <>
-      <div class={`page${targets.length ? " page-with-dock" : ""}`}>
-        <h1>{releases.length ? `${many(releases.length, "release")} ${releases.length === 1 ? "waits" : "wait"} for you` : "Nothing waits for you"}</h1>
+      <div class={`workspace${releases.length && wide ? "" : " workspace-empty"}`}>
+        <section class="queue-pane" aria-label="Waiting releases">
+          <div class="queue-head">
+            <h1>{releases.length ? many(releases.length, "waiting release") : "Releases"}</h1>
+          </div>
 
-        {error && <p class="notice notice-bad" role="status">The last refresh failed: {v(error)}.</p>}
-        {data.failed.map(({ name, why }, i) => (
-          <p key={i} class="notice notice-warn">Something may be missing here. {v(name)}: {v(why)}</p>
-        ))}
+          {error && <p class="banner banner-bad" role="status">The last refresh failed: {v(error)}.</p>}
+          {data.failed.map(({ name, why }, i) => (
+            <p key={i} class="banner banner-warn">Something may be missing here. {v(name)}: {v(why)}</p>
+          ))}
 
-        {releases.length > 0 && (
-          <ul class="rows">
-            {releases.map((release) => (
-              <Row
-                key={release.key}
-                release={release}
-                checked={selected.has(release.key)}
-                disabled={busy}
-                onToggle={several ? () => toggle(release.key) : null}
-                navigate={navigate}
-              />
-            ))}
-          </ul>
-        )}
-
-        {data.confirmed.length > 0 && (
-          <section class="confirmed">
-            <h2 class="eyebrow">Confirmed in the last 24 hours</h2>
-            <ul>
-              {data.confirmed.map(({ repository, about, at }) => {
-                const path = linkToRelease(JSON.stringify([repository.id, about.commit, about.name, about.program, about.only]));
-                return (
-                  <li key={path}>
-                    <a href={path} onClick={follow(navigate, path)}>{v(repository.name)} {v(about.name)}</a>
-                    <span class="muted"> {relativeTime(at)}</span>
-                  </li>
-                );
-              })}
+          {releases.length > 0 ? (
+            <ul class="queue-list">
+              {releases.map((release) => (
+                <QueueItem
+                  key={release.key}
+                  release={release}
+                  open={release === shown}
+                  checked={selected.has(release.key)}
+                  disabled={busy}
+                  onToggle={several ? () => toggle(release.key) : null}
+                  onOpen={open(release.key)}
+                />
+              ))}
             </ul>
-          </section>
+          ) : (
+            <div class="card empty-queue-card">
+              <CheckCircleIcon size={26} />
+              <strong>Nothing waits for you</strong>
+            </div>
+          )}
+
+          {data.confirmed.length > 0 && (
+            <section class="sidebar-fold">
+              <h2 class="section-title">Confirmed in the last 24 hours</h2>
+              <ul class="confirmed-list">
+                {data.confirmed.map(({ repository, about, at }) => {
+                  const path = linkToRelease(JSON.stringify([repository.id, about.commit, about.name, about.program, about.only]));
+                  return (
+                    <li key={path}>
+                      <a class="confirmed-link" href={path} onClick={follow(navigate, path)}>
+                        <span class="queue-item-top">
+                          <RepoName name={repository.name} />
+                          <span class="version-chip version-chip-sm">{v(about.name)}</span>
+                        </span>
+                        <span class="muted xs">{relativeTime(at)}</span>
+                      </a>
+                    </li>
+                  );
+                })}
+              </ul>
+            </section>
+          )}
+        </section>
+
+        {wide && releases.length > 0 && (
+          <div class="detail-pane">
+            {shown
+              ? <ReleaseCard key={shown.key} release={shown} navigate={navigate} />
+              : <p class="inspector-empty">The release that was open here no longer waits. Choose another one.</p>}
+          </div>
         )}
       </div>
 
       {targets.length > 0 && (
-        <ActionDock releases={targets} most={most} busy={busy} status={dockStatus} onAction={handleAction} onClear={() => setSelected(new Set())} />
+        <ActionDock
+          releases={targets}
+          most={most}
+          busy={busy}
+          status={dockStatus}
+          onAction={handleAction}
+          onClear={picked.length ? () => setSelected(new Set()) : null}
+        />
       )}
     </>
   );
