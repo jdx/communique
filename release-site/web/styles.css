@@ -921,6 +921,14 @@ code {
   box-shadow: var(--shadow-sm);
 }
 
+.queue-item.no-check {
+  grid-template-columns: minmax(0, 1fr);
+}
+
+.queue-item.no-check .queue-item-body {
+  padding-left: 0.85rem;
+}
+
 .queue-item:hover {
   border-color: var(--border-strong);
   background: var(--surface-hover);
@@ -1872,6 +1880,21 @@ code {
   font-weight: 600;
   font-size: 0.87rem;
   font-variant-numeric: tabular-nums;
+}
+
+.dock-target {
+  font-size: 0.84rem;
+  color: var(--ink-secondary);
+}
+
+.dock-note {
+  font-size: 0.83rem;
+  color: var(--muted);
+}
+
+.dock-note.bad {
+  color: var(--bad);
+  font-weight: 600;
 }
 
 .dock-quick-links {

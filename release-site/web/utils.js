@@ -239,13 +239,80 @@ export function canBeginStartingPoint({ found, vetted, begun }) {
   return Boolean(found?.base && !begun && vetted?.unknown?.some(({ checksum }) => checksum));
 }
 
-/** Default queue selection: tick calm, non-blocked releases up to `most`. */
+/** Tick calm, non-blocked releases up to `most` (used by "Select ready"). */
 export function initialSelection(releases, most) {
   const selected = new Set();
   for (const r of releases) {
     if (!r.closely && !r.problem && selected.size < most) selected.add(r.key);
   }
   return selected;
+}
+
+/**
+ * Determine which releases the queue action dock acts on:
+ * - When multiple releases are waiting and one or more checkboxes are ticked, act on those checked releases (batch mode).
+ * - When a refresh cleared the active release or batch selection (`requirePick`), disable actions until the user picks again.
+ * - When only one release is waiting, act on it directly without requiring a checkbox.
+ * - When multiple releases are waiting with no checkboxes ticked and the inspector pane is visible, act on the currently inspected release.
+ * - On narrow viewports with multiple releases and no checkboxes ticked, wait until the user opens a release or ticks checkboxes.
+ */
+export function resolveActionTargets(releases, selected, activeKey, { hasInspector = true, requirePick = false } = {}) {
+  if (releases.length > 1 && selected.size > 0) {
+    const checked = releases.filter((r) => selected.has(r.key));
+    if (checked.length > 0) return { mode: "batch", releases: checked };
+  }
+  if (requirePick) {
+    return { mode: "none", releases: [] };
+  }
+  if (releases.length === 1) {
+    return { mode: "active", releases: [releases[0]] };
+  }
+  if (hasInspector && activeKey) {
+    const active = releases.find((r) => r.key === activeKey);
+    if (active) return { mode: "active", releases: [active] };
+  }
+  return { mode: "none", releases: [] };
+}
+
+/**
+ * Reconcile active release and checkbox selection after a queue load or refresh:
+ * - On the first non-empty load (or after returning from an outcome), open the topmost release with no checkboxes ticked.
+ * - On subsequent refreshes, never silently retarget Confirm/Reject onto another release:
+ *   - If all previously checked releases are dropped (or the queue drops to <= 1 release while batch items were checked), clear `selected` and set `requirePick = true`.
+ *   - If the previously inspected release disappears while nothing is checked, clear `activeKey` and set `requirePick = true`.
+ *   - While `requirePick` is true, keep actions paused across further refreshes until the user explicitly inspects or ticks a release.
+ */
+export function reconcileQueueState(prev, prevSnapshot, nextReleases, { hasInspector = true } = {}) {
+  if (!prev.initialized) {
+    const first = (nextReleases.find((r) => r.closely) ?? nextReleases[0])?.key ?? null;
+    return {
+      initialized: nextReleases.length > 0,
+      activeKey: first,
+      selected: new Set(),
+      requirePick: false,
+    };
+  }
+
+  const hasKey = (key) => Boolean(key) && nextReleases.some((r) => r.key === key);
+  const nextSelected = nextReleases.length <= 1
+    ? new Set()
+    : reconcileSelection(prev.selected, prevSnapshot, nextReleases);
+
+  const hadActiveTarget = hasInspector || prevSnapshot.size === 1;
+  const batchCleared = prev.selected.size > 0 && nextSelected.size === 0;
+  const activeChanged = hadActiveTarget && Boolean(prev.activeKey) &&
+    reconcileSelection(new Set([prev.activeKey]), prevSnapshot, nextReleases).size === 0;
+  const requirePick = nextReleases.length > 0 && (prev.requirePick || batchCleared || activeChanged);
+  const nextActiveKey = hasKey(prev.activeKey)
+    ? prev.activeKey
+    : (!requirePick && nextReleases.length === 1 ? nextReleases[0].key : null);
+
+  return {
+    initialized: nextReleases.length > 0,
+    activeKey: nextActiveKey,
+    selected: nextSelected,
+    requirePick,
+  };
 }
 
 function reviewSignature(release) {

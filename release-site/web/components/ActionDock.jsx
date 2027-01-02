@@ -1,11 +1,13 @@
-import { many } from "../utils.js";
+import { v } from "../utils.js";
 
 export function ActionDock({
-  mode = "batch", // "batch" | "single"
+  mode = "batch", // "batch" | "active" | "single" | "none"
   selectedReleases,
   hiddenSelectedCount = 0,
   totalCount,
   readyCount,
+  requirePick = false,
+  hasInspector = true,
   most,
   busy,
   status,
@@ -37,6 +39,12 @@ export function ActionDock({
                   ? `${count} selected — choose at most ${most}`
                   : `${count} of ${totalCount} selected`}
               </span>
+              {count === 1 && (
+                <span class="dock-target">
+                  {v(selectedReleases[0].repository.name)}{" "}
+                  <span class="mono-pill">{v(selectedReleases[0].about.name)}</span>
+                </span>
+              )}
               {hiddenSelectedCount > 0 && (
                 <span class="badge badge-warn">
                   {hiddenSelectedCount} hidden by filter
@@ -49,7 +57,7 @@ export function ActionDock({
               )}
               {totalCount > 1 && (
                 <span class="dock-quick-links">
-                  {readyCount > 0 && (
+                  {readyCount > 1 && (
                     <button type="button" class="link-btn" onClick={onSelectReady} disabled={busy}>
                       Select ready ({Math.min(readyCount, most)})
                     </button>
@@ -59,6 +67,48 @@ export function ActionDock({
                       Clear
                     </button>
                   )}
+                </span>
+              )}
+            </div>
+          ) : mode === "active" && count === 1 ? (
+            <div class="dock-selection">
+              <span class="dock-count">
+                {v(selectedReleases[0].repository.name)}{" "}
+                <span class="mono-pill">{v(selectedReleases[0].about.name)}</span>
+              </span>
+              <span class={`dock-note${hasProblem ? " bad" : ""}`}>
+                {hasProblem
+                  ? "Cannot be confirmed"
+                  : missingReview > 0
+                    ? "No finished review yet"
+                    : "Reviewed and ready"}
+              </span>
+              {totalCount > 1 && readyCount > 1 && (
+                <span class="dock-quick-links">
+                  <button type="button" class="link-btn" onClick={onSelectReady} disabled={busy}>
+                    Select ready ({Math.min(readyCount, most)})
+                  </button>
+                </span>
+              )}
+            </div>
+          ) : mode === "none" ? (
+            <div class="dock-selection">
+              <span class="dock-note">
+                {requirePick
+                  ? totalCount === 1
+                    ? hasInspector
+                      ? "Queue updated — select the release to act on it"
+                      : "Queue updated — open the release to act on it"
+                    : hasInspector
+                      ? "Queue updated — select a release or tick checkboxes to act"
+                      : "Queue updated — open a release or tick checkboxes to act"
+                  : "Open a release to confirm, or tick checkboxes for multiple"}
+              </span>
+              {readyCount > 1 && (
+                <span class="dock-quick-links">
+                  <button type="button" class="link-btn" onClick={onSelectReady} disabled={busy}>
+                    Select ready ({Math.min(readyCount, most)})
+                  </button>
                 </span>
               )}
             </div>
