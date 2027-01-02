@@ -164,10 +164,11 @@ dependencies = [
 
 [[package]]
 name = "clx"
-version = "4.1.0"
+version = "4.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "68dbefdf295e1c3c419c35e6b451e28436704a17246f89fcef82bb8209471f37"
+checksum = "61be9ffb472a092981a701b40f50dcf1fd7720e7beceaa8f39b4d3dbb6eb34e6"
 dependencies = [
+ "clx-protocol",
  "console",
  "ctrlc",
  "is_ci",
@@ -176,12 +177,24 @@ dependencies = [
  "nix 0.32.0",
  "serde",
  "serde_json",
- "signal-hook 0.3.18",
+ "signal-hook",
  "strum",
  "tera",
  "thiserror",
  "unicode-segmentation",
  "unicode-width",
+ "windows-sys 0.61.2",
+]
+
+[[package]]
+name = "clx-protocol"
+version = "4.4.0"
+source = "registry+https://github.com/rust-lang/crates.io-index"
+checksum = "513c876afbd16f179db1c5eeb298250fcbaf8d6776ffc4af157b5dc37a5d5bf2"
+dependencies = [
+ "libc",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
@@ -1617,17 +1630,7 @@ checksum = "24f2b37f04360cd465089b87a9c3869c08220a2f3458463f0adf8badf5e77f2c"
 dependencies = [
  "libc",
  "os_pipe",
- "signal-hook 0.4.6",
-]
-
-[[package]]
-name = "signal-hook"
-version = "0.3.18"
-source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "d881a16cf4426aa584979d30bd82cb33429027e42122b169753d6ef1085ed6e2"
-dependencies = [
- "libc",
- "signal-hook-registry",
+ "signal-hook",
 ]
 
 [[package]]
