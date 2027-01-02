@@ -1,6 +1,7 @@
 // The real Worker and its database, with a software passkey. Only GitHub is made up.
 import { after, before, beforeEach, test } from "node:test";
 import assert from "node:assert/strict";
+import { addressOf, parsed, plain } from "../web/markdown.js";
 import { DAY } from "../worker/gate.js";
 import { LAST, M, M2, OTHER, R, checksum, example, review, statement } from "./data.mjs";
 import { credential, enroll, origin, serve, statusKey } from "./site.mjs";
@@ -28,6 +29,15 @@ const state = (change, body = statement) => site.job("/api/v1/releases", body, c
 const confirmed = (id = 1, name = "example/widget", sha = LAST, version = "1.2.2") => site.test("sql", ["INSERT INTO decisions " +
   "(confirmation, state, repository, repository_name, sha, name, program, only, reviewed, waits, at) VALUES ('', 'confirmed', ?, ?, ?, ?, ?, NULL, 1, '[]', ?)",
 id, name, sha, version, M, Date.now() - 2 * DAY]);
+
+test("release notes are read without trusting them", () => {
+  assert.equal(addressOf("https://example.org/?x=1&amp;y=2&#38;z=3"), "https://example.org/?x=1&y=2&z=3");
+  for (const href of ["javascript:alert(1)", "java&#115;cript:alert(1)", "data:text/html,x", "/release"]) assert.equal(addressOf(href), null, href);
+  assert.equal(plain("a &amp; b &#8238;c &#x202e;d &#0;"), "a & b \u27e8U+202E\u27e9c \u27e8U+202E\u27e9d &#0;");
+  assert.equal(parsed("# Notes\n\n- one\n  - two").length, 3);
+  assert.equal(parsed("| a | b |\n|---|---|\n| `x` | **y** |\n\n- [x] done\n\n> quote").length, 5);
+  for (const text of [">".repeat(5000) + "a", ">".repeat(60) + "a"]) assert.equal(parsed(text), null);
+});
 
 test("a job waits until its release is confirmed", async () => {
   assert.equal((await state()).status, 201);

@@ -7,6 +7,8 @@ import { CheckCircleIcon } from "../icons.jsx";
 import { byLight, follow, hasRunningWork, lightOf, linkToRelease, many, reconcileSelection, relativeTime, selectionSnapshot, v } from "../utils.js";
 
 const POLL_MS = 15_000;
+// Nothing is open until the owner chooses again.
+const NONE = "";
 const WIDE = "(min-width: 1024px)";
 
 /** Whether there is room for a release next to the list. */
@@ -63,9 +65,15 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const [outcome, setOutcome] = useState(null);
 
   const snapshotRef = useRef(new Map());
+  const selectedRef = useRef(selected);
   const reqIdRef = useRef(0);
   const abortRef = useRef(null);
   const inFlightRef = useRef(false);
+
+  const select = useCallback((keys) => {
+    selectedRef.current = keys;
+    setSelected(keys);
+  }, []);
 
   const load = useCallback(async ({ skipIfBusy = false } = {}) => {
     if (skipIfBusy && inFlightRef.current) return;
@@ -78,8 +86,10 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
     try {
       const next = await fetchJson("/app/releases", { signal: controller.signal });
       if (reqId !== reqIdRef.current) return;
-      const before = snapshotRef.current;
-      setSelected((prev) => reconcileSelection(prev, before, next.releases));
+      const kept = reconcileSelection(selectedRef.current, snapshotRef.current, next.releases);
+      // Without this, the buttons would turn to the open release once nothing is selected any more.
+      if (selectedRef.current.size && !kept.size) setOpenKey(NONE);
+      select(kept);
       snapshotRef.current = selectionSnapshot(next.releases);
       setData(next);
       // Stays with this release, so that a refresh never puts another one above the buttons.
@@ -95,7 +105,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
         setLoading(false);
       }
     }
-  }, [onAuthExpired]);
+  }, [onAuthExpired, select]);
 
   useEffect(() => {
     load();
@@ -165,21 +175,19 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
   const picked = several ? releases.filter(({ key }) => selected.has(key)) : [];
   const targets = picked.length ? picked : shown ? [shown] : [];
 
-  const open = (key) => (event) => {
-    if (!wide) return follow(navigate, linkToRelease(key))(event);
-    follow(() => {
-      setDockStatus(null);
-      setOpenKey(key);
-    })(event);
-  };
+  const open = (key) => follow(() => {
+    // A decision that is on its way belongs to what is open now.
+    if (busy) return;
+    if (!wide) return navigate(linkToRelease(key));
+    setDockStatus(null);
+    setOpenKey(key);
+  });
 
   const toggle = (key) => {
     setDockStatus(null);
-    setSelected((prev) => {
-      const next = new Set(prev);
-      if (!next.delete(key)) next.add(key);
-      return next;
-    });
+    const next = new Set(selected);
+    if (!next.delete(key)) next.add(key);
+    select(next);
   };
 
   const handleAction = async (action) => {
@@ -192,7 +200,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
         (text) => setDockStatus({ text, bad: false }),
       );
       setOutcome({ action, outcomes });
-      setSelected(new Set());
+      select(new Set());
       setDockStatus(null);
       window.scrollTo(0, 0);
     } catch (err) {
@@ -264,7 +272,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
           <div class="detail-pane">
             {shown
               ? <ReleaseCard key={shown.key} release={shown} navigate={navigate} />
-              : <p class="inspector-empty">The release that was open here no longer waits. Choose another one.</p>}
+              : <p class="inspector-empty">What you had open or selected has changed. Choose a release again.</p>}
           </div>
         )}
       </div>
@@ -276,7 +284,7 @@ export function QueueView({ most, navigate, onTopBarSync, onAuthExpired }) {
           busy={busy}
           status={dockStatus}
           onAction={handleAction}
-          onClear={picked.length ? () => setSelected(new Set()) : null}
+          onClear={picked.length ? () => select(new Set()) : null}
         />
       )}
     </>

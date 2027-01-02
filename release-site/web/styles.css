@@ -764,7 +764,6 @@ code {
   margin: 0 auto;
   display: grid;
   grid-template-columns: 390px minmax(0, 1fr);
-  align-items: start;
 }
 
 .workspace-empty {
@@ -773,9 +772,8 @@ code {
 }
 
 .queue-pane {
-  padding: 1.1rem 1rem 6.5rem;
+  padding: 1.1rem 1rem 2rem;
   border-right: 1px solid var(--border);
-  min-height: calc(100dvh - 54px);
 }
 
 .workspace-empty .queue-pane {
@@ -943,7 +941,7 @@ code {
 
 /* Detail Inspector Pane */
 .detail-pane {
-  padding: 1.1rem 1.4rem 6.5rem;
+  padding: 1.1rem 1.4rem 2rem;
   min-width: 0;
 }
 
@@ -1061,11 +1059,10 @@ code {
 
 /* Sticky Action Dock */
 .action-dock {
-  position: fixed;
-  left: 0;
-  right: 0;
+  /* Takes up room of its own, so that it never covers the end of the page. */
+  position: sticky;
   bottom: 0;
-  z-index: 40;
+  z-index: 20;
   background: color-mix(in srgb, var(--surface) 92%, transparent);
   backdrop-filter: blur(14px);
   border-top: 1px solid var(--border-strong);
@@ -1158,7 +1155,8 @@ code {
   max-width: 60rem;
   width: 100%;
   margin: 1rem auto;
-  padding: 0 1rem 6.5rem;
+  padding: 0 1rem 2rem;
+  flex: 1;
 }
 
 .release {
@@ -1600,5 +1598,12 @@ code {
   }
   .dock-buttons .btn {
     flex: 1;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation: none !important;
+    transition: none !important;
   }
 }

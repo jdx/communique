@@ -80,13 +80,17 @@ export function lightOf({ verdict, review, doubts }) {
     return { color, title: LIGHTS[color], text: v(verdict.text), source: `${modelName(verdict.model) || "The model"}, after a smoke test of the changes` };
   }
   const worst = ["high", "medium", "low"].find((severity) => review.findings.some((one) => one.severity === severity));
-  const unread = doubts?.unread ?? 0;
+  const found = worst ? `The worst finding of the review is ${worst}.` : "The review found nothing.";
+  const serious = worst === "high" || worst === "medium";
+  const unread = doubts ? doubts.unread : 1;
+  const skipped = review.unread?.length ?? 0;
   return {
     color,
     title: LIGHTS[color],
-    text: color === "yellow" && worst !== "medium"
-      ? `The review didn't read ${unread ? many(unread, "dependency", "dependencies") : "some dependencies"} that nobody has vetted.`
-      : worst ? `The worst finding of the review is ${worst}.` : "The review found nothing.",
+    text: serious ? found
+      : unread > 0 ? `The review didn't read ${doubts ? many(unread, "dependency", "dependencies") : "some dependencies"} that nobody has vetted.`
+        : skipped > 0 ? `The review didn't read ${many(skipped, "changed file or folder", "changed files or folders")}.`
+          : found,
     source: "The light goes by the findings, because this review gave no usable verdict",
   };
 }

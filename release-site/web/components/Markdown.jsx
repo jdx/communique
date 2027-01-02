@@ -1,21 +1,8 @@
-import { lexer } from "marked";
+import { addressOf, parsed, plain } from "../markdown.js";
 import { v } from "../utils.js";
 
 // Release notes are text that a job sent. This only builds elements from the parsed text, and never
 // puts any HTML into the page. HTML in the text is shown as it is.
-
-const ENTITIES = { "&amp;": "&", "&lt;": "<", "&gt;": ">", "&quot;": '"', "&#39;": "'", "&nbsp;": "\u00a0" };
-const plain = (text) => text.replace(/&(?:amp|lt|gt|quot|#39|nbsp);/g, (found) => ENTITIES[found]);
-
-/** The address of a link, if it is one that leads to a web page. */
-function addressOf(href) {
-  try {
-    const url = new URL(href);
-    return ["https:", "http:"].includes(url.protocol) ? url.href : null;
-  } catch {
-    return null;
-  }
-}
 
 function Link({ href, children }) {
   const address = addressOf(href);
@@ -89,5 +76,6 @@ function Token({ token }) {
 }
 
 export function Markdown({ text }) {
-  return <div class="markdown">{all(lexer(v(text), { gfm: true }))}</div>;
+  const tokens = parsed(text);
+  return <div class="markdown">{tokens ? all(tokens) : <pre tabIndex={0}><code>{v(text)}</code></pre>}</div>;
 }
